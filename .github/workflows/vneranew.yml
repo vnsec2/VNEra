@@ -193,6 +193,7 @@ jobs:
               private const val KEY_HOME_BACKGROUND_MOTION = "home_background_motion"
               private const val KEY_MANUAL_QUEUE_BADGE = "manual_queue_badge"
               const val PLAYER_FOCUS_AVAILABLE = false
+              private const val KEY_PLAYER_FOCUS_CANVAS = "player_focus_canvas"
               private const val KEY_PLAYER_FOCUS_ENABLED = "player_focus_enabled"
               const val PLAYER_DURATION_SETTING_AVAILABLE = false
               private const val KEY_PLAYER_SHOW_TOTAL_DURATION = "player_show_total_duration"
@@ -243,6 +244,8 @@ jobs:
               @Volatile var hasDirectPlayerIsPlaying = false
               var playbackAlertsEnabled by mutableStateOf(false); private set
               var playerVolumeHoldMuteEnabled by mutableStateOf(false); private set
+              var playerFocusCanvas by mutableStateOf(false)
+                  private set
               var playerFocusEnabled by mutableStateOf(false)
                   private set
               var playerShowTotalDuration by mutableStateOf(false); private set
@@ -450,6 +453,7 @@ jobs:
                   elementAnimPauseOnPause = sp.getBoolean(KEY_ANIM_PAUSE_ON_PAUSE, true)
                   playbackAlertsEnabled = false
                   playerVolumeHoldMuteEnabled = sp.getBoolean(KEY_PLAYER_VOLUME_HOLD_MUTE, false)
+                  playerFocusCanvas = sp.getBoolean(KEY_PLAYER_FOCUS_CANVAS, false)
                   playerFocusEnabled = sp.getBoolean(KEY_PLAYER_FOCUS_ENABLED, false)
                   playerShowTotalDuration = sp.getBoolean(KEY_PLAYER_SHOW_TOTAL_DURATION, false)
                   homeCustomBackground = sp.getBoolean(KEY_HOME_CUSTOM_BACKGROUND, false)
@@ -526,6 +530,10 @@ jobs:
                   ensureInit(c)
                   playerVolumeHoldMuteEnabled = enabled
                   prefs(c).edit().putBoolean(KEY_PLAYER_VOLUME_HOLD_MUTE, enabled).apply()
+              }
+              fun updatePlayerFocusCanvas(c: Context, enabled: Boolean) {
+                  playerFocusCanvas = enabled
+                  prefs(c).edit().putBoolean(KEY_PLAYER_FOCUS_CANVAS, enabled).apply()
               }
               fun updatePlayerFocusEnabled(c: Context, enabled: Boolean) {
                   playerFocusEnabled = enabled
@@ -749,6 +757,7 @@ jobs:
                   KEY_ANIM_PAUSE_ON_PAUSE,
                   KEY_PLAYBACK_ALERTS,
                   KEY_PLAYER_VOLUME_HOLD_MUTE,
+                  KEY_PLAYER_FOCUS_CANVAS,
                   KEY_PLAYER_FOCUS_ENABLED,
                   KEY_PLAYER_SHOW_TOTAL_DURATION,
                   KEY_HOME_CUSTOM_BACKGROUND,
@@ -1409,7 +1418,7 @@ jobs:
           }
 
           @Composable
-          fun VnVideoclipButtonBelowSync(modifier: Modifier = Modifier) {
+          fun VnVideoclipButton(modifier: Modifier = Modifier) {
               val controller = MusicVideoController
               val playingItem = SongPlayer.nowPlaying.value
               val trackId = SongPlayer.currentTrackId
@@ -2562,6 +2571,15 @@ jobs:
                           checked = VnFpsPref.playerFocusEnabled,
                           onCheckedChange = { VnFpsPref.updatePlayerFocusEnabled(c, it) }
                       )
+                      if (VnFpsPref.playerFocusEnabled) {
+                          VnCardDivider()
+                          VnNativeSwitchRow(
+                              title = "Εμφάνιση Canvas",
+                              subtitle = "Παίζει το Canvas στο εξώφυλλο της καθαρής προβολής όταν είναι διαθέσιμο.",
+                              checked = VnFpsPref.playerFocusCanvas,
+                              onCheckedChange = { VnFpsPref.updatePlayerFocusCanvas(c, it) }
+                          )
+                      }
                       VnCardDivider()
                   }
 
@@ -3541,7 +3559,7 @@ jobs:
                                       "            verticalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(8.dp)\n"
                                       "        ) {\n"
                                       "            com.music.spotui.ui.screens.VnLyricsOffsetControlPill()\n"
-                                      "            com.music.spotui.ui.screens.VnVideoclipButtonBelowSync()\n"
+                                      "            com.music.spotui.ui.screens.VnVideoclipButton()\n"
                                       "        }\n"
                                   )
                                   be += 1
@@ -5827,7 +5845,14 @@ jobs:
           replace(player, """        PlayerBackdrop(palette, outgoingPalette, blend, state.coverUrl, shownCoverUrl, portrait = !landscape)
                   if (canvasUrl != null) {""", """        PlayerBackdrop(palette, outgoingPalette, blend, state.coverUrl, shownCoverUrl, portrait = !landscape)
                   if (focusMode) {
-                      VnFocusPlayer(state, shownCoverUrl, tint, landscape, onExit = { focusRequested = false })
+                      VnFocusPlayer(
+                          state = state,
+                          coverUrl = shownCoverUrl,
+                          canvasUrl = canvasUrl.takeIf { focusPrefs.playerFocusCanvas },
+                          tint = tint,
+                          landscape = landscape,
+                          onExit = { focusRequested = false },
+                      )
                       return@BoxWithConstraints
                   }
                   if (canvasUrl != null) {""")
@@ -5940,9 +5965,12 @@ jobs:
           cat > app/src/main/java/com/music/spotui/ui/immersive/player/VnFocusPlayer.kt <<'VNERA_KOTLIN'
           package com.music.spotui.ui.immersive.player
 
+          import androidx.compose.animation.core.tween
+          import androidx.compose.animation.core.animateFloatAsState
           import androidx.compose.foundation.background
           import androidx.compose.foundation.clickable
           import androidx.compose.foundation.layout.Arrangement
+          import androidx.compose.foundation.layout.Box
           import androidx.compose.foundation.layout.BoxWithConstraints
           import androidx.compose.foundation.layout.Column
           import androidx.compose.foundation.layout.Row
@@ -5960,26 +5988,40 @@ jobs:
           import androidx.compose.material3.Text
           import androidx.compose.runtime.Composable
           import androidx.compose.runtime.CompositionLocalProvider
+          import androidx.compose.runtime.getValue
+          import androidx.compose.runtime.mutableStateOf
+          import androidx.compose.runtime.remember
+          import androidx.compose.runtime.setValue
           import androidx.compose.ui.Alignment
           import androidx.compose.ui.Modifier
           import androidx.compose.ui.draw.clip
           import androidx.compose.ui.draw.drawBehind
           import androidx.compose.ui.geometry.Size
           import androidx.compose.ui.graphics.Color
+          import androidx.compose.ui.graphics.graphicsLayer
           import androidx.compose.ui.res.stringResource
           import androidx.compose.ui.semantics.Role
+          import androidx.compose.ui.semantics.contentDescription
+          import androidx.compose.ui.semantics.semantics
           import androidx.compose.ui.text.style.TextAlign
           import androidx.compose.ui.text.style.TextOverflow
           import androidx.compose.ui.unit.dp
           import app.myspoti.engine.R
+          import com.music.spotui.ui.components.CanvasPlayer
           import com.music.spotui.ui.components.rememberFrameClock
           import com.music.spotui.ui.immersive.Immersive
           import com.music.spotui.ui.immersive.components.ImmersiveCover
+          import com.music.spotui.ui.look.rememberReduceMotion
+          import com.music.spotui.ui.navigation.PlayerSheet
+          import com.music.spotui.ui.screens.CanvasVideo
+          import com.music.spotui.ui.screens.VnVideoclipButton
+          import com.music.spotui.video.MusicVideoController
 
           @Composable
           internal fun VnFocusPlayer(
               state: ImmersivePlayerState,
               coverUrl: String,
+              canvasUrl: String?,
               tint: Color,
               landscape: Boolean,
               onExit: () -> Unit,
@@ -5993,15 +6035,31 @@ jobs:
                           else minOf(maxWidth, maxHeight * 0.58f, 420.dp)
                       val coverAction = stringResource(R.string.vn_player_focus_exit)
                       val cover: @Composable () -> Unit = {
-                          ImmersiveCover(
-                              url = coverUrl,
-                              modifier = Modifier.size(artwork).clickable(
-                                  onClickLabel = coverAction,
-                                  role = Role.Button,
-                                  onClick = onExit,
-                              ),
-                              contentDescription = state.title,
-                          )
+                          Box(Modifier.size(artwork).clip(Immersive.CoverMedium)) {
+                              ImmersiveCover(url = coverUrl, modifier = Modifier.fillMaxSize())
+                              if (canvasUrl != null) {
+                                  var firstFrame by remember(canvasUrl) {
+                                      mutableStateOf(CanvasPlayer.isReady(canvasUrl))
+                                  }
+                                  val opacity by animateFloatAsState(
+                                      targetValue = if (firstFrame) 1f else 0f,
+                                      animationSpec = tween(if (rememberReduceMotion()) 0 else 320),
+                                      label = "focusCanvasOpacity",
+                                  )
+                                  CanvasVideo(
+                                      url = canvasUrl,
+                                      playing = PlayerSheet.open.value && state.playing && !state.buffering &&
+                                          !MusicVideoController.on.value,
+                                      onFirstFrame = { firstFrame = true },
+                                      modifier = Modifier.fillMaxSize().graphicsLayer { alpha = opacity },
+                                  )
+                              }
+                              Box(
+                                  Modifier.fillMaxSize()
+                                      .semantics { contentDescription = state.title }
+                                      .clickable(onClickLabel = coverAction, role = Role.Button, onClick = onExit),
+                              )
+                          }
                       }
                       if (landscape) {
                           Row(
@@ -6072,6 +6130,7 @@ jobs:
                       modifier = Modifier.padding(top = 10.dp),
                       currentLineOnly = true,
                   )
+                  VnVideoclipButton(modifier = Modifier.padding(top = 6.dp))
               }
           }
           VNERA_KOTLIN
