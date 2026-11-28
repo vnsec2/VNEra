@@ -184,6 +184,8 @@ jobs:
               const val KEY_ANIM_MODE = "element_animation_mode"
               const val KEY_ANIM_PAUSE_ON_PAUSE = "element_animation_pause_on_playback_pause"
               const val KEY_PLAYBACK_ALERTS = "playback_quality_order_alerts"
+              const val PLAYER_VOLUME_HOLD_MUTE_AVAILABLE = false
+              private const val KEY_PLAYER_VOLUME_HOLD_MUTE = "player_volume_hold_mute_enabled"
               const val KEY_KEEP_SHUFFLE = "keep_shuffle_enabled"
               const val KEY_SHUFFLE_LOCKED_ON = "shuffle_locked_on"
               const val KEY_LAST_BACKUP_JSON = "last_loaded_backup_json"
@@ -227,6 +229,7 @@ jobs:
               var isPlaybackPlaying by mutableStateOf(false)
               @Volatile var hasDirectPlayerIsPlaying = false
               var playbackAlertsEnabled by mutableStateOf(false); private set
+              var playerVolumeHoldMuteEnabled by mutableStateOf(false); private set
               var keepShuffleEnabled by mutableStateOf(false); private set
               var shuffleLockedOn by mutableStateOf(false); private set
               var cachedExtensionsText by mutableStateOf(""); private set
@@ -418,6 +421,7 @@ jobs:
                   elementAnimMode = sp.getInt(KEY_ANIM_MODE, 1).coerceIn(1, 3)
                   elementAnimPauseOnPause = sp.getBoolean(KEY_ANIM_PAUSE_ON_PAUSE, true)
                   playbackAlertsEnabled = false
+                  playerVolumeHoldMuteEnabled = sp.getBoolean(KEY_PLAYER_VOLUME_HOLD_MUTE, false)
                   val keep = sp.getBoolean(KEY_KEEP_SHUFFLE, false)
                   val locked = keep && sp.getBoolean(KEY_SHUFFLE_LOCKED_ON, false)
                   keepShuffleEnabled = keep
@@ -481,6 +485,11 @@ jobs:
                   prefs(c).edit().putBoolean(KEY_ANIM_PAUSE_ON_PAUSE, pause).apply()
               }
               fun updatePlaybackAlerts(c: Context, en: Boolean) { playbackAlertsEnabled = en; prefs(c).edit().putBoolean(KEY_PLAYBACK_ALERTS, en).apply() }
+              fun updatePlayerVolumeHoldMute(c: Context, enabled: Boolean) {
+                  ensureInit(c)
+                  playerVolumeHoldMuteEnabled = enabled
+                  prefs(c).edit().putBoolean(KEY_PLAYER_VOLUME_HOLD_MUTE, enabled).apply()
+              }
               fun updateKeepShuffle(c: Context, en: Boolean) {
                   ensureInit(c)
                   keepShuffleEnabled = en
@@ -665,6 +674,7 @@ jobs:
                   KEY_ANIM_MODE,
                   KEY_ANIM_PAUSE_ON_PAUSE,
                   KEY_PLAYBACK_ALERTS,
+                  KEY_PLAYER_VOLUME_HOLD_MUTE,
                   KEY_KEEP_SHUFFLE,
                   KEY_SHUFFLE_LOCKED_ON,
                   KEY_LYRICS_BEAUTIFUL,
@@ -2564,6 +2574,12 @@ jobs:
               val c = LocalContext.current
               VnFpsPref.ensureInit(c)
               VnSectionBlock(sectionTitle = "VNERA · ΑΝΑΠΑΡΑΓΩΓΗ", modifier = modifier) {
+                  if (VnFpsPref.PLAYER_VOLUME_HOLD_MUTE_AVAILABLE) VnNativeSwitchRow(
+                      title = "Σίγαση με παρατεταμένο πάτημα",
+                      subtitle = "Κράτα πατημένο το − στον Immersive player για σίγαση. Κράτησέ το ξανά ή πάτησε + για επαναφορά της έντασης.",
+                      checked = VnFpsPref.playerVolumeHoldMuteEnabled,
+                      onCheckedChange = { VnFpsPref.updatePlayerVolumeHoldMute(c, it) }
+                  )
                   VnNativeSwitchRow(
                       title = "Διατήρηση Τυχαίας Σειράς",
                       subtitle = "Επαναφέρει αυτόματα τη Τυχαία Σειρά αν την κλείσει μόνος του ο player, χωρίς να επεμβαίνει όταν την κλείνεις εσύ",
@@ -4603,6 +4619,179 @@ jobs:
           if patched_any:
               print("Lyrics scroll stability patches applied cleanly.")
           PY
+
+      - name: Add VNEra player hold-to-mute control
+        if: github.ref == 'refs/heads/VNERaBase1.0.10'
+        run: |
+          python3 <<'PYTHON'
+          from pathlib import Path
+
+          player_dir = Path("app/src/main/java/com/music/spotui/ui/immersive/player")
+          state_path = player_dir / "PlayerState.kt"
+          controls_path = player_dir / "PlayerControls.kt"
+          settings_path = player_dir.parents[1] / "screens/VnFrameRateManager.kt"
+
+          def replace_once(source, original, replacement, path):
+              if source.count(original) != 1:
+                  raise SystemExit(f"{path}: cannot apply the hold-to-mute change to this source")
+              return source.replace(original, replacement, 1)
+
+          def patch_state(source):
+              if "fun toggleMute()" in source and "fun restoreMutedVolume()" in source:
+                  return source
+              source = replace_once(
+                  source,
+                  "import androidx.compose.runtime.mutableStateOf\n",
+                  "import androidx.compose.runtime.mutableStateMapOf\nimport androidx.compose.runtime.mutableStateOf\n",
+                  state_path,
+              )
+              source = replace_once(
+                  source,
+                  """    private val remote: Boolean get() = com.music.spotui.di.SongPlayer.activeDevice.value != null
+          """,
+                  """    private companion object {
+                  // Keep the restore levels if the player panel is closed and reopened.
+                  val volumeBeforeMute = mutableStateMapOf<String?, Float>()
+              }
+
+              private val deviceId: String? get() = com.music.spotui.di.SongPlayer.activeDevice.value?.id
+              private val remote: Boolean get() = deviceId != null
+              val hasMutedVolume: Boolean get() = volumeBeforeMute.containsKey(deviceId)
+          """,
+                  state_path,
+              )
+              source = replace_once(
+                  source,
+                  "    fun drag(to: Float) {\n        dragging = true\n        // Follow the finger exactly;",
+                  "    fun drag(to: Float) {\n        volumeBeforeMute.remove(deviceId)\n        dragging = true\n        // Follow the finger exactly;",
+                  state_path,
+              )
+              return replace_once(
+                  source,
+                  """        val target = (read() + delta).coerceIn(0f, 1f)
+                  if (remote) {
+          """,
+                  """        val current = read()
+                  val target = (current + delta).coerceIn(0f, 1f)
+                  if (current > 0f || target > 0f) volumeBeforeMute.remove(deviceId)
+                  setAndAnimate(target)
+              }
+
+              fun toggleMute() {
+                  val current = read()
+                  if (current == 0f) {
+                      restoreMutedVolume()
+                  } else {
+                      volumeBeforeMute[deviceId] = current
+                      setAndAnimate(0f)
+                  }
+              }
+
+              fun restoreMutedVolume(): Boolean {
+                  val previous = volumeBeforeMute.remove(deviceId) ?: return false
+                  if (read() != 0f) return false
+                  setAndAnimate(previous)
+                  return true
+              }
+
+              fun observeLevel(): Float = read().also { current ->
+                  if (current > 0f) volumeBeforeMute.remove(deviceId)
+              }
+
+              private fun setAndAnimate(target: Float) {
+                  if (remote) {
+          """,
+                  state_path,
+              ).replace(
+                  "val remote = com.music.spotui.di.SongPlayer.activeDevice.value != null",
+                  "val deviceId = com.music.spotui.di.SongPlayer.activeDevice.value?.id",
+                  1,
+              ).replace(
+                  """    LaunchedEffect(system, remote, remoteLevel) {
+                  if (!volume.dragging) volume.level.animateTo(volume.read(), tween(durationMillis = 220, easing = FastOutSlowInEasing))
+          """,
+                  """    LaunchedEffect(system, deviceId, remoteLevel) {
+                  val current = volume.observeLevel()
+                  if (!volume.dragging) volume.level.animateTo(current, tween(durationMillis = 220, easing = FastOutSlowInEasing))
+          """,
+                  1,
+              )
+
+          def patch_controls(source):
+              if "volume::toggleMute" in source and "volume.restoreMutedVolume()" in source:
+                  return source
+              source = replace_once(
+                  source,
+                  "@Composable\ninternal fun VolumeRow(",
+                  "@OptIn(ExperimentalFoundationApi::class)\n@Composable\ninternal fun VolumeRow(",
+                  controls_path,
+              )
+              source = replace_once(
+                  source,
+                  "        val step = com.music.spotui.data.preferences.PlayerVolumeButtonsPref.step\n",
+                  """        val step = com.music.spotui.data.preferences.PlayerVolumeButtonsPref.step
+                  val holdMuteEnabled = com.music.spotui.ui.screens.VnFpsPref.playerVolumeHoldMuteEnabled
+                  val minusEnabled = buttonsEnabled || holdMuteEnabled
+                  val plusEnabled = buttonsEnabled || volume.hasMutedVolume
+          """,
+                  controls_path,
+              )
+              source = replace_once(
+                  source,
+                  """            tint = LocalPlayerTint.current.copy(alpha = if (buttonsEnabled) 0.9f else 0.5f),
+                      modifier = Modifier
+                          .size(20.dp)
+                          .then(if (buttonsEnabled) Modifier.clickable { Haptics.click(); volume.bump(-1, step) } else Modifier),
+          """,
+                  """            tint = LocalPlayerTint.current.copy(alpha = if (minusEnabled) 0.9f else 0.5f),
+                      modifier = Modifier
+                          .size(20.dp)
+                          .combinedClickable(
+                              enabled = minusEnabled,
+                              onLongClick = if (holdMuteEnabled) volume::toggleMute else null,
+                              onClick = {
+                                  if (buttonsEnabled) {
+                                      Haptics.click()
+                                      volume.bump(-1, step)
+                                  }
+                              },
+                          ),
+          """,
+                  controls_path,
+              )
+              return replace_once(
+                  source,
+                  """            tint = LocalPlayerTint.current.copy(alpha = if (buttonsEnabled) 0.9f else 0.5f),
+                      modifier = Modifier
+                          .size(20.dp)
+                          .then(if (buttonsEnabled) Modifier.clickable { Haptics.click(); volume.bump(1, step) } else Modifier),
+          """,
+                  """            tint = LocalPlayerTint.current.copy(alpha = if (plusEnabled) 0.9f else 0.5f),
+                      modifier = Modifier
+                          .size(20.dp)
+                          .clickable(enabled = plusEnabled) {
+                              Haptics.click()
+                              if (!volume.restoreMutedVolume() && buttonsEnabled) volume.bump(1, step)
+                          },
+          """,
+                  controls_path,
+              )
+
+          state = patch_state(state_path.read_text(encoding="utf-8"))
+          controls = patch_controls(controls_path.read_text(encoding="utf-8"))
+          settings = settings_path.read_text(encoding="utf-8")
+          if "const val PLAYER_VOLUME_HOLD_MUTE_AVAILABLE = true" not in settings:
+              settings = replace_once(
+                  settings,
+                  "const val PLAYER_VOLUME_HOLD_MUTE_AVAILABLE = false",
+                  "const val PLAYER_VOLUME_HOLD_MUTE_AVAILABLE = true",
+                  settings_path,
+              )
+
+          state_path.write_text(state, encoding="utf-8")
+          controls_path.write_text(controls, encoding="utf-8")
+          settings_path.write_text(settings, encoding="utf-8")
+          PYTHON
 
       - name: Build Debug APK
         run: |
