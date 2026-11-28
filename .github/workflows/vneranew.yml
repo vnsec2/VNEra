@@ -6440,7 +6440,7 @@ jobs:
                           ImmersiveSwitchRow(
                               stringResource(R.string.vn_clip_cache),
                               checked = com.music.spotui.video.ClipPreferences.cacheEnabled,
-                              onChecked = com.music.spotui.video.ClipPreferences::setCacheEnabled,
+                              onChecked = com.music.spotui.video.ClipPreferences::updateCacheEnabled,
                               detail = stringResource(
                                   R.string.vn_clip_cache_detail,
                                   android.text.format.Formatter.formatShortFileSize(ctx, usage?.videoclips ?: 0L),
@@ -6472,7 +6472,7 @@ jobs:
                       android.text.format.Formatter.formatShortFileSize(ctx, usage?.videoclips ?: 0L),
                   ),
                   checked = com.music.spotui.video.ClipPreferences.cacheEnabled,
-                  onChecked = com.music.spotui.video.ClipPreferences::setCacheEnabled,
+                  onChecked = com.music.spotui.video.ClipPreferences::updateCacheEnabled,
               )
               OptionRow(
                   label = stringResource(R.string.settings_storage_clear_on_start),""")
@@ -6504,20 +6504,20 @@ jobs:
               var cacheEnabled by mutableStateOf(prefs.getBoolean("clip_stream_cache", true))
                   private set
 
-              fun setQuality(height: Int) {
+              fun updateQuality(height: Int) {
                   if (height !in qualityOptions || height == quality) return
                   quality = height
                   prefs.edit().putInt("clip_quality", height).apply()
                   MusicVideoController.onEnergyPolicyChanged()
               }
 
-              fun setControlsTimeout(millis: Int) {
+              fun updateControlsTimeout(millis: Int) {
                   if (millis !in controlsOptions || millis == controlsTimeout) return
                   controlsTimeout = millis
                   prefs.edit().putInt("clip_controls_timeout", millis).apply()
               }
 
-              fun setCacheEnabled(enabled: Boolean) {
+              fun updateCacheEnabled(enabled: Boolean) {
                   if (enabled == cacheEnabled) return
                   cacheEnabled = enabled
                   prefs.edit().putBoolean("clip_stream_cache", enabled).apply()
@@ -6561,7 +6561,7 @@ jobs:
                   options = ClipPreferences.qualityOptions,
                   selected = ClipPreferences.quality,
                   label = { if (it == 0) autoLabel else "${it}p" },
-                  onSelect = ClipPreferences::setQuality,
+                  onSelect = ClipPreferences::updateQuality,
                   modifier = modifier,
               )
           }
@@ -6582,7 +6582,7 @@ jobs:
                           if (tenth == 0) "$whole $seconds" else "$whole$separator$tenth $seconds"
                       }
                   },
-                  onSelect = ClipPreferences::setControlsTimeout,
+                  onSelect = ClipPreferences::updateControlsTimeout,
                   modifier = modifier,
               )
           }
@@ -6640,7 +6640,7 @@ jobs:
                               horizontalArrangement = Arrangement.spacedBy(12.dp),
                           ) {
                               Text(stringResource(R.string.vn_clip_cache), modifier = Modifier.weight(1f))
-                              Switch(checked = ClipPreferences.cacheEnabled, onCheckedChange = ClipPreferences::setCacheEnabled)
+                              Switch(checked = ClipPreferences.cacheEnabled, onCheckedChange = ClipPreferences::updateCacheEnabled)
                           }
                       }
                   },
