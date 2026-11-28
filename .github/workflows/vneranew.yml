@@ -186,6 +186,8 @@ jobs:
               const val KEY_PLAYBACK_ALERTS = "playback_quality_order_alerts"
               const val PLAYER_VOLUME_HOLD_MUTE_AVAILABLE = false
               private const val KEY_PLAYER_VOLUME_HOLD_MUTE = "player_volume_hold_mute_enabled"
+              const val PLAYER_DURATION_SETTING_AVAILABLE = false
+              private const val KEY_PLAYER_SHOW_TOTAL_DURATION = "player_show_total_duration"
               const val QUEUE_VISIBILITY_SETTINGS_AVAILABLE = false
               private const val KEY_QUEUE_PROVIDERS_VISIBLE = "queue_providers_visible"
               private const val KEY_QUEUE_MOODS_VISIBLE = "queue_moods_visible"
@@ -233,6 +235,7 @@ jobs:
               @Volatile var hasDirectPlayerIsPlaying = false
               var playbackAlertsEnabled by mutableStateOf(false); private set
               var playerVolumeHoldMuteEnabled by mutableStateOf(false); private set
+              var playerShowTotalDuration by mutableStateOf(false); private set
               var queueProvidersVisible by mutableStateOf(true); private set
               var queueMoodsVisible by mutableStateOf(true); private set
               var keepShuffleEnabled by mutableStateOf(false); private set
@@ -427,6 +430,7 @@ jobs:
                   elementAnimPauseOnPause = sp.getBoolean(KEY_ANIM_PAUSE_ON_PAUSE, true)
                   playbackAlertsEnabled = false
                   playerVolumeHoldMuteEnabled = sp.getBoolean(KEY_PLAYER_VOLUME_HOLD_MUTE, false)
+                  playerShowTotalDuration = sp.getBoolean(KEY_PLAYER_SHOW_TOTAL_DURATION, false)
                   queueProvidersVisible = sp.getBoolean(KEY_QUEUE_PROVIDERS_VISIBLE, true)
                   queueMoodsVisible = sp.getBoolean(KEY_QUEUE_MOODS_VISIBLE, true)
                   val keep = sp.getBoolean(KEY_KEEP_SHUFFLE, false)
@@ -496,6 +500,11 @@ jobs:
                   ensureInit(c)
                   playerVolumeHoldMuteEnabled = enabled
                   prefs(c).edit().putBoolean(KEY_PLAYER_VOLUME_HOLD_MUTE, enabled).apply()
+              }
+              fun updatePlayerShowTotalDuration(c: Context, showTotal: Boolean) {
+                  ensureInit(c)
+                  playerShowTotalDuration = showTotal
+                  prefs(c).edit().putBoolean(KEY_PLAYER_SHOW_TOTAL_DURATION, showTotal).apply()
               }
               fun updateQueueProvidersVisible(c: Context, visible: Boolean) {
                   queueProvidersVisible = visible
@@ -690,6 +699,7 @@ jobs:
                   KEY_ANIM_PAUSE_ON_PAUSE,
                   KEY_PLAYBACK_ALERTS,
                   KEY_PLAYER_VOLUME_HOLD_MUTE,
+                  KEY_PLAYER_SHOW_TOTAL_DURATION,
                   KEY_QUEUE_PROVIDERS_VISIBLE,
                   KEY_QUEUE_MOODS_VISIBLE,
                   KEY_KEEP_SHUFFLE,
@@ -2489,6 +2499,16 @@ jobs:
               val rates = remember(c) { c.findActivity()?.let(::getSupportedRefreshRates).orEmpty() }
 
               VnSectionBlock(sectionTitle = "VNERA · ΕΜΦΑΝΙΣΗ", modifier = modifier) {
+                  if (VnFpsPref.PLAYER_DURATION_SETTING_AVAILABLE) {
+                      VnNativeSwitchRow(
+                          title = "Συνολική διάρκεια τραγουδιού",
+                          subtitle = "Δείχνει τη συνολική διάρκεια δεξιά στη μπάρα. Πάτησε τον χρόνο για εναλλαγή.",
+                          checked = VnFpsPref.playerShowTotalDuration,
+                          onCheckedChange = { VnFpsPref.updatePlayerShowTotalDuration(c, it) }
+                      )
+                      VnCardDivider()
+                  }
+
                   if (VnFpsPref.QUEUE_VISIBILITY_SETTINGS_AVAILABLE) {
                       VnNativeSwitchRow(
                           title = "Απόκρυψη πηγών προτάσεων",
@@ -4831,7 +4851,7 @@ jobs:
           settings_path.write_text(settings, encoding="utf-8")
           PYTHON
 
-      - name: Apply queue appearance preferences and align the lyric preview clock
+      - name: Apply player appearance preferences and align the lyric preview clock
         if: github.ref == 'refs/heads/VNERaBase1.0.10'
         run: |
           python3 <<'PYTHON'
@@ -4854,6 +4874,14 @@ jobs:
                   settings,
                   "const val QUEUE_VISIBILITY_SETTINGS_AVAILABLE = false",
                   "const val QUEUE_VISIBILITY_SETTINGS_AVAILABLE = true",
+                  settings_path,
+              )
+
+          if "const val PLAYER_DURATION_SETTING_AVAILABLE = true" not in settings:
+              settings = replace_once(
+                  settings,
+                  "const val PLAYER_DURATION_SETTING_AVAILABLE = false",
+                  "const val PLAYER_DURATION_SETTING_AVAILABLE = true",
                   settings_path,
               )
 
@@ -4890,6 +4918,42 @@ jobs:
                   "            val idx = lyrics.lines.indexOfLast { it.timeMs <= pos + 180L }\n",
                   "            val lineLeadMs = if (wordMode) 0L else 180L\n"
                   "            val idx = lyrics.lines.indexOfLast { it.timeMs <= pos + lineLeadMs }\n",
+                  preview_path,
+              )
+
+          if "prefs.updatePlayerShowTotalDuration(" not in preview:
+              preview = replace_once(
+                  preview,
+                  """    val elapsed = (shown * duration).toLong()
+              PlayerTimeLabels {
+          """,
+                  """    val elapsed = (shown * duration).toLong()
+              val context = androidx.compose.ui.platform.LocalContext.current
+              val prefs = com.music.spotui.ui.screens.VnFpsPref
+              LaunchedEffect(context) { prefs.ensureInit(context) }
+              val showTotal = duration > 0L && prefs.playerShowTotalDuration
+              PlayerTimeLabels {
+          """,
+                  preview_path,
+              )
+              preview = replace_once(
+                  preview,
+                  """            text = "-" + formatTime(duration - elapsed),
+                      style = Immersive.Caption,
+                      color = LocalPlayerTint.current.copy(alpha = 0.72f),
+                  )
+          """,
+                  """            text = if (showTotal) formatTime(duration) else "-" + formatTime(duration - elapsed),
+                      style = Immersive.Caption,
+                      color = LocalPlayerTint.current.copy(alpha = 0.72f),
+                      modifier = Modifier.clickable(
+                          enabled = duration > 0L,
+                          role = androidx.compose.ui.semantics.Role.Button,
+                      ) {
+                          prefs.updatePlayerShowTotalDuration(context, !prefs.playerShowTotalDuration)
+                      },
+                  )
+          """,
                   preview_path,
               )
 
