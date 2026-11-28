@@ -6716,6 +6716,129 @@ jobs:
               path.write_text(source, encoding="utf-8")
           VNERA_PYTHON
 
+      - name: Add short AutoMix outro loops
+        if: github.ref == 'refs/heads/VNERaBase1.0.10'
+        run: |
+          python3 <<'VNERA_PYTHON'
+          from pathlib import Path
+
+          app = Path("app/src/main/java/com/music/spotui")
+          core = Path("automix/src/main/kotlin/app/myspoti/automix/segue")
+          edits = {}
+
+          def replace(path, old, new):
+              source = edits.get(path)
+              if source is None:
+                  source = path.read_text(encoding="utf-8")
+              if source.count(old) != 1:
+                  raise SystemExit(f"{path}: expected exactly one match for {old.splitlines()[0]}")
+              edits[path] = source.replace(old, new, 1)
+
+          tuning = core / "SegueTuning.kt"
+          replace(tuning, """package app.myspoti.automix.segue
+
+          """, """package app.myspoti.automix.segue
+
+          enum class OutroLoops { STYLE, SHORT, OFF }
+
+          """)
+          replace(tuning, """    val holdRampUs: Long = 400_000,
+          """, """    val holdRampUs: Long = 400_000,
+              /** Keep catalogue timing for the planner harness, or choose the app's short outro loop. */
+              val outroLoops: OutroLoops = OutroLoops.STYLE,
+          """)
+
+          policy = core / "OrpheonPolicy.kt"
+          replace(policy, """            for (style in OrpheonStyles.of(OrpheonFamily.LOCKED, genre)) {
+                          val weight""", """            for (style in OrpheonStyles.of(OrpheonFamily.LOCKED, genre)) {
+                          val loopStyle = style.sound == StyleSound.LOOP_OUT
+                          if (loopStyle && (all.outroLoops == OutroLoops.OFF ||
+                                  (all.outroLoops == OutroLoops.SHORT && !r.eq))) continue
+                          val weight""")
+          replace(policy, """                        if (spanA <= 0 || spanB <= 0) continue
+                                  val toOut""", """                        if (spanA <= 0 || spanB <= 0) continue
+                                  if (loopStyle && all.outroLoops == OutroLoops.SHORT) {
+                                      val beatsA = barsA * a.beatsPerBar
+                                      if (beatsA < 3 || spanA / beatsA !in 0.25..1.0) continue
+                                  }
+                                  val toOut""")
+
+          styles = core / "OrpheonStyles.kt"
+          replace(styles, """        val first = style.loops.first().at
+                  val near""", """        // Leave three beats for the original slice and two repeats.
+                  val steps = if (tuning.outroLoops == OutroLoops.SHORT && place.beats >= 3) {
+                      listOf(LoopStep((place.beats - 3).toDouble() / place.beats, 1.0))
+                  } else style.loops
+                  val first = steps.first().at
+                  val near""")
+          replace(styles, "emptyList() else style.loops.map { step ->", "emptyList() else steps.map { step ->")
+
+          settings = app / "automix/AutoMix.kt"
+          replace(settings, """    val segueActive: Boolean get() = segue && style == 0
+          """, """    val segueActive: Boolean get() = segue && style == 0
+
+              var shortOutroLoop by mutableStateOf(Graph.app.getSharedPreferences(PREFS, 0).getBoolean("automix_short_outro_loop", false))
+                  private set
+
+              val shortOutroLoopAvailable: Boolean get() = segueActive && orpheon && djEq
+
+              fun changeShortOutroLoop(value: Boolean) {
+                  shortOutroLoop = value
+                  Graph.app.getSharedPreferences(PREFS, 0).edit().putBoolean("automix_short_outro_loop", value).apply()
+                  com.music.spotui.di.LocalPlayer.autoMixSettingsChanged()
+              }
+          """)
+          replace(settings, """                ideas = if (orpheon) ideas else 0)))
+          """, """                ideas = if (orpheon) ideas else 0,
+                          outroLoops = when {
+                              app.myspoti.engine.BuildConfig.APPLICATION_ID == "app.myspoti.automixlab" ->
+                                  app.myspoti.automix.segue.OutroLoops.STYLE
+                              shortOutroLoop -> app.myspoti.automix.segue.OutroLoops.SHORT
+                              else -> app.myspoti.automix.segue.OutroLoops.OFF
+                          })))
+          """)
+
+          classic = app / "ui/screens/SettingsScreen.kt"
+          replace(classic, """        // Each Orpheon idea on its own switch, only in the Mix Lab build, so their text is not translated.
+          """, """        OptionRow(
+                      label = stringResource(R.string.vn_automix_outro_loop),
+                      detail = stringResource(R.string.vn_automix_outro_loop_detail),
+                      checked = automix.shortOutroLoop,
+                      enabled = automix.shortOutroLoopAvailable,
+                      onChecked = automix::changeShortOutroLoop,
+                  )
+                  // Each Orpheon idea on its own switch, only in the Mix Lab build, so their text is not translated.
+          """)
+          immersive = app / "ui/immersive/pages/ImmersiveSettingsScreen.kt"
+          replace(immersive, """        if (mode == TransitionMode.AUTOMIX) immersiveGroup("automix", headerRes = R.string.settings_automix_options, footerRes = R.string.settings_automix_detail) {
+          """, """        if (mode == TransitionMode.AUTOMIX) immersiveGroup("automix", headerRes = R.string.settings_automix_options, footerRes = R.string.settings_automix_detail) {
+                      row {
+                          ImmersiveSwitchRow(
+                              stringResource(R.string.vn_automix_outro_loop),
+                              checked = automix.shortOutroLoop,
+                              enabled = automix.shortOutroLoopAvailable,
+                              onChecked = automix::changeShortOutroLoop,
+                              detail = stringResource(R.string.vn_automix_outro_loop_detail),
+                          )
+                      }
+          """)
+
+          for path, source in edits.items():
+              path.write_text(source, encoding="utf-8")
+          VNERA_PYTHON
+          cat > app/src/main/res/values/vnera_automix_outro.xml <<'VNERA_XML'
+          <resources>
+              <string name="vn_automix_outro_loop">Short outro loop</string>
+              <string name="vn_automix_outro_loop_detail">Repeats a short slice of the outgoing song in suitable mixes. Requires Beat Blend, Segue, Orpheon and DJ EQ.</string>
+          </resources>
+          VNERA_XML
+          cat > app/src/main/res/values-el/vnera_automix_outro.xml <<'VNERA_XML'
+          <resources>
+              <string name="vn_automix_outro_loop">Σύντομο loop πριν από το επόμενο</string>
+              <string name="vn_automix_outro_loop_detail">Επαναλαμβάνει ένα μικρό μέρος του τραγουδιού στις κατάλληλες μεταβάσεις. Χρειάζεται μίξη στον ρυθμό, Segue, Orpheon και DJ EQ.</string>
+          </resources>
+          VNERA_XML
+
       - name: Build Debug APK
         run: |
           chmod +x gradlew
