@@ -186,6 +186,12 @@ jobs:
               const val KEY_PLAYBACK_ALERTS = "playback_quality_order_alerts"
               const val PLAYER_VOLUME_HOLD_MUTE_AVAILABLE = false
               private const val KEY_PLAYER_VOLUME_HOLD_MUTE = "player_volume_hold_mute_enabled"
+              const val HOME_APPEARANCE_AVAILABLE = false
+              private const val KEY_HOME_CUSTOM_BACKGROUND = "home_custom_background"
+              private const val KEY_HOME_BACKGROUND_COLOR = "home_background_color"
+              private const val KEY_HOME_BACKGROUND_OPACITY = "home_background_opacity"
+              private const val KEY_HOME_BACKGROUND_MOTION = "home_background_motion"
+              private const val KEY_MANUAL_QUEUE_BADGE = "manual_queue_badge"
               const val PLAYER_DURATION_SETTING_AVAILABLE = false
               private const val KEY_PLAYER_SHOW_TOTAL_DURATION = "player_show_total_duration"
               const val QUEUE_VISIBILITY_SETTINGS_AVAILABLE = false
@@ -236,6 +242,16 @@ jobs:
               var playbackAlertsEnabled by mutableStateOf(false); private set
               var playerVolumeHoldMuteEnabled by mutableStateOf(false); private set
               var playerShowTotalDuration by mutableStateOf(false); private set
+              var homeCustomBackground by mutableStateOf(false)
+                  private set
+              var homeBackgroundColor by mutableLongStateOf(0L)
+                  private set
+              var homeBackgroundOpacity by mutableFloatStateOf(0.45f)
+                  private set
+              var homeBackgroundMotion by mutableStateOf(false)
+                  private set
+              var manualQueueBadge by mutableStateOf(false)
+                  private set
               var queueProvidersVisible by mutableStateOf(true); private set
               var queueMoodsVisible by mutableStateOf(true); private set
               var keepShuffleEnabled by mutableStateOf(false); private set
@@ -431,6 +447,11 @@ jobs:
                   playbackAlertsEnabled = false
                   playerVolumeHoldMuteEnabled = sp.getBoolean(KEY_PLAYER_VOLUME_HOLD_MUTE, false)
                   playerShowTotalDuration = sp.getBoolean(KEY_PLAYER_SHOW_TOTAL_DURATION, false)
+                  homeCustomBackground = sp.getBoolean(KEY_HOME_CUSTOM_BACKGROUND, false)
+                  homeBackgroundColor = sp.getLong(KEY_HOME_BACKGROUND_COLOR, 0L)
+                  homeBackgroundOpacity = sp.getFloat(KEY_HOME_BACKGROUND_OPACITY, 0.45f).coerceIn(0f, 1f)
+                  homeBackgroundMotion = sp.getBoolean(KEY_HOME_BACKGROUND_MOTION, false)
+                  manualQueueBadge = sp.getBoolean(KEY_MANUAL_QUEUE_BADGE, false)
                   queueProvidersVisible = sp.getBoolean(KEY_QUEUE_PROVIDERS_VISIBLE, true)
                   queueMoodsVisible = sp.getBoolean(KEY_QUEUE_MOODS_VISIBLE, true)
                   val keep = sp.getBoolean(KEY_KEEP_SHUFFLE, false)
@@ -505,6 +526,26 @@ jobs:
                   ensureInit(c)
                   playerShowTotalDuration = showTotal
                   prefs(c).edit().putBoolean(KEY_PLAYER_SHOW_TOTAL_DURATION, showTotal).apply()
+              }
+              fun updateHomeCustomBackground(c: Context, value: Boolean) {
+                  homeCustomBackground = value
+                  prefs(c).edit().putBoolean(KEY_HOME_CUSTOM_BACKGROUND, homeCustomBackground).apply()
+              }
+              fun updateHomeBackgroundColor(c: Context, value: Long) {
+                  homeBackgroundColor = value
+                  prefs(c).edit().putLong(KEY_HOME_BACKGROUND_COLOR, homeBackgroundColor).apply()
+              }
+              fun updateHomeBackgroundOpacity(c: Context, value: Float) {
+                  homeBackgroundOpacity = value.coerceIn(0f, 1f)
+                  prefs(c).edit().putFloat(KEY_HOME_BACKGROUND_OPACITY, homeBackgroundOpacity).apply()
+              }
+              fun updateHomeBackgroundMotion(c: Context, value: Boolean) {
+                  homeBackgroundMotion = value
+                  prefs(c).edit().putBoolean(KEY_HOME_BACKGROUND_MOTION, homeBackgroundMotion).apply()
+              }
+              fun updateManualQueueBadge(c: Context, value: Boolean) {
+                  manualQueueBadge = value
+                  prefs(c).edit().putBoolean(KEY_MANUAL_QUEUE_BADGE, manualQueueBadge).apply()
               }
               fun updateQueueProvidersVisible(c: Context, visible: Boolean) {
                   queueProvidersVisible = visible
@@ -700,6 +741,11 @@ jobs:
                   KEY_PLAYBACK_ALERTS,
                   KEY_PLAYER_VOLUME_HOLD_MUTE,
                   KEY_PLAYER_SHOW_TOTAL_DURATION,
+                  KEY_HOME_CUSTOM_BACKGROUND,
+                  KEY_HOME_BACKGROUND_COLOR,
+                  KEY_HOME_BACKGROUND_OPACITY,
+                  KEY_HOME_BACKGROUND_MOTION,
+                  KEY_MANUAL_QUEUE_BADGE,
                   KEY_QUEUE_PROVIDERS_VISIBLE,
                   KEY_QUEUE_MOODS_VISIBLE,
                   KEY_KEEP_SHUFFLE,
@@ -2499,6 +2545,52 @@ jobs:
               val rates = remember(c) { c.findActivity()?.let(::getSupportedRefreshRates).orEmpty() }
 
               VnSectionBlock(sectionTitle = "VNERA · ΕΜΦΑΝΙΣΗ", modifier = modifier) {
+                  if (VnFpsPref.HOME_APPEARANCE_AVAILABLE) {
+                      VnNativeSwitchRow(
+                          title = "Χρώμα φόντου Αρχικής",
+                          subtitle = "Εμφανίζει απαλά το χρώμα που επιλέγεις στην Αρχική",
+                          checked = VnFpsPref.homeCustomBackground,
+                          onCheckedChange = { VnFpsPref.updateHomeCustomBackground(c, it) }
+                      )
+                      if (VnFpsPref.homeCustomBackground) {
+                          Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp)) {
+                              VnColorSwatchRow(
+                                  selectedArgb = VnFpsPref.homeBackgroundColor,
+                                  onSelect = { VnFpsPref.updateHomeBackgroundColor(c, it) }
+                              )
+                              Spacer(Modifier.height(12.dp))
+                              var opacity by remember(VnFpsPref.homeBackgroundOpacity) {
+                                  mutableFloatStateOf(VnFpsPref.homeBackgroundOpacity)
+                              }
+                              Text(
+                                  text = "Αδιαφάνεια φόντου · ${(opacity * 100).roundToInt()}%",
+                                  style = MaterialTheme.typography.bodyMedium
+                              )
+                              Slider(
+                                  value = opacity,
+                                  onValueChange = { opacity = it },
+                                  onValueChangeFinished = { VnFpsPref.updateHomeBackgroundOpacity(c, opacity) },
+                                  modifier = Modifier.fillMaxWidth()
+                              )
+                          }
+                      }
+                      VnCardDivider()
+                      VnNativeSwitchRow(
+                          title = "Κίνηση φόντου Αρχικής",
+                          subtitle = "Αργή κίνηση όσο παίζει μουσική, με το χρώμα φόντου ενεργό",
+                          checked = VnFpsPref.homeBackgroundMotion,
+                          onCheckedChange = { VnFpsPref.updateHomeBackgroundMotion(c, it) }
+                      )
+                      VnCardDivider()
+                      VnNativeSwitchRow(
+                          title = "Εικονίδιο χειροκίνητης προσθήκης",
+                          subtitle = "Σημάδι πριν από τον τίτλο στα τραγούδια που πρόσθεσες στην ουρά",
+                          checked = VnFpsPref.manualQueueBadge,
+                          onCheckedChange = { VnFpsPref.updateManualQueueBadge(c, it) }
+                      )
+                      VnCardDivider()
+                  }
+
                   if (VnFpsPref.PLAYER_DURATION_SETTING_AVAILABLE) {
                       VnNativeSwitchRow(
                           title = "Συνολική διάρκεια τραγουδιού",
@@ -4961,6 +5053,344 @@ jobs:
           queue_path.write_text(queue, encoding="utf-8")
           preview_path.write_text(preview, encoding="utf-8")
           PYTHON
+
+      - name: Add Home backdrop and manual queue badges
+        if: github.ref == 'refs/heads/VNERaBase1.0.10'
+        run: |
+          python3 <<'VNERA_PYTHON'
+          from pathlib import Path
+          from textwrap import indent
+
+          root = Path("app/src/main/java/com/music/spotui")
+          updates = {}
+
+          def replace(file, old, new):
+              path = root / file
+              text = updates[path] if path in updates else path.read_text(encoding="utf-8")
+              if text.count(old) != 1:
+                  raise SystemExit(f"{file}: expected one occurrence of {old.splitlines()[0]}")
+              updates[path] = text.replace(old, new, 1)
+
+          replace(
+              "ui/screens/VnFrameRateManager.kt",
+              "const val HOME_APPEARANCE_AVAILABLE = false",
+              "const val HOME_APPEARANCE_AVAILABLE = true",
+          )
+          replace(
+              "ui/immersive/screens/ImmersiveHomeScreen.kt",
+              "    Box(Modifier.fillMaxSize().background(Immersive.Page)) {\n",
+              "    Box(Modifier.fillMaxSize().background(Immersive.Page)) {\n"
+              "        com.music.spotui.ui.screens.VnHomeBackdrop()\n",
+          )
+          home = "ui/screens/HomeScreen.kt"
+          home_path = root / home
+          text = home_path.read_text(encoding="utf-8")
+          start = text.index("        val feed = ")
+          end = text.index("\n    }\n}\n", start)
+          text = text[:start] + "        Box(Modifier.fillMaxSize()) {\n            VnHomeBackdrop()\n" + indent(text[start:end], "    ") + "\n        }" + text[end:]
+          updates[home_path] = text
+          replace(home, """        modifier = Modifier
+                      .fillMaxSize()
+                      .background(Color(AppBackground.toArgb()))
+              ) {
+                  // Sticky filter row:""", """        modifier = Modifier.fillMaxSize()
+              ) {
+                  // Sticky filter row:""")
+
+          queue = "ui/immersive/lyrics/ImmersiveQueuePanel.kt"
+          replace(queue, "            explicit = item.song.explicit,\n",
+              "            explicit = item.song.explicit,\n"
+              "            showManualBadge = row.queued && item.manuallyQueued && VnFpsPref.manualQueueBadge,\n")
+          replace(queue, "    handle: (@Composable () -> Unit)? = null,\n", 
+              "    handle: (@Composable () -> Unit)? = null,\n    showManualBadge: Boolean = false,\n")
+          title = """            Text(
+                          text = title,
+                          style = Immersive.Body,
+                          color = if (isCurrent) Immersive.Accent else Immersive.Text,
+                          maxLines = 1,
+                          overflow = TextOverflow.Ellipsis,
+                      )
+          """
+          replace(queue, title, """            Row(verticalAlignment = Alignment.CenterVertically) {
+                          if (showManualBadge) {
+                              Icon(
+                                  Icons.AutoMirrored.Rounded.PlaylistAdd,
+                                  contentDescription = stringResource(R.string.vn_manual_queue_badge),
+                                  tint = Immersive.Accent,
+                                  modifier = Modifier.size(15.dp),
+                              )
+                              Spacer(Modifier.width(5.dp))
+                          }
+          """ + indent(title, "    ") + """            }
+          """)
+
+          classic_queue = "ui/screens/QueueScreen.kt"
+          replace(
+              classic_queue,
+              "    val context = androidx.compose.ui.platform.LocalContext.current\n",
+              "    val context = androidx.compose.ui.platform.LocalContext.current\n"
+              "    androidx.compose.runtime.LaunchedEffect(context) { VnFpsPref.ensureInit(context) }\n",
+          )
+          replace(
+              classic_queue,
+              """                itemsIndexed(queued, key = { i, _ -> keys[i] }) { _, item ->
+                              Box(animatedRow()) {
+                                  SwipeRemove(item) { QueueRow(song = item.song, highlight = false, onClick = { SongPlayer.skipTo(item) }) }
+          """,
+              """                itemsIndexed(queued, key = { i, _ -> keys[i] }) { _, item ->
+                              Box(animatedRow()) {
+                                  SwipeRemove(item) {
+                                      QueueRow(
+                                          song = item.song,
+                                          highlight = false,
+                                          onClick = { SongPlayer.skipTo(item) },
+                                          showManualBadge = item.manuallyQueued && VnFpsPref.manualQueueBadge,
+                                      )
+                                  }
+          """,
+          )
+          replace(classic_queue, "    onDragDelta: (Float) -> Unit = {},\n",
+              "    onDragDelta: (Float) -> Unit = {},\n    showManualBadge: Boolean = false,\n")
+          classic_title = """            Text(
+                          text = song.title,
+                          color = if (highlight) Color(AppPalette.toArgb()) else AppText,
+                          fontSize = 16.sp,
+                          fontWeight = FontWeight.Medium,
+                          maxLines = 1,
+                          overflow = TextOverflow.Ellipsis,
+                      )
+          """
+          replace(classic_queue, classic_title, """            Row(verticalAlignment = Alignment.CenterVertically) {
+                          if (showManualBadge) {
+                              Icon(
+                                  Icons.AutoMirrored.Rounded.PlaylistAdd,
+                                  contentDescription = stringResource(R.string.vn_manual_queue_badge),
+                                  tint = Color(AppPalette.toArgb()),
+                                  modifier = Modifier.size(15.dp),
+                              )
+                              Spacer(Modifier.width(5.dp))
+                          }
+          """ + indent(classic_title, "    ") + """            }
+          """)
+
+          song = "di/SongPlayer.kt"
+          replace(song, "    data class QueueItem(val song: SongsModel, val uri: String, val uid: String, val provider: String)\n", """    data class QueueItem(
+                  val song: SongsModel,
+                  val uri: String,
+                  val uid: String,
+                  val provider: String,
+                  val manuallyQueued: Boolean = false,
+              )
+              private val manualSpotifyQueueItems = linkedSetOf<Pair<String, String>>()
+
+              private fun queueIdentity(item: app.myspoti.api.NowPlaying): Pair<String, String>? =
+                  item.uid?.takeIf { it.isNotBlank() }?.let { item.uri to it }
+
+          """)
+          replace(song, "        _queue.value = EngineQueue(); apiQueue = null; restoredQueuePending = false; _nowPlaying.value = NowPlaying()",
+              "        manualSpotifyQueueItems.clear()\n        _queue.value = EngineQueue(); apiQueue = null; restoredQueuePending = false; _nowPlaying.value = NowPlaying()")
+          replace(song, "        fun items(list: List<app.myspoti.api.NowPlaying>) = list",
+              "        fun items(list: List<app.myspoti.api.NowPlaying>, queued: Boolean = false) = list")
+          replace(song, '            .map { QueueItem(songOf(it), it.uri, it.uid.orEmpty(), "") }', '''            .map {
+                          val addedByUser = queued && queueIdentity(it)?.let(manualSpotifyQueueItems::contains) == true
+                          QueueItem(songOf(it), it.uri, it.uid.orEmpty(), "", manuallyQueued = addedByUser)
+                      }''')
+          replace(song, "            queued = items(q.queued),", "            queued = items(q.queued, queued = true),")
+          replace(song, """    /** "Play next": first in the queue, right after the current track. */
+          """, """    private fun queueUserSelection(uris: List<String>, next: Boolean = false) {
+                  val session = sessionGen.get()
+                  queueCommand { addUserQueueBatch(uris, next, session) }
+              }
+
+              /** Match newly reported rows by UID so another copy of the same song keeps its own origin. */
+              private suspend fun addUserQueueBatch(uris: List<String>, next: Boolean, session: Int) {
+                  if (session != sessionGen.get()) return
+                  val before = api.player.queue.value
+                  val known = before?.queued.orEmpty().mapNotNull(::queueIdentity).toHashSet()
+                  val counts = uris.groupingBy { it }.eachCount()
+                  if (next) api.player.playNext(uris) else api.player.addToQueue(uris)
+                  if (before == null) return
+                  val echo = awaitQueue { queue ->
+                      val added = queue.queued.mapNotNull(::queueIdentity).filter { it !in known }
+                          .groupingBy { it.first }.eachCount()
+                      counts.all { (uri, count) -> (added[uri] ?: 0) >= count }
+                  } ?: return
+                  if (session != sessionGen.get()) return
+                  val rows = if (next) echo.queued else echo.queued.asReversed()
+                  val remaining = counts.toMutableMap()
+                  for (row in rows) {
+                      val key = queueIdentity(row) ?: continue
+                      val count = remaining[row.uri] ?: continue
+                      if (count > 0 && key !in known) {
+                          manualSpotifyQueueItems += key
+                          remaining[row.uri] = count - 1
+                      }
+                  }
+                  while (manualSpotifyQueueItems.size > 4096) {
+                      manualSpotifyQueueItems.remove(manualSpotifyQueueItems.first())
+                  }
+                  // Apply the provenance to the current snapshot, which may have advanced while waiting.
+                  applyQueue(api.player.queue.value)
+              }
+
+              /** "Play next": first in the queue, right after the current track. */
+          """)
+          replace(song, "        command { api.player.playNext(listOf(SPOTIFY_TRACK_PREFIX + trackId)) }",
+              "        queueUserSelection(listOf(SPOTIFY_TRACK_PREFIX + trackId), next = true)")
+          replace(song, "        command { api.player.addToQueue(listOf(SPOTIFY_TRACK_PREFIX + trackId)) }",
+              "        queueUserSelection(listOf(SPOTIFY_TRACK_PREFIX + trackId))")
+          replace(song, '        command { api.player.addToQueue(listOf("spotify:$url")) }',
+              '        queueUserSelection(listOf("spotify:$url"))')
+          replace(song, "            command { if (next) api.player.playNext(uris) else api.player.addToQueue(uris) }",
+              "            queueUserSelection(uris, next)")
+          replace(song, """                queueCommand {
+                              if (!next) batches.forEach { api.player.addToQueue(it) }
+                              // Each batch goes in front of the one sent before it, so the last is sent first;
+                              // Spotify's queue is shown again between two (playNext reads its first row).
+                              else batches.asReversed().forEachIndexed { i, batch ->
+                                  val before = api.player.queue.value
+                                  api.player.playNext(batch)
+                                  if (i < batches.lastIndex) awaitQueue { it !== before }
+                              }
+                          }""", """                val session = sessionGen.get()
+                          queueCommand {
+                              // Each batch goes in front of the last with Play Next.
+                              val ordered = if (next) batches.asReversed() else batches
+                              ordered.forEach { addUserQueueBatch(it, next, session) }
+                          }""")
+          replace(song, "queuedCount: Int = 0) {\n        main.post {", 
+              "queuedCount: Int = 0, manualIndices: Set<Int> = emptySet()) {\n        main.post {")
+          replace(song, '            val items = upcoming.map { (i, t) -> QueueItem(localSong(t), "local:${t.id}", i.toString(), LOCAL) }',
+              '''            val items = upcoming.map { (i, t) ->
+                          QueueItem(localSong(t), "local:${t.id}", i.toString(), LOCAL, manuallyQueued = i in manualIndices)
+                      }''')
+
+          local = "di/LocalPlayer.kt"
+          lp = root / local
+          updates[lp] = lp.read_text(encoding="utf-8").replace(
+              "        queued.clear(); playingQueued = null; radioSongs.clear()",
+              "        manualQueueItems.clear()\n        queued.clear(); playingQueued = null; radioSongs.clear()",
+          )
+          replace(local, "    private val isQueued: (LocalTrack) -> Boolean",
+              "    private val manualQueueItems: MutableSet<LocalTrack> = java.util.Collections.newSetFromMap(java.util.IdentityHashMap())\n"
+              "    private val isQueued: (LocalTrack) -> Boolean")
+          replace(local, "        if (queued.remove(old)) queued += t\n",
+              "        if (queued.remove(old)) queued += t\n        if (manualQueueItems.remove(old)) manualQueueItems += t\n")
+          replace(local, "        queued += t\n        p.addMediaItem(at, item(t))\n",
+              "        val queuedTrack = t.copy()\n        queued += queuedTrack\n        manualQueueItems += queuedTrack\n        p.addMediaItem(at, item(queuedTrack))\n")
+          replace(local, "        tracks.add(at, t)\n", "        tracks.add(at, queuedTrack)\n")
+          replace(local, "        queued += songs\n        p.addMediaItems", "        queued += songs\n        manualQueueItems += songs\n        p.addMediaItems")
+          replace(local, "        SongPlayer.onLocalQueue(t, upcoming(), queuedCount())\n", """        val upcoming = upcoming()
+                  val manualIndices = if (manualQueueItems.isEmpty()) emptySet() else buildSet {
+                      val stillQueued = java.util.Collections.newSetFromMap(java.util.IdentityHashMap<LocalTrack, Boolean>())
+                      for ((index, track) in upcoming) {
+                          if (track in manualQueueItems) {
+                              stillQueued.add(track)
+                              if (track in queued) add(index)
+                          }
+                      }
+                      manualQueueItems.retainAll(stillQueued)
+                  }
+                  SongPlayer.onLocalQueue(t, upcoming, queuedCount(), manualIndices)
+          """)
+
+          for path, text in updates.items():
+              path.write_text(text, encoding="utf-8")
+          VNERA_PYTHON
+          cat > app/src/main/java/com/music/spotui/ui/screens/VnHomeBackdrop.kt <<'VNERA_KOTLIN'
+          package com.music.spotui.ui.screens
+
+          import androidx.compose.animation.animateColorAsState
+          import androidx.compose.animation.core.Animatable
+          import androidx.compose.animation.core.LinearEasing
+          import androidx.compose.animation.core.tween
+          import androidx.compose.foundation.Canvas
+          import androidx.compose.foundation.layout.fillMaxSize
+          import androidx.compose.material3.MaterialTheme
+          import androidx.compose.runtime.Composable
+          import androidx.compose.runtime.LaunchedEffect
+          import androidx.compose.runtime.getValue
+          import androidx.compose.runtime.remember
+          import androidx.compose.ui.Modifier
+          import androidx.compose.ui.geometry.Offset
+          import androidx.compose.ui.graphics.Brush
+          import androidx.compose.ui.graphics.Color
+          import androidx.compose.ui.graphics.graphicsLayer
+          import androidx.compose.ui.platform.LocalContext
+          import androidx.lifecycle.Lifecycle
+          import androidx.lifecycle.compose.LocalLifecycleOwner
+          import androidx.lifecycle.repeatOnLifecycle
+          import com.music.spotui.di.Graph
+          import com.music.spotui.di.SongPlayer
+          import com.music.spotui.ui.look.rememberReduceMotion
+          import kotlin.math.cos
+          import kotlin.math.sin
+          import kotlinx.coroutines.isActive
+
+          @Composable
+          internal fun VnHomeBackdrop() {
+              val context = LocalContext.current
+              LaunchedEffect(context) { VnFpsPref.ensureInit(context) }
+
+              val visible = VnFpsPref.homeCustomBackground
+              val opacity = VnFpsPref.homeBackgroundOpacity
+              val reduceMotion = rememberReduceMotion()
+              val alpha = remember { Animatable(0f) }
+              LaunchedEffect(visible, opacity, reduceMotion) {
+                  val target = if (visible) opacity else 0f
+                  if (reduceMotion) alpha.snapTo(target) else alpha.animateTo(target, tween(420))
+              }
+
+              val selected = VnFpsPref.homeBackgroundColor
+              val color by animateColorAsState(
+                  if (selected == 0L) MaterialTheme.colorScheme.primary else Color(selected),
+                  animationSpec = tween(if (reduceMotion) 0 else 420),
+                  label = "homeBackdropColor",
+              )
+              val motion = visible && opacity > 0f && VnFpsPref.homeBackgroundMotion &&
+                  Graph.currentSongState.playingState.value && !SongPlayer.isBuffering && !reduceMotion
+              val lifecycle = LocalLifecycleOwner.current.lifecycle
+              val phase = remember { Animatable(0f) }
+              LaunchedEffect(motion, lifecycle) {
+                  if (!motion) return@LaunchedEffect
+                  lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
+                      while (isActive) {
+                          val end = 2f * Math.PI.toFloat()
+                          val duration = ((end - phase.value) / end * 24_000).toInt().coerceAtLeast(1)
+                          phase.animateTo(end, tween(duration, easing = LinearEasing))
+                          phase.snapTo(0f)
+                      }
+                  }
+              }
+
+              if (!visible && alpha.value == 0f) return
+              Canvas(Modifier.fillMaxSize().graphicsLayer { this.alpha = alpha.value }) {
+                  val angle = phase.value
+                  val center = Offset(
+                      x = size.width * (0.50f + 0.16f * cos(angle)),
+                      y = size.height * (0.26f + 0.12f * sin(angle)),
+                  )
+                  drawRect(color.copy(alpha = 0.25f))
+                  drawRect(
+                      brush = Brush.radialGradient(
+                          colors = listOf(color.copy(alpha = 0.9f), color.copy(alpha = 0f)),
+                          center = center,
+                          radius = size.maxDimension.coerceAtLeast(1f) * 0.84f,
+                      ),
+                  )
+              }
+          }
+          VNERA_KOTLIN
+          cat > app/src/main/res/values/vnera_manual_queue.xml <<'VNERA_XML'
+          <resources>
+              <string name="vn_manual_queue_badge">Manually added to queue</string>
+          </resources>
+          VNERA_XML
+          cat > app/src/main/res/values-el/vnera_manual_queue.xml <<'VNERA_XML'
+          <resources>
+              <string name="vn_manual_queue_badge">Χειροκίνητη προσθήκη στην ουρά</string>
+          </resources>
+          VNERA_XML
 
       - name: Build Debug APK
         run: |
