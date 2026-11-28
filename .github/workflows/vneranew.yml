@@ -186,6 +186,9 @@ jobs:
               const val KEY_PLAYBACK_ALERTS = "playback_quality_order_alerts"
               const val PLAYER_VOLUME_HOLD_MUTE_AVAILABLE = false
               private const val KEY_PLAYER_VOLUME_HOLD_MUTE = "player_volume_hold_mute_enabled"
+              const val QUEUE_VISIBILITY_SETTINGS_AVAILABLE = false
+              private const val KEY_QUEUE_PROVIDERS_VISIBLE = "queue_providers_visible"
+              private const val KEY_QUEUE_MOODS_VISIBLE = "queue_moods_visible"
               const val KEY_KEEP_SHUFFLE = "keep_shuffle_enabled"
               const val KEY_SHUFFLE_LOCKED_ON = "shuffle_locked_on"
               const val KEY_LAST_BACKUP_JSON = "last_loaded_backup_json"
@@ -230,6 +233,8 @@ jobs:
               @Volatile var hasDirectPlayerIsPlaying = false
               var playbackAlertsEnabled by mutableStateOf(false); private set
               var playerVolumeHoldMuteEnabled by mutableStateOf(false); private set
+              var queueProvidersVisible by mutableStateOf(true); private set
+              var queueMoodsVisible by mutableStateOf(true); private set
               var keepShuffleEnabled by mutableStateOf(false); private set
               var shuffleLockedOn by mutableStateOf(false); private set
               var cachedExtensionsText by mutableStateOf(""); private set
@@ -422,6 +427,8 @@ jobs:
                   elementAnimPauseOnPause = sp.getBoolean(KEY_ANIM_PAUSE_ON_PAUSE, true)
                   playbackAlertsEnabled = false
                   playerVolumeHoldMuteEnabled = sp.getBoolean(KEY_PLAYER_VOLUME_HOLD_MUTE, false)
+                  queueProvidersVisible = sp.getBoolean(KEY_QUEUE_PROVIDERS_VISIBLE, true)
+                  queueMoodsVisible = sp.getBoolean(KEY_QUEUE_MOODS_VISIBLE, true)
                   val keep = sp.getBoolean(KEY_KEEP_SHUFFLE, false)
                   val locked = keep && sp.getBoolean(KEY_SHUFFLE_LOCKED_ON, false)
                   keepShuffleEnabled = keep
@@ -489,6 +496,14 @@ jobs:
                   ensureInit(c)
                   playerVolumeHoldMuteEnabled = enabled
                   prefs(c).edit().putBoolean(KEY_PLAYER_VOLUME_HOLD_MUTE, enabled).apply()
+              }
+              fun updateQueueProvidersVisible(c: Context, visible: Boolean) {
+                  queueProvidersVisible = visible
+                  prefs(c).edit().putBoolean(KEY_QUEUE_PROVIDERS_VISIBLE, visible).apply()
+              }
+              fun updateQueueMoodsVisible(c: Context, visible: Boolean) {
+                  queueMoodsVisible = visible
+                  prefs(c).edit().putBoolean(KEY_QUEUE_MOODS_VISIBLE, visible).apply()
               }
               fun updateKeepShuffle(c: Context, en: Boolean) {
                   ensureInit(c)
@@ -675,6 +690,8 @@ jobs:
                   KEY_ANIM_PAUSE_ON_PAUSE,
                   KEY_PLAYBACK_ALERTS,
                   KEY_PLAYER_VOLUME_HOLD_MUTE,
+                  KEY_QUEUE_PROVIDERS_VISIBLE,
+                  KEY_QUEUE_MOODS_VISIBLE,
                   KEY_KEEP_SHUFFLE,
                   KEY_SHUFFLE_LOCKED_ON,
                   KEY_LYRICS_BEAUTIFUL,
@@ -2472,6 +2489,23 @@ jobs:
               val rates = remember(c) { c.findActivity()?.let(::getSupportedRefreshRates).orEmpty() }
 
               VnSectionBlock(sectionTitle = "VNERA · ΕΜΦΑΝΙΣΗ", modifier = modifier) {
+                  if (VnFpsPref.QUEUE_VISIBILITY_SETTINGS_AVAILABLE) {
+                      VnNativeSwitchRow(
+                          title = "Απόκρυψη πηγών προτάσεων",
+                          subtitle = "Κρύβει από την ουρά τη σειρά Spotify, YT Music και Both",
+                          checked = !VnFpsPref.queueProvidersVisible,
+                          onCheckedChange = { hide -> VnFpsPref.updateQueueProvidersVisible(c, !hide) }
+                      )
+                      VnCardDivider()
+                      VnNativeSwitchRow(
+                          title = "Απόκρυψη φίλτρων διάθεσης",
+                          subtitle = "Κρύβει από την ουρά τη σειρά Similar, Familiar, Chill και τα υπόλοιπα φίλτρα",
+                          checked = !VnFpsPref.queueMoodsVisible,
+                          onCheckedChange = { hide -> VnFpsPref.updateQueueMoodsVisible(c, !hide) }
+                      )
+                      VnCardDivider()
+                  }
+
                   VnNativeSwitchRow(
                       title = "Κρατά σε πλήρη οθόνη",
                       subtitle = "Κρατά την οθόνη Σε fullscreen για καλύτερη αναδιάταξη εφαρμογής",
@@ -3684,7 +3718,11 @@ jobs:
               orig_src = src
               is_player_scope = ui_kt.name != "ImmersiveLyricsPanel.kt"
 
-              if is_lyric_comp and ui_kt.name != "ImmersiveLyricsPanel.kt":
+              # The playback clocks already apply the offset for the swept renderer and its model.
+              adjusted_clock_consumers = {"ImmersiveLyricsPanel.kt"}
+              if ref_name == "VNERaBase1.0.10":
+                  adjusted_clock_consumers.update(("SweptLyricLine.kt", "SweptLyricModel.kt"))
+              if is_lyric_comp and ui_kt.name not in adjusted_clock_consumers:
                   src = apply_lyric_timing_offset_hooks(src)
 
               if is_player_file:
@@ -4791,6 +4829,73 @@ jobs:
           state_path.write_text(state, encoding="utf-8")
           controls_path.write_text(controls, encoding="utf-8")
           settings_path.write_text(settings, encoding="utf-8")
+          PYTHON
+
+      - name: Apply queue appearance preferences and align the lyric preview clock
+        if: github.ref == 'refs/heads/VNERaBase1.0.10'
+        run: |
+          python3 <<'PYTHON'
+          from pathlib import Path
+          from textwrap import indent
+
+          source_root = Path("app/src/main/java/com/music/spotui/ui")
+          queue_path = source_root / "immersive/lyrics/ImmersiveQueuePanel.kt"
+          preview_path = source_root / "immersive/player/PlayerControls.kt"
+
+          def replace_once(source, original, replacement, path):
+              if source.count(original) != 1:
+                  raise SystemExit(f"{path}: expected one match for {original.splitlines()[0]}")
+              return source.replace(original, replacement, 1)
+
+          settings_path = source_root / "screens/VnFrameRateManager.kt"
+          settings = settings_path.read_text(encoding="utf-8")
+          if "const val QUEUE_VISIBILITY_SETTINGS_AVAILABLE = true" not in settings:
+              settings = replace_once(
+                  settings,
+                  "const val QUEUE_VISIBILITY_SETTINGS_AVAILABLE = false",
+                  "const val QUEUE_VISIBILITY_SETTINGS_AVAILABLE = true",
+                  settings_path,
+              )
+
+          queue = queue_path.read_text(encoding="utf-8")
+          if "if (VnFpsPref.queueProvidersVisible)" not in queue:
+              anchor = "import com.music.spotui.ui.screens.ExplicitBadge\n"
+              queue = replace_once(queue, anchor, anchor + "import com.music.spotui.ui.screens.VnFpsPref\n", queue_path)
+              context = "    val context = androidx.compose.ui.platform.LocalContext.current\n"
+              queue = replace_once(queue, context, context + "    VnFpsPref.ensureInit(context)\n", queue_path)
+              start = queue.index('        item(key = "rec-provider") {')
+              end = queue.index("        if (hasCurrent) {", start)
+              rows = queue[start:end]
+              provider, mood = rows.split('        item(key = "mood-chips") {', 1)
+              queue = (
+                  queue[:start]
+                  + "        if (VnFpsPref.queueProvidersVisible) {\n" + indent(provider, "    ") + "        }\n"
+                  + "        if (VnFpsPref.queueMoodsVisible) {\n"
+                  + indent('        item(key = "mood-chips") {' + mood, "    ") + "        }\n"
+                  + queue[end:]
+              )
+
+          # The inline preview has its own position provider, separate from the expanded lyrics clock.
+          preview = preview_path.read_text(encoding="utf-8")
+          old_provider = "    val currentPosition by androidx.compose.runtime.rememberUpdatedState(position)\n"
+          new_provider = (
+              "    val currentPosition by androidx.compose.runtime.rememberUpdatedState(\n"
+              "        com.music.spotui.ui.screens.vnApplyLyricOffset(position),\n"
+              "    )\n"
+          )
+          if new_provider not in preview:
+              preview = replace_once(preview, old_provider, new_provider, preview_path)
+              preview = replace_once(
+                  preview,
+                  "            val idx = lyrics.lines.indexOfLast { it.timeMs <= pos + 180L }\n",
+                  "            val lineLeadMs = if (wordMode) 0L else 180L\n"
+                  "            val idx = lyrics.lines.indexOfLast { it.timeMs <= pos + lineLeadMs }\n",
+                  preview_path,
+              )
+
+          settings_path.write_text(settings, encoding="utf-8")
+          queue_path.write_text(queue, encoding="utf-8")
+          preview_path.write_text(preview, encoding="utf-8")
           PYTHON
 
       - name: Build Debug APK
