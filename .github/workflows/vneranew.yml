@@ -5392,6 +5392,377 @@ jobs:
           </resources>
           VNERA_XML
 
+      - name: Open Immersive queue sources and improve manual queue recognition
+        if: github.ref == 'refs/heads/VNERaBase1.0.10'
+        run: |
+          python3 <<'VNERA_PYTHON'
+          from pathlib import Path
+
+          root = Path("app/src/main/java/com/music/spotui")
+          updates = {}
+
+          def read(file):
+              path = root / file
+              return updates[path] if path in updates else path.read_text(encoding="utf-8")
+
+          def replace(file, old, new, count=1):
+              source = read(file)
+              if source.count(old) != count:
+                  raise SystemExit(f"{file}: expected {count} match(es) for {old.splitlines()[0]}, got {source.count(old)}")
+              updates[root / file] = source.replace(old, new)
+
+          controls = "ui/screens/PlayerScreen.kt"
+          replace(controls, "private fun contextRoute(np:", "internal fun contextRoute(np:")
+
+          player = "ui/immersive/player/ImmersivePlayer.kt"
+          replace(player, "    val vnPlayerBgArgb =", """    val openQueueSource: ((String) -> Unit)? = navController?.let { controller ->
+                  { route ->
+                      com.music.spotui.ui.navigation.PlayerSheet.close()
+                      controller.navigate(route) { launchSingleTop = true }
+                  }
+              }
+              val vnPlayerBgArgb =""")
+          replace(player, "                sidePane = sidePane,\n", "                sidePane = sidePane,\n                onOpenQueueSource = openQueueSource,\n")
+          replace(player, "    sidePane: Boolean = false,\n", "    sidePane: Boolean = false,\n    onOpenQueueSource: ((String) -> Unit)? = null,\n")
+          replace(player, "ImmersiveQueuePanel(Modifier.fillMaxSize(), inset)", "ImmersiveQueuePanel(Modifier.fillMaxSize(), inset, openQueueSource)")
+          replace(player, "ImmersiveQueuePanel(Modifier.fillMaxSize(), PaddingValues(vertical = 4.dp))",
+              "ImmersiveQueuePanel(Modifier.fillMaxSize(), PaddingValues(vertical = 4.dp), onOpenQueueSource)", 2)
+
+          queue = "ui/immersive/lyrics/ImmersiveQueuePanel.kt"
+          replace(queue, "import androidx.compose.material.icons.automirrored.rounded.PlaylistAdd\n",
+              "import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight\n"
+              "import androidx.compose.material.icons.automirrored.rounded.PlaylistAdd\n")
+          replace(queue, "fun ImmersiveQueuePanel(modifier: Modifier = Modifier, contentPadding: PaddingValues = PaddingValues()) {",
+              """fun ImmersiveQueuePanel(
+              modifier: Modifier = Modifier,
+              contentPadding: PaddingValues = PaddingValues(),
+              onOpenSource: ((String) -> Unit)? = null,
+          ) {""")
+          replace(queue, "    val contextName = SongPlayer.nowPlaying.value.contextName\n", """    val source = SongPlayer.nowPlaying.value
+              val contextName = source.contextName.ifBlank { SongPlayer.knownContextName(source.contextUri) }
+              val sourceRoute = remember(source.contextUri, contextName) {
+                  com.music.spotui.ui.immersive.pages.queueSourceRoute(source, contextName)
+              }
+              val openSource = onOpenSource
+              val sourceClick: (() -> Unit)? = if (sourceRoute != null && openSource != null) {
+                  { openSource(sourceRoute) }
+              } else null
+          """)
+          replace(queue, """                        modifier = Modifier.padding(top = 16.dp, bottom = 6.dp),
+                              )
+          """, """                        modifier = Modifier.padding(top = 8.dp),
+                                  onClick = sourceClick,
+                              )
+          """)
+          replace(queue, """    trailing: @Composable () -> Unit = {},
+          ) {
+              Row(modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+          """, """    onClick: (() -> Unit)? = null,
+              trailing: @Composable () -> Unit = {},
+          ) {
+              val link = if (onClick == null) Modifier else Modifier
+                  .clip(RoundedCornerShape(8.dp))
+                  .clickable(role = androidx.compose.ui.semantics.Role.Button, onClick = onClick)
+                  .padding(vertical = 8.dp)
+              Row(modifier.fillMaxWidth().then(link), verticalAlignment = Alignment.CenterVertically) {
+          """)
+          replace(queue, """        trailing()
+              }
+          }
+
+          @OptIn(ExperimentalGlideComposeApi::class)
+          @Composable
+          private fun QueueRow(""", """        if (onClick != null) {
+                      Icon(
+                          Icons.AutoMirrored.Rounded.KeyboardArrowRight,
+                          contentDescription = null,
+                          tint = Color.White.copy(alpha = 0.75f),
+                          modifier = Modifier.size(20.dp),
+                      )
+                  }
+                  trailing()
+              }
+          }
+
+          @OptIn(ExperimentalGlideComposeApi::class)
+          @Composable
+          private fun QueueRow(""")
+          # Visually flag a track explicitly dragged from the context into the queue as well.
+          replace(queue, "        val queuedNew = QueueDragMath.queuedPart(after, HEADING_NEXT).mapNotNull { known[it]?.copy(queued = true) }", """        val queuedNew = QueueDragMath.queuedPart(after, HEADING_NEXT).mapNotNull { key ->
+                      known[key]?.let { entry ->
+                          val item = if (key == k && move is QueueDragMath.Move.IntoQueue) {
+                              entry.item.copy(manuallyQueued = true)
+                          } else entry.item
+                          entry.copy(item = item, queued = true)
+                      }
+                  }""")
+
+          nav = "ui/navigation/MyNavHost.kt"
+          replace(nav, "        page(Routes.LocalFiles.route){", """        page(
+                      com.music.spotui.ui.immersive.pages.VN_QUEUE_RADIO_ROUTE,
+                      arguments = listOf(navArgument("title") { defaultValue = "" }),
+                  ) { entry ->
+                      com.music.spotui.ui.immersive.pages.VnQueueRadioScreen(
+                          navController = navHostController,
+                          stationUri = entry.arguments?.getString("uri").orEmpty(),
+                          title = entry.arguments?.getString("title").orEmpty(),
+                      )
+                  }
+
+                  page(Routes.LocalFiles.route){""")
+
+          rows = "ui/immersive/components/ImmersiveRows.kt"
+          replace(rows, """    offline: OfflineStatus? = null,
+              trailing: (@Composable () -> Unit)? = null,
+          """, """    offline: OfflineStatus? = null,
+              titleLeading: (@Composable () -> Unit)? = null,
+              trailing: (@Composable () -> Unit)? = null,
+          """)
+          replace(rows, """        titleColor = titleColor,
+                  explicit = song.explicit,
+          """, """        titleColor = titleColor,
+                  explicit = song.explicit,
+                  titleLeading = titleLeading,
+          """)
+          replace(rows, "    subtitleLeading: (@Composable () -> Unit)? = null,\n",
+              "    subtitleLeading: (@Composable () -> Unit)? = null,\n    titleLeading: (@Composable () -> Unit)? = null,\n")
+          replace(rows, "            ImmersiveSongTitle(title = title, explicit = explicit, style = RowTitle, color = titleColor)\n",
+              """            if (titleLeading == null) {
+                          ImmersiveSongTitle(title = title, explicit = explicit, style = RowTitle, color = titleColor)
+                      } else {
+                          Row(verticalAlignment = Alignment.CenterVertically) {
+                              titleLeading()
+                              ImmersiveSongTitle(title = title, explicit = explicit, style = RowTitle, color = titleColor)
+                          }
+                      }
+          """)
+          queue_page = "ui/immersive/pages/ImmersiveActivityScreens.kt"
+          replace(queue_page, """                    ImmersiveSwipeToRemove(item.uid + item.uri, onRemove = { SongPlayer.removeFromQueue(item) }) {
+                                  Box(Modifier.background(Immersive.Page)) { ImmersiveSongRow(song = item.song, playing = false, onClick = { SongPlayer.skipTo(item) }, onMore = null) }
+                              }
+                          }
+                      }
+                  }
+                  if (next.isNotEmpty())""",
+              """                    ImmersiveSwipeToRemove(item.uid + item.uri, onRemove = { SongPlayer.removeFromQueue(item) }) {
+                                  Box(Modifier.background(Immersive.Page)) {
+                                      val manual = item.manuallyQueued && com.music.spotui.ui.screens.VnFpsPref.manualQueueBadge
+                                      ImmersiveSongRow(
+                                          song = item.song,
+                                          playing = false,
+                                          onClick = { SongPlayer.skipTo(item) },
+                                          onMore = null,
+                                          titleLeading = if (manual) ({ VnManualQueueIcon() }) else null,
+                                      )
+                                  }
+                              }
+                          }
+                      }
+                  }
+                  if (next.isNotEmpty())""")
+          replace(queue_page, """fun ImmersiveQueueScreen(navController: NavController) {
+              // Spotify""", """fun ImmersiveQueueScreen(navController: NavController) {
+              val context = androidx.compose.ui.platform.LocalContext.current
+              androidx.compose.runtime.LaunchedEffect(context) {
+                  com.music.spotui.ui.screens.VnFpsPref.ensureInit(context)
+              }
+              // Spotify""")
+
+          song = "di/SongPlayer.kt"
+          start = "    /** Match newly reported rows by UID"
+          end = '    /** "Play next": first in the queue, right after the current track. */'
+          source = read(song)
+          a = source.index(start)
+          b = source.index(end, a)
+          updates[root / song] = source[:a] + """    /** Match each newly queued occurrence against the snapshot before the user's action. */
+              private suspend fun addUserQueueBatch(
+                  uris: List<String>,
+                  next: Boolean,
+                  session: Int,
+              ): List<app.myspoti.api.NowPlaying> {
+                  if (session != sessionGen.get()) return emptyList()
+                  val before = api.player.queue.value ?: apiQueue ?: awaitQueue { true }
+                  if (session != sessionGen.get()) return emptyList()
+                  val known = before?.queued.orEmpty().mapNotNull(::queueIdentity).toHashSet()
+                  val knownUris = before?.queued.orEmpty().mapTo(HashSet()) { it.uri }
+                  val requested = uris.groupingBy { it }.eachCount()
+                  if (next) api.player.playNext(uris) else api.player.addToQueue(uris)
+                  if (before == null) return emptyList()
+
+                  fun matchingRows(queue: app.myspoti.api.Queue): List<app.myspoti.api.NowPlaying> {
+                      val rows = if (next) queue.queued else queue.queued.asReversed()
+                      val remaining = requested.toMutableMap()
+                      val occurrences = rows.groupingBy { it.uri }.eachCount()
+                      return rows.filter { row ->
+                          val count = remaining[row.uri] ?: return@filter false
+                          val identity = queueIdentity(row)
+                          val eligible = if (identity != null) identity !in known
+                              else row.uri !in knownUris && occurrences[row.uri] == 1
+                          if (count <= 0 || !eligible) return@filter false
+                          remaining[row.uri] = count - 1
+                          true
+                      }
+                  }
+
+                  val echo = awaitQueue { queue -> matchingRows(queue).size == uris.size }
+                      ?: api.player.queue.value ?: return emptyList()
+                  if (session != sessionGen.get()) return emptyList()
+                  val added = matchingRows(echo)
+                  if (added.isEmpty()) return added
+                  loadManualSpotifyQueue()
+                  added.forEach { row ->
+                      val identity = queueIdentity(row)
+                      if (identity == null) manualSpotifyQueueUris.add(row.uri)
+                      else manualSpotifyQueueItems.add(identity)
+                  }
+                  while (manualSpotifyQueueItems.size > 4096) {
+                      manualSpotifyQueueItems.remove(manualSpotifyQueueItems.first())
+                  }
+                  saveManualSpotifyQueue()
+                  // Apply the provenance to the current snapshot, which may have advanced while waiting.
+                  applyQueue(api.player.queue.value)
+                  return added
+              }
+
+          """ + source[b:]
+          replace(song, "    private val manualSpotifyQueueItems = linkedSetOf<Pair<String, String>>()\n",
+              "    private val manualSpotifyQueueItems = linkedSetOf<Pair<String, String>>()\n"
+              "    private val manualSpotifyQueueUris = mutableSetOf<String>()\n")
+          replace(song, "    private val manualSpotifyQueueUris = mutableSetOf<String>()\n", """    private val manualSpotifyQueueUris = mutableSetOf<String>()
+              private var manualQueueProfile: String? = null
+
+              private fun manualQueuePrefs() = Graph.app.getSharedPreferences("vnera_manual_queue", Context.MODE_PRIVATE)
+
+              private fun loadManualSpotifyQueue() {
+                  val profile = MyspotiRuntime.host.profile
+                  if (manualQueueProfile == profile) return
+                  manualQueueProfile = profile
+                  manualSpotifyQueueItems.clear()
+                  manualSpotifyQueueUris.clear()
+                  for (entry in manualQueuePrefs().getStringSet(profile, emptySet()).orEmpty()) {
+                      val parts = entry.split('\\n', limit = 2)
+                      if (parts.size == 2) manualSpotifyQueueItems.add(parts[0] to parts[1])
+                  }
+              }
+
+              private fun saveManualSpotifyQueue() {
+                  val profile = manualQueueProfile ?: return
+                  val entries = manualSpotifyQueueItems.mapTo(HashSet()) { (uri, uid) -> "$uri\\n$uid" }
+                  manualQueuePrefs().edit().putStringSet(profile, entries).apply()
+              }
+          """)
+          replace(song, "        manualSpotifyQueueItems.clear()\n        _queue.value = EngineQueue();",
+              "        manualSpotifyQueueItems.clear()\n        manualSpotifyQueueUris.clear()\n        manualQueueProfile = null\n        _queue.value = EngineQueue();")
+          replace(song, "        fun items(list: List<app.myspoti.api.NowPlaying>, queued: Boolean = false) = list",
+              """        loadManualSpotifyQueue()
+                  val queuedUris = q.queued.groupingBy { it.uri }.eachCount()
+                  manualSpotifyQueueUris.retainAll(queuedUris.filterValues { it == 1 }.keys)
+                  fun items(list: List<app.myspoti.api.NowPlaying>, queued: Boolean = false) = list""")
+          replace(song, "                val addedByUser = queued && queueIdentity(it)?.let(manualSpotifyQueueItems::contains) == true",
+              """                val addedByUser = queued && (
+                              queueIdentity(it)?.let(manualSpotifyQueueItems::contains) == true ||
+                                  it.uri in manualSpotifyQueueUris
+                              )""")
+          replace(song, """            api.player.addToQueue(listOf(a.uri))
+                      val added = awaitQueue { q -> q.queued.any { it.uri == a.uri } }?.queued?.lastOrNull { it.uri == a.uri } ?: return@queueMove""",
+              """            val added = addUserQueueBatch(listOf(a.uri), next = false, session = sessionGen.get())
+                          .firstOrNull() ?: return@queueMove""")
+          local = "di/LocalPlayer.kt"
+          replace(local, """        if (toQueue) queued += t else queued -= t
+          """, """        if (toQueue) {
+                      if (queued.add(t)) manualQueueItems.add(t)
+                  } else {
+                      queued.remove(t)
+                  }
+          """)
+          replace(local, "        queued += tracks[from]\n        arrange(order)",
+              "        if (queued.add(tracks[from])) manualQueueItems.add(tracks[from])\n        arrange(order)")
+
+          for path, text in updates.items():
+              path.write_text(text, encoding="utf-8")
+          VNERA_PYTHON
+          cat > app/src/main/java/com/music/spotui/ui/immersive/pages/VnQueueSource.kt <<'VNERA_KOTLIN'
+          package com.music.spotui.ui.immersive.pages
+
+          import androidx.compose.foundation.lazy.itemsIndexed
+          import androidx.compose.material.icons.Icons
+          import androidx.compose.material3.Icon
+          import androidx.compose.material3.Text
+          import androidx.compose.runtime.Composable
+          import androidx.compose.ui.Modifier
+          import androidx.compose.foundation.layout.padding
+          import androidx.compose.foundation.layout.size
+          import androidx.compose.material.icons.automirrored.rounded.PlaylistAdd
+          import androidx.compose.ui.res.stringResource
+          import androidx.compose.ui.unit.dp
+          import androidx.navigation.NavController
+          import app.myspoti.engine.R
+          import com.music.spotui.di.SongPlayer
+          import com.music.spotui.ui.immersive.Immersive
+          import com.music.spotui.ui.immersive.components.ImmersiveSongRow
+
+          internal const val VN_QUEUE_RADIO_ROUTE = "queue-radio/{uri}?title={title}"
+
+          internal fun queueSourceRoute(source: SongPlayer.NowPlaying, title: String): String? =
+              if (source.contextUri.startsWith("spotify:station:")) {
+                  val uri = android.net.Uri.encode(source.contextUri)
+                  "queue-radio/$uri?title=${android.net.Uri.encode(title)}"
+              } else {
+                  com.music.spotui.ui.screens.contextRoute(source)
+              }
+
+          @Composable
+          internal fun VnQueueRadioScreen(navController: NavController, stationUri: String, title: String) {
+              val source = SongPlayer.nowPlaying.value
+              val stationIsPlaying = source.contextUri == stationUri
+              val tracks = if (stationIsPlaying) SongPlayer.engineQueue.value.nextUp else emptyList()
+              ImmersivePage(
+                  title = title.ifBlank { stringResource(R.string.next_up) },
+                  onBack = { navController.popBackStack() },
+              ) {
+                  if (tracks.isEmpty()) {
+                      item(key = "radio:empty") {
+                          Text(
+                              text = stringResource(R.string.vn_queue_radio_empty),
+                              style = Immersive.Body,
+                              color = Immersive.TextSecondary,
+                              modifier = Modifier.padding(horizontal = Immersive.Gutter),
+                          )
+                      }
+                  } else {
+                      itemsIndexed(tracks, key = { index, track -> "radio:$index:${track.uid}:${track.uri}" }) { _, track ->
+                          ImmersiveSongRow(
+                              song = track.song,
+                              playing = false,
+                              onClick = { SongPlayer.skipTo(track) },
+                              onMore = null,
+                          )
+                      }
+                  }
+              }
+          }
+
+          @Composable
+          internal fun VnManualQueueIcon() {
+              Icon(
+                  imageVector = Icons.AutoMirrored.Rounded.PlaylistAdd,
+                  contentDescription = stringResource(R.string.vn_manual_queue_badge),
+                  tint = Immersive.Accent,
+                  modifier = Modifier.size(15.dp).padding(end = 2.dp),
+              )
+          }
+          VNERA_KOTLIN
+          cat > app/src/main/res/values/vnera_queue_source.xml <<'VNERA_XML'
+          <resources>
+              <string name="vn_queue_radio_empty">No upcoming tracks from this radio are available.</string>
+          </resources>
+          VNERA_XML
+          cat > app/src/main/res/values-el/vnera_queue_source.xml <<'VNERA_XML'
+          <resources>
+              <string name="vn_queue_radio_empty">Δεν υπάρχουν διαθέσιμα επόμενα τραγούδια από αυτό το ραδιόφωνο.</string>
+          </resources>
+          VNERA_XML
+
       - name: Build Debug APK
         run: |
           chmod +x gradlew
