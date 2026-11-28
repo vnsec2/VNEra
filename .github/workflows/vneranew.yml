@@ -192,6 +192,8 @@ jobs:
               private const val KEY_HOME_BACKGROUND_OPACITY = "home_background_opacity"
               private const val KEY_HOME_BACKGROUND_MOTION = "home_background_motion"
               private const val KEY_MANUAL_QUEUE_BADGE = "manual_queue_badge"
+              const val PLAYER_FOCUS_AVAILABLE = false
+              private const val KEY_PLAYER_FOCUS_ENABLED = "player_focus_enabled"
               const val PLAYER_DURATION_SETTING_AVAILABLE = false
               private const val KEY_PLAYER_SHOW_TOTAL_DURATION = "player_show_total_duration"
               const val QUEUE_VISIBILITY_SETTINGS_AVAILABLE = false
@@ -241,6 +243,8 @@ jobs:
               @Volatile var hasDirectPlayerIsPlaying = false
               var playbackAlertsEnabled by mutableStateOf(false); private set
               var playerVolumeHoldMuteEnabled by mutableStateOf(false); private set
+              var playerFocusEnabled by mutableStateOf(false)
+                  private set
               var playerShowTotalDuration by mutableStateOf(false); private set
               var homeCustomBackground by mutableStateOf(false)
                   private set
@@ -446,6 +450,7 @@ jobs:
                   elementAnimPauseOnPause = sp.getBoolean(KEY_ANIM_PAUSE_ON_PAUSE, true)
                   playbackAlertsEnabled = false
                   playerVolumeHoldMuteEnabled = sp.getBoolean(KEY_PLAYER_VOLUME_HOLD_MUTE, false)
+                  playerFocusEnabled = sp.getBoolean(KEY_PLAYER_FOCUS_ENABLED, false)
                   playerShowTotalDuration = sp.getBoolean(KEY_PLAYER_SHOW_TOTAL_DURATION, false)
                   homeCustomBackground = sp.getBoolean(KEY_HOME_CUSTOM_BACKGROUND, false)
                   homeBackgroundColor = sp.getLong(KEY_HOME_BACKGROUND_COLOR, 0L)
@@ -521,6 +526,10 @@ jobs:
                   ensureInit(c)
                   playerVolumeHoldMuteEnabled = enabled
                   prefs(c).edit().putBoolean(KEY_PLAYER_VOLUME_HOLD_MUTE, enabled).apply()
+              }
+              fun updatePlayerFocusEnabled(c: Context, enabled: Boolean) {
+                  playerFocusEnabled = enabled
+                  prefs(c).edit().putBoolean(KEY_PLAYER_FOCUS_ENABLED, enabled).apply()
               }
               fun updatePlayerShowTotalDuration(c: Context, showTotal: Boolean) {
                   ensureInit(c)
@@ -740,6 +749,7 @@ jobs:
                   KEY_ANIM_PAUSE_ON_PAUSE,
                   KEY_PLAYBACK_ALERTS,
                   KEY_PLAYER_VOLUME_HOLD_MUTE,
+                  KEY_PLAYER_FOCUS_ENABLED,
                   KEY_PLAYER_SHOW_TOTAL_DURATION,
                   KEY_HOME_CUSTOM_BACKGROUND,
                   KEY_HOME_BACKGROUND_COLOR,
@@ -2545,6 +2555,16 @@ jobs:
               val rates = remember(c) { c.findActivity()?.let(::getSupportedRefreshRates).orEmpty() }
 
               VnSectionBlock(sectionTitle = "VNERA · ΕΜΦΑΝΙΣΗ", modifier = modifier) {
+                  if (VnFpsPref.PLAYER_FOCUS_AVAILABLE) {
+                      VnNativeSwitchRow(
+                          title = "Καθαρή προβολή player",
+                          subtitle = "Πάτησε το εξώφυλλο για να δεις μόνο το εξώφυλλο, τον τίτλο, την πρόοδο και τον τρέχοντα στίχο",
+                          checked = VnFpsPref.playerFocusEnabled,
+                          onCheckedChange = { VnFpsPref.updatePlayerFocusEnabled(c, it) }
+                      )
+                      VnCardDivider()
+                  }
+
                   if (VnFpsPref.HOME_APPEARANCE_AVAILABLE) {
                       VnNativeSwitchRow(
                           title = "Χρώμα φόντου Αρχικής",
@@ -5760,6 +5780,311 @@ jobs:
           cat > app/src/main/res/values-el/vnera_queue_source.xml <<'VNERA_XML'
           <resources>
               <string name="vn_queue_radio_empty">Δεν υπάρχουν διαθέσιμα επόμενα τραγούδια από αυτό το ραδιόφωνο.</string>
+          </resources>
+          VNERA_XML
+
+      - name: Add Immersive player focus view
+        if: github.ref == 'refs/heads/VNERaBase1.0.10'
+        run: |
+          python3 <<'VNERA_PYTHON'
+          from pathlib import Path
+
+          root = Path("app/src/main/java/com/music/spotui/ui")
+          edits = {}
+
+          def replace(file, old, new):
+              path = root / file
+              source = edits.get(path)
+              if source is None:
+                  source = path.read_text(encoding="utf-8")
+              if source.count(old) != 1:
+                  raise SystemExit(f"{file}: expected one occurrence of {old.splitlines()[0]}")
+              edits[path] = source.replace(old, new, 1)
+
+          replace("screens/VnFrameRateManager.kt", "const val PLAYER_FOCUS_AVAILABLE = false", "const val PLAYER_FOCUS_AVAILABLE = true")
+
+          player = "immersive/player/ImmersivePlayer.kt"
+          replace(player, "    var panel by rememberSaveable { mutableIntStateOf(Panel.NONE) }\n", """    var panel by rememberSaveable { mutableIntStateOf(Panel.NONE) }
+              val focusPrefs = com.music.spotui.ui.screens.VnFpsPref
+              LaunchedEffect(context) { focusPrefs.ensureInit(context) }
+              var focusRequested by rememberSaveable { mutableStateOf(false) }
+              val focusAvailable = focusPrefs.playerFocusEnabled && !state.adPlaying
+              LaunchedEffect(focusAvailable) { if (!focusAvailable) focusRequested = false }
+              val focusMode = focusAvailable && focusRequested && panel == Panel.NONE
+              val enterFocus: (() -> Unit)? = if (focusAvailable && panel == Panel.NONE) {
+                  { focusRequested = true }
+              } else null
+              val enterFocusLabel = stringResource(R.string.vn_player_focus_enter)
+          """)
+          replace(player, "val canvasOn = canvasUrl != null && canvasShown && !state.adPlaying && panel == Panel.NONE",
+              "val canvasOn = canvasUrl != null && canvasShown && !state.adPlaying && panel == Panel.NONE && !focusMode")
+          replace(player, """    BackHandler(enabled = lyricsExpanded || panel != Panel.NONE) {
+                  if (lyricsExpanded)""", """    BackHandler(enabled = focusMode || lyricsExpanded || panel != Panel.NONE) {
+                  if (focusMode) focusRequested = false
+                  else if (lyricsExpanded)""")
+          replace(player, "val mixMotion = state.mixPulse.takeIf { panel == Panel.NONE && !canvasOn }",
+              "val mixMotion = state.mixPulse.takeIf { panel == Panel.NONE && !canvasOn && !focusMode }")
+          replace(player, """        PlayerBackdrop(palette, outgoingPalette, blend, state.coverUrl, shownCoverUrl, portrait = !landscape)
+                  if (canvasUrl != null) {""", """        PlayerBackdrop(palette, outgoingPalette, blend, state.coverUrl, shownCoverUrl, portrait = !landscape)
+                  if (focusMode) {
+                      VnFocusPlayer(state, shownCoverUrl, tint, landscape, onExit = { focusRequested = false })
+                      return@BoxWithConstraints
+                  }
+                  if (canvasUrl != null) {""")
+          replace(player, """            Box(Modifier.fillMaxSize().clickable(onClickLabel = stringResource(R.string.chrome_canvas_detail)) { canvasControls = true })""",
+              """            val showControlsLabel = stringResource(R.string.chrome_canvas_detail)
+                      Box(
+                          Modifier.fillMaxSize().clickable(
+                              onClickLabel = if (enterFocus != null) enterFocusLabel else showControlsLabel,
+                          ) {
+                              if (enterFocus != null) enterFocus() else canvasControls = true
+                          },
+                      )""")
+          replace(player, """                onOpenQueueSource = openQueueSource,
+          """, """                onOpenQueueSource = openQueueSource,
+                          onCoverFocus = enterFocus,
+          """)
+          replace(player, """                            .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null) {
+                                          if (panel != Panel.NONE) panel = Panel.NONE
+                                      },""", """                            .clickable(
+                                          enabled = panel != Panel.NONE || enterFocus != null,
+                                          onClickLabel = if (enterFocus != null) enterFocusLabel else null,
+                                          interactionSource = remember { MutableInteractionSource() },
+                                          indication = null,
+                                      ) {
+                                          if (panel != Panel.NONE) panel = Panel.NONE else enterFocus?.invoke()
+                                      },""")
+          replace(player, """    onOpenQueueSource: ((String) -> Unit)? = null,
+          ) {""", """    onOpenQueueSource: ((String) -> Unit)? = null,
+              onCoverFocus: (() -> Unit)? = null,
+          ) {
+              val coverFocusLabel = stringResource(R.string.vn_player_focus_enter)
+          """)
+          replace(player, """                                        nextCoverUrl = nextCoverUrl,
+                                              ),
+                                      ) {""", """                                        nextCoverUrl = nextCoverUrl,
+                                              )
+                                              .then(
+                                                  if (onCoverFocus == null) Modifier
+                                                  else Modifier.clickable(
+                                                      onClickLabel = coverFocusLabel,
+                                                      onClick = onCoverFocus,
+                                                  )
+                                              ),
+                                      ) {""")
+
+          controls = "immersive/player/PlayerControls.kt"
+          replace(controls, """    onOpenLyrics: () -> Unit,
+              modifier: Modifier = Modifier,
+          ) {
+              if (!visible) return""", """    onOpenLyrics: (() -> Unit)?,
+              modifier: Modifier = Modifier,
+              currentLineOnly: Boolean = false,
+          ) {
+              if (!visible) return""")
+          replace(controls, """        onOpenLyrics = onOpenLyrics,
+                  modifier = modifier,
+              )
+          }
+
+          @Composable
+          internal fun lyricPreviewHeight""", """        onOpenLyrics = onOpenLyrics,
+                  modifier = modifier,
+                  currentLineOnly = currentLineOnly,
+              )
+          }
+
+          @Composable
+          internal fun lyricPreviewHeight""")
+          replace(controls, """    onOpenLyrics: () -> Unit,
+              modifier: Modifier = Modifier,
+              visible: Boolean = true,
+          ) {""", """    onOpenLyrics: (() -> Unit)?,
+              modifier: Modifier = Modifier,
+              visible: Boolean = true,
+              currentLineOnly: Boolean = false,
+          ) {""")
+          replace(controls, """            .height(lyricPreviewHeight())
+                      .then(
+                          if (activeLine != null) {""", """            .height(if (currentLineOnly) 64.dp else lyricPreviewHeight())
+                      .then(
+                          if (activeLine != null && onOpenLyrics != null) {""")
+          replace(controls, "val previewMaxLines = if (wrapLongLine) maxOf(2, configuredLines) else configuredLines",
+              "val previewMaxLines = if (currentLineOnly) 3 else if (wrapLongLine) maxOf(2, configuredLines) else configuredLines")
+          replace(controls, """                    val multiLineWindow = !wrapLongLine && previewMaxLines >= 3
+                              val showNext = !wrapLongLine && ((previewMaxLines == 2 && item.nextText != null) || multiLineWindow)""",
+              """                    val multiLineWindow = !currentLineOnly && !wrapLongLine && previewMaxLines >= 3
+                              val showNext = !currentLineOnly && !wrapLongLine &&
+                                  ((previewMaxLines == 2 && item.nextText != null) || multiLineWindow)""")
+          replace(controls, """                    Spacer(Modifier.width(4.dp))
+                              Icon(
+                                  imageVector = Icons.Rounded.ChevronRight,
+                                  contentDescription = null,
+                                  tint = LocalPlayerTint.current.copy(alpha = 0.55f),
+                                  modifier = Modifier.size(16.dp),
+                              )
+          """, """                    if (onOpenLyrics != null) {
+                                  Spacer(Modifier.width(4.dp))
+                                  Icon(
+                                      imageVector = Icons.Rounded.ChevronRight,
+                                      contentDescription = null,
+                                      tint = LocalPlayerTint.current.copy(alpha = 0.55f),
+                                      modifier = Modifier.size(16.dp),
+                                  )
+                              }
+          """)
+
+          for path, content in edits.items():
+              path.write_text(content, encoding="utf-8")
+          VNERA_PYTHON
+          cat > app/src/main/java/com/music/spotui/ui/immersive/player/VnFocusPlayer.kt <<'VNERA_KOTLIN'
+          package com.music.spotui.ui.immersive.player
+
+          import androidx.compose.foundation.background
+          import androidx.compose.foundation.clickable
+          import androidx.compose.foundation.layout.Arrangement
+          import androidx.compose.foundation.layout.BoxWithConstraints
+          import androidx.compose.foundation.layout.Column
+          import androidx.compose.foundation.layout.Row
+          import androidx.compose.foundation.layout.fillMaxSize
+          import androidx.compose.foundation.layout.fillMaxWidth
+          import androidx.compose.foundation.layout.height
+          import androidx.compose.foundation.layout.navigationBarsPadding
+          import androidx.compose.foundation.layout.padding
+          import androidx.compose.foundation.layout.size
+          import androidx.compose.foundation.layout.statusBarsPadding
+          import androidx.compose.foundation.layout.widthIn
+          import androidx.compose.foundation.rememberScrollState
+          import androidx.compose.foundation.shape.CircleShape
+          import androidx.compose.foundation.verticalScroll
+          import androidx.compose.material3.Text
+          import androidx.compose.runtime.Composable
+          import androidx.compose.runtime.CompositionLocalProvider
+          import androidx.compose.ui.Alignment
+          import androidx.compose.ui.Modifier
+          import androidx.compose.ui.draw.clip
+          import androidx.compose.ui.draw.drawBehind
+          import androidx.compose.ui.geometry.Size
+          import androidx.compose.ui.graphics.Color
+          import androidx.compose.ui.res.stringResource
+          import androidx.compose.ui.semantics.Role
+          import androidx.compose.ui.text.style.TextAlign
+          import androidx.compose.ui.text.style.TextOverflow
+          import androidx.compose.ui.unit.dp
+          import app.myspoti.engine.R
+          import com.music.spotui.ui.components.rememberFrameClock
+          import com.music.spotui.ui.immersive.Immersive
+          import com.music.spotui.ui.immersive.components.ImmersiveCover
+
+          @Composable
+          internal fun VnFocusPlayer(
+              state: ImmersivePlayerState,
+              coverUrl: String,
+              tint: Color,
+              landscape: Boolean,
+              onExit: () -> Unit,
+          ) {
+              CompositionLocalProvider(LocalPlayerTint provides tint) {
+                  BoxWithConstraints(
+                      Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding().padding(24.dp),
+                      contentAlignment = Alignment.Center,
+                  ) {
+                      val artwork = if (landscape) minOf(maxWidth * 0.43f, maxHeight, 420.dp)
+                          else minOf(maxWidth, maxHeight * 0.58f, 420.dp)
+                      val coverAction = stringResource(R.string.vn_player_focus_exit)
+                      val cover: @Composable () -> Unit = {
+                          ImmersiveCover(
+                              url = coverUrl,
+                              modifier = Modifier.size(artwork).clickable(
+                                  onClickLabel = coverAction,
+                                  role = Role.Button,
+                                  onClick = onExit,
+                              ),
+                              contentDescription = state.title,
+                          )
+                      }
+                      if (landscape) {
+                          Row(
+                              modifier = Modifier.widthIn(max = 920.dp),
+                              verticalAlignment = Alignment.CenterVertically,
+                              horizontalArrangement = Arrangement.spacedBy(28.dp),
+                          ) {
+                              cover()
+                              Column(Modifier.weight(1f).verticalScroll(rememberScrollState())) {
+                                  FocusTrackDetails(state, tint)
+                              }
+                          }
+                      } else {
+                          Column(
+                              modifier = Modifier.widthIn(max = 460.dp).verticalScroll(rememberScrollState()),
+                              horizontalAlignment = Alignment.CenterHorizontally,
+                              verticalArrangement = Arrangement.spacedBy(20.dp),
+                          ) {
+                              cover()
+                              FocusTrackDetails(state, tint)
+                          }
+                      }
+                  }
+              }
+          }
+
+          @Composable
+          private fun FocusTrackDetails(state: ImmersivePlayerState, tint: Color) {
+              Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                  Text(
+                      text = state.title,
+                      style = Immersive.Headline,
+                      color = Color.White,
+                      textAlign = TextAlign.Center,
+                      maxLines = 2,
+                      overflow = TextOverflow.Ellipsis,
+                  )
+                  if (state.artist.isNotBlank()) {
+                      Text(
+                          text = state.artist,
+                          style = Immersive.Subhead,
+                          color = Color.White.copy(alpha = 0.72f),
+                          textAlign = TextAlign.Center,
+                          maxLines = 1,
+                          overflow = TextOverflow.Ellipsis,
+                          modifier = Modifier.padding(top = 4.dp),
+                      )
+                  }
+                  if (state.durationMs > 0L) {
+                      val frame = rememberFrameClock(state.playing && !state.buffering, fps = 12)
+                      androidx.compose.foundation.layout.Box(
+                          Modifier.padding(top = 16.dp)
+                              .fillMaxWidth()
+                              .height(3.dp)
+                              .clip(CircleShape)
+                              .background(Color.White.copy(alpha = 0.18f))
+                              .drawBehind {
+                                  frame.value
+                                  val progress = state.positionMs().toDouble() / state.durationMs
+                                  drawRect(tint, size = Size(size.width * progress.toFloat().coerceIn(0f, 1f), size.height))
+                              },
+                      )
+                  }
+                  CurrentLyricStrip(
+                      state = state,
+                      visible = true,
+                      onOpenLyrics = null,
+                      modifier = Modifier.padding(top = 10.dp),
+                      currentLineOnly = true,
+                  )
+              }
+          }
+          VNERA_KOTLIN
+          cat > app/src/main/res/values/vnera_player_focus.xml <<'VNERA_XML'
+          <resources>
+              <string name="vn_player_focus_enter">Show simplified player</string>
+              <string name="vn_player_focus_exit">Show player controls</string>
+          </resources>
+          VNERA_XML
+          cat > app/src/main/res/values-el/vnera_player_focus.xml <<'VNERA_XML'
+          <resources>
+              <string name="vn_player_focus_enter">Καθαρή προβολή player</string>
+              <string name="vn_player_focus_exit">Εμφάνιση χειριστηρίων player</string>
           </resources>
           VNERA_XML
 
