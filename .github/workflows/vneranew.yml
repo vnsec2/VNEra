@@ -6605,6 +6605,61 @@ jobs:
               @Test fun theOutgoingSongIsNotCutInTheMiddleOfALine() {''')
           VNERA_PYTHON
 
+      - name: Honor both AutoMix outro loop choices
+        shell: bash
+        run: |
+          python3 <<'VNERA_PYTHON'
+          from pathlib import Path
+
+
+          def replace_once(path, old, new):
+              source = path.read_text()
+              if source.count(old) != 1:
+                  raise SystemExit(f"Expected one matching block in {path}")
+              path.write_text(source.replace(old, new, 1))
+
+
+          module = Path("automix/src")
+          policy = module / "main/kotlin/app/myspoti/automix/segue/OrpheonPolicy.kt"
+          replace_once(policy, """        val all = r.tuning
+                  val t = all.orpheon""", """        val all = r.tuning
+                  private val requestedLoop = all.outroLoops == OutroLoops.SHORT || all.outroLoops == OutroLoops.BEAT_ENTRY
+                  val t = all.orpheon""")
+          replace_once(policy,
+              "if (all.outroLoops == OutroLoops.BEAT_ENTRY && family == OrpheonFamily.LOCKED)",
+              "if (requestedLoop && family == OrpheonFamily.LOCKED)")
+          replace_once(policy, """            for (style in OrpheonStyles.of(OrpheonFamily.LOCKED, genre)) {""", """            val genreStyles = OrpheonStyles.of(OrpheonFamily.LOCKED, genre)
+                      val styles = if (requestedLoop && r.eq && genreStyles.none { it.sound == StyleSound.LOOP_OUT }) {
+                          // Use the single-slice loop for pairs whose genre has no dedicated loop style.
+                          genreStyles + OrpheonStyles.CATALOGUE.first { it.id == "hiphop-loop" }
+                      } else genreStyles
+                      for (style in styles) {""")
+
+          tests = module / "test/kotlin/app/myspoti/automix/segue/OrpheonPlannerTest.kt"
+          marker = "    @Test fun beatEntryRepeatsTwoBeatsAndKeepsTheIncomingMutedUntilTheHandover() {"
+          replace_once(tests, marker, """    @Test fun explicitOutroLoopsArePreferredForCompatibleSongsWithoutAGenreLoop() {
+                  val a = song("a", duration = 202.0, genre = GenreFamily.POP)
+                  val b = song("b", genre = GenreFamily.OTHER)
+                  for ((mode, sliceUs) in listOf(OutroLoops.SHORT to 500_000, OutroLoops.BEAT_ENTRY to 1_000_000)) {
+                      val result = OrpheonPolicy.plan(a, b, OrpheonRequest(tuning = t.copy(outroLoops = mode)))
+                      val p = requireNotNull(result.decision.plan)
+                      validated(a, b, p)
+                      val loop = p.gestures.single()
+                      assertEquals(GestureKind.LOOP, loop.kind)
+                      assertEquals(sliceUs, loop.units)
+                  }
+                  for (request in listOf(
+                      OrpheonRequest(tuning = t.copy(outroLoops = OutroLoops.OFF)),
+                      OrpheonRequest(eq = false, tuning = t.copy(outroLoops = OutroLoops.BEAT_ENTRY)),
+                  )) {
+                      val p = requireNotNull(OrpheonPolicy.plan(a, b, request).decision.plan)
+                      assertTrue(p.gestures.isEmpty())
+                  }
+              }
+
+          """ + marker)
+          VNERA_PYTHON
+
       - name: Build Debug APK
         run: |
           chmod +x gradlew
