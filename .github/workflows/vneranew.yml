@@ -7274,6 +7274,214 @@ jobs:
           )
           VNERA_PYTHON
 
+      - name: Restore missing Immersive queue playlist titles
+        shell: bash
+        run: |
+          python3 <<'VNERA_PYTHON'
+          from pathlib import Path
+
+          app = Path("app/src/main")
+          src = app / "java/com/music/spotui"
+
+
+          def replace(path, old, new):
+              text = path.read_text(encoding="utf-8")
+              if text.count(old) != 1:
+                  raise SystemExit(f"Expected one match in {path}: {old[:100]!r}")
+              path.write_text(text.replace(old, new, 1), encoding="utf-8")
+
+
+          for folder, title, description in (
+              ("values", "Keep the queue name", "Show the title again when it drops out of the cache (without changing the cache size)"),
+              ("values-el", "Κρατά το όνομα της ουράς", "Ξανά εμφάνισε τον τίτλο όταν αυτός φύγει από την cache (χωρίς να αλλάξει η ποσότητα της cache)"),
+          ):
+              replace(
+                  app / "res" / folder / "strings_future.xml",
+                  "</resources>",
+                  f'    <string name="settings_restore_queue_title">{title}</string>\n'
+                  f'    <string name="settings_restore_queue_title_detail">{description}</string>\n'
+                  "</resources>",
+              )
+
+          prefs = src / "ui/screens/VnFrameRateManager.kt"
+          replace(prefs, "import androidx.compose.ui.text.AnnotatedString", """import androidx.compose.ui.res.stringResource
+          import androidx.compose.ui.text.AnnotatedString
+          import app.myspoti.engine.R""")
+          replace(
+              prefs,
+              '    const val KEY_KEEP_SHUFFLE = "keep_shuffle_enabled"',
+              '''    const val KEY_KEEP_SHUFFLE = "keep_shuffle_enabled"
+              private const val KEY_RESTORE_SOURCE_TITLE = "restore_source_title"''',
+          )
+          replace(
+              prefs,
+              '    var keepShuffleEnabled by mutableStateOf(false); private set',
+              '''    var keepShuffleEnabled by mutableStateOf(false); private set
+              var restoreQueueTitle by mutableStateOf(false)
+                  private set''',
+          )
+          replace(
+              prefs,
+              '        val keep = sp.getBoolean(KEY_KEEP_SHUFFLE, false)',
+              '''        restoreQueueTitle = sp.getBoolean(KEY_RESTORE_SOURCE_TITLE, false)
+                  val keep = sp.getBoolean(KEY_KEEP_SHUFFLE, false)''',
+          )
+          replace(
+              prefs,
+              '    fun updateKeepShuffle(c: Context, en: Boolean) {',
+              '''    fun updateRestoreQueueTitle(c: Context, enabled: Boolean) {
+                  ensureInit(c)
+                  restoreQueueTitle = enabled
+                  prefs(c).edit().putBoolean(KEY_RESTORE_SOURCE_TITLE, enabled).apply()
+              }
+
+              fun updateKeepShuffle(c: Context, en: Boolean) {''',
+          )
+          replace(prefs, "        KEY_KEEP_SHUFFLE,", "        KEY_KEEP_SHUFFLE,\n        KEY_RESTORE_SOURCE_TITLE,")
+          replace(
+              prefs,
+              '''            onCheckedChange = { VnFpsPref.updateKeepShuffle(c, it) }
+                  )''',
+              '''            onCheckedChange = { VnFpsPref.updateKeepShuffle(c, it) }
+                  )
+                  VnCardDivider()
+                  VnNativeSwitchRow(
+                      title = stringResource(R.string.settings_restore_queue_title),
+                      subtitle = stringResource(R.string.settings_restore_queue_title_detail),
+                      checked = VnFpsPref.restoreQueueTitle,
+                      onCheckedChange = { VnFpsPref.updateRestoreQueueTitle(c, it) }
+                  )''',
+          )
+
+          player = src / "ui/screens/PlayerScreen.kt"
+          replace(
+              player,
+              '''        // The older form of a playlist's uri: spotify:user:<name>:playlist:<id>.
+                  parts.getOrNull(1) == "user" && parts.getOrNull(3) == "playlist" && parts.getOrNull(4).orEmpty().isNotBlank() ->
+                      com.music.spotui.ui.navigation.playlistRoute(parts[4], name)
+                  parts.getOrNull(1) == "playlist" && id.isNotBlank() -> com.music.spotui.ui.navigation.playlistRoute(id, name)''',
+              '''        playlistId != null -> com.music.spotui.ui.navigation.playlistRoute(playlistId, name)''',
+          )
+          replace(
+              player,
+              '''    val id = parts.getOrNull(2).orEmpty()
+              // B26: opening that page''',
+              '''    val id = parts.getOrNull(2).orEmpty()
+              val playlistId = playlistContextId(np.contextUri)
+              // B26: opening that page''',
+          )
+          replace(
+              player,
+              '''@Composable
+          fun PlayerTopBar(''',
+              '''internal fun playlistContextId(contextUri: String): String? {
+              val parts = contextUri.split(":")
+              val id = when (parts.getOrNull(1)) {
+                  "playlist" -> parts.getOrNull(2)
+                  "user" -> parts.getOrNull(4).takeIf { parts.getOrNull(3) == "playlist" }
+                  else -> null
+              }
+              return id?.takeIf { it.isNotBlank() }
+          }
+
+          @Composable
+          fun PlayerTopBar(''',
+          )
+
+          source = src / "ui/immersive/pages/VnQueueSource.kt"
+          replace(
+              source,
+              'import androidx.compose.runtime.Composable',
+              '''import androidx.compose.runtime.Composable
+          import androidx.compose.runtime.LaunchedEffect
+          import androidx.compose.runtime.getValue
+          import androidx.compose.runtime.mutableStateOf
+          import androidx.compose.runtime.remember
+          import androidx.compose.runtime.setValue''',
+          )
+          replace(
+              source,
+              'import app.myspoti.engine.R',
+              '''import app.myspoti.engine.R
+          import app.myspoti.host.android.MyspotiRuntime
+          import com.music.spotui.data.api.ScreenCache''',
+          )
+          replace(
+              source,
+              '''import com.music.spotui.ui.immersive.components.ImmersiveSongRow''',
+              '''import com.music.spotui.ui.immersive.components.ImmersiveSongRow
+          import com.music.spotui.ui.screens.playlistContextId
+          import kotlinx.coroutines.CancellationException
+          import kotlinx.coroutines.Dispatchers
+          import kotlinx.coroutines.flow.first
+          import kotlinx.coroutines.withContext
+          import kotlinx.coroutines.withTimeoutOrNull''',
+          )
+          replace(
+              source,
+              '''        com.music.spotui.ui.screens.contextRoute(source)
+              }
+
+          @Composable''',
+              '''        com.music.spotui.ui.screens.contextRoute(source.copy(contextName = title))
+              }
+
+          @Composable
+          internal fun queueSourceTitle(source: SongPlayer.NowPlaying, restoreMissing: Boolean, hasUpcoming: Boolean): String {
+              val reportedTitle = source.contextName.ifBlank { SongPlayer.knownContextName(source.contextUri) }
+              val playlistId = playlistContextId(source.contextUri)
+                  ?.takeIf { it.all { char -> char in '0'..'9' || char in 'a'..'z' || char in 'A'..'Z' } }
+              var lastTitle by remember(source.contextUri, restoreMissing) { mutableStateOf("") }
+              LaunchedEffect(source.contextUri, restoreMissing, reportedTitle, hasUpcoming) {
+                  if (!restoreMissing || playlistId == null) return@LaunchedEffect
+                  if (reportedTitle.isNotBlank()) {
+                      lastTitle = reportedTitle
+                  } else if (hasUpcoming && lastTitle.isBlank()) {
+                      lastTitle = readQueuePlaylistTitle(playlistId).orEmpty()
+                  }
+              }
+              return reportedTitle.ifBlank { lastTitle }
+          }
+
+          private suspend fun readQueuePlaylistTitle(id: String): String? = withContext(Dispatchers.IO) {
+              ScreenCache.page(id).read()?.name?.takeIf { it.isNotBlank() }?.let { return@withContext it }
+              if (!MyspotiRuntime.isStarted) return@withContext null
+              try {
+                  withTimeoutOrNull(10_000L) {
+                      val spotify = MyspotiRuntime.spotify
+                      if (!spotify.http.hasToken()) spotify.ready.first { it }
+                      spotify.playlists.playlist("spotify:playlist:$id").name.takeIf { it.isNotBlank() }
+                  }
+              } catch (cancelled: CancellationException) {
+                  throw cancelled
+              } catch (_: Exception) {
+                  null
+              }
+          }
+
+          @Composable''',
+          )
+          panel = src / "ui/immersive/lyrics/ImmersiveQueuePanel.kt"
+          replace(
+              panel,
+              '''    val source = SongPlayer.nowPlaying.value
+              val contextName = source.contextName.ifBlank { SongPlayer.knownContextName(source.contextUri) }''',
+              '''    val source = SongPlayer.nowPlaying.value
+              val context = androidx.compose.ui.platform.LocalContext.current
+              VnFpsPref.ensureInit(context)
+              val contextName = com.music.spotui.ui.immersive.pages.queueSourceTitle(
+                  source, VnFpsPref.restoreQueueTitle, hasUpcoming = queue.nextUp.isNotEmpty(),
+              )''',
+          )
+          replace(
+              panel,
+              '''    val context = androidx.compose.ui.platform.LocalContext.current
+              VnFpsPref.ensureInit(context)
+              val saveableTrackIds''',
+              '''    val saveableTrackIds''',
+          )
+          VNERA_PYTHON
+
       - name: Build Debug APK
         run: |
           chmod +x gradlew
