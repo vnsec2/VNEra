@@ -7360,6 +7360,305 @@ jobs:
                   val more = songs.filter { key(it).let { id -> id.isNotBlank() && have.add(id) } }""")
           VNERA_PYTHON
 
+      - name: Reorder mixed queue and skip across sources
+        shell: bash
+        run: |
+          python3 <<'VNERA_PYTHON'
+          from pathlib import Path
+
+
+          def repl(path, old, new):
+              text = path.read_text()
+              if text.count(old) != 1:
+                  raise SystemExit(f"Expected one match in {path}: {old[:100]}")
+              path.write_text(text.replace(old, new, 1))
+
+
+          src = Path("app/src/main/java/com/music/spotui")
+          local = src / "di/LocalPlayer.kt"
+          repl(local, """    private val tracks = mutableListOf<LocalTrack>()""", """    private val tracks = mutableListOf<LocalTrack>()
+              private val queueRowIds = java.util.IdentityHashMap<LocalTrack, String>()
+              private var nextQueueRowId = 0L
+
+              internal fun queueRowId(track: LocalTrack): String =
+                  queueRowIds.getOrPut(track) { "local-row:${++nextQueueRowId}" }
+
+              internal fun queueIndex(rowId: String): Int? {
+                  val currentIndex = exo?.currentMediaItemIndex ?: return null
+                  return (currentIndex + 1 until tracks.size).firstOrNull { queueRowIds[tracks[it]] == rowId }
+              }""")
+          repl(local, """        tracks.clear(); tracks.addAll(all); unshuffled = null""", """        queueRowIds.clear()
+                  tracks.clear(); tracks.addAll(all); unshuffled = null""")
+          repl(local, """        tracks.clear(); unshuffled = null""", """        queueRowIds.clear()
+                  tracks.clear(); unshuffled = null""")
+          repl(local, """        val crossing = a != null && b != null && !a.isRadio && !b.isRadio && !a.speech && !b.speech &&
+                      !LocalRepeat.loopsSong(repeat, p.mediaItemCount) &&
+                      (isDeviceMusic(a) && spotifyId(b).isNotBlank() || isDeviceMusic(b) && spotifyId(a).isNotBlank())""", """        val crossing = isMixedFilePair(a, b) && !LocalRepeat.loopsSong(repeat, p.mediaItemCount)""")
+          marker = "    /** Fade across the Media3 item boundary using one player and the next item's existing buffer. */"
+          repl(local, marker, """    private fun isMixedFilePair(a: LocalTrack?, b: LocalTrack?): Boolean =
+                  a != null && b != null && !a.isRadio && !b.isRadio && !a.speech && !b.speech &&
+                      (isDeviceMusic(a) && spotifyId(b).isNotBlank() || isDeviceMusic(b) && spotifyId(a).isNotBlank())
+
+              private fun mixedFileNextIndex(p: ExoPlayer): Int? {
+                  if (!MixedFilesPref.enabled || !active.value || CastPlayback.active || outgoing != null || MixedPlaylistQueue.active) return null
+                  val index = p.nextMediaItemIndex
+                  return index.takeIf { isMixedFilePair(current(), tracks.getOrNull(it)) }
+              }
+
+              internal fun hasMixedFileNext(): Boolean = exo?.let(::mixedFileNextIndex) != null
+
+          """ + marker)
+          repl(local, "    fun next() {\n        val now", "    fun next(resumeMixedFile: Boolean = false) {\n        val now")
+          repl(local, """        if (!rapid && mixOnSkip()) {""", """        val p = exo
+                  val mixedNext = p?.let(::mixedFileNextIndex)
+                  if (p != null && mixedNext != null) {
+                      endFade()
+                      cancelOnce("next")
+                      lastRestartAtMs = 0L
+                      com.music.spotui.extensions.Extensions.skipAsked("forward")
+                      p.seekTo(mixedNext, 0L)
+                      if (p.playbackState == Player.STATE_IDLE) p.prepare()
+                      if (resumeMixedFile) p.play()
+                      return
+                  }
+                  if (!rapid && mixOnSkip()) {""")
+          repl(local, """            p.removeMediaItem(i); queued -= tracks.removeAt(i)""", """            p.removeMediaItem(i)
+                      val track = tracks.removeAt(i)
+                      queued -= track
+                      queueRowIds.remove(track)""")
+          repl(local, """        val t = tracks.removeAt(index)
+                  queued -= t""", """        val t = tracks.removeAt(index)
+                  queueRowIds.remove(t)
+                  queued -= t""")
+
+          song = src / "di/SongPlayer.kt"
+          repl(song, """        if (stepWhileRoutingOrCold(forward = true)) return
+                  if (MixedPlaylistQueue.active)""", """        if (LocalPlayer.hasMixedFileNext()) {
+                      val resume = routing
+                      routeAsk.incrementAndGet()
+                      routingState.value = null
+                      routingSongs = null
+                      LocalPlayer.next(resumeMixedFile = resume)
+                      return
+                  }
+                  if (stepWhileRoutingOrCold(forward = true)) return
+                  if (MixedPlaylistQueue.active)""")
+          repl(song, """     * The local player's list index of a queue row, found now: the row's own uid is the index it had
+               * when the queue was reported, and a row shown in a just-dragged order carries an older one.""", """     * Resolve the stable local queue row id against the current player order, including duplicate songs.""")
+          repl(song, """    private fun localIndex(item: QueueItem): Int? {
+                  val up = LocalPlayer.upcoming().filter { "local:${it.second.id}" == item.uri }
+                  return (up.firstOrNull { it.first.toString() == item.uid } ?: up.firstOrNull())?.first
+              }""", """    private fun localIndex(item: QueueItem): Int? = LocalPlayer.queueIndex(item.uid)""")
+          repl(song, """     * uid; its first [queuedCount] are the ones the user queued ("Next in queue"), the rest the list's.""", """     * index; its first [queuedCount] are the ones the user queued ("Next in queue"), the rest the list's.""")
+          repl(song, """            if (!LocalPlayer.active.value) return@post
+                      if (MixedPlaylistQueue.active) {
+                          MixedPlaylistQueue.toEngineQueue()?.let { _queue.value = it }
+                          return@post
+                      }
+                      val items = upcoming.map { (i, t) ->
+                          QueueItem(localSong(t), "local:${t.id}", i.toString(), LOCAL, manuallyQueued = i in manualIndices)
+                      }""", """            if (!LocalPlayer.active.value || LocalPlayer.current() !== current) return@post
+                      if (MixedPlaylistQueue.active) {
+                          MixedPlaylistQueue.toEngineQueue()?.let { _queue.value = it }
+                          return@post
+                      }
+                      val items = upcoming.map { (i, t) ->
+                          QueueItem(localSong(t), "local:${t.id}", LocalPlayer.queueRowId(t), LOCAL, manuallyQueued = i in manualIndices)
+                      }""")
+
+          panel = src / "ui/immersive/lyrics/ImmersiveQueuePanel.kt"
+          repl(panel, """    val seen = HashMap<String, Int>()
+              return all.map { (item, queued) ->
+                  val count = seen.merge(item.uri, 1, Int::plus)!!
+                  Triple(if (count == 1) item.uri else "${item.uri}~$count", item, queued)
+              }""", """    val seen = HashMap<String, Int>()
+              return all.map { (item, queued) ->
+                  val key = if (item.provider == SongPlayer.LOCAL) item.uid else {
+                      val count = seen.merge(item.uri, 1, Int::plus)!!
+                      if (count == 1) item.uri else "${item.uri}~$count"
+                  }
+                  Triple(key, item, queued)
+              }""")
+          for old, new in (
+              ("p.report(queue.queued.map { it.uri }, queue.nextUp.map { it.uri }", "p.report(queue.queued.map { it.dragOrderId }, queue.nextUp.map { it.dragOrderId }"),
+              ("QueueDragMath.queuedPart(start, HEADING_NEXT).mapNotNull { known[it]?.item?.uri }", "QueueDragMath.queuedPart(start, HEADING_NEXT).mapNotNull { known[it]?.item?.dragOrderId }"),
+              ("QueueDragMath.nextPart(start, HEADING_NEXT).mapNotNull { known[it]?.item?.uri }", "QueueDragMath.nextPart(start, HEADING_NEXT).mapNotNull { known[it]?.item?.dragOrderId }"),
+              ("queuedNew.map { it.item.uri }, nextNew.map { it.item.uri },", "queuedNew.map { it.item.dragOrderId }, nextNew.map { it.item.dragOrderId },"),
+              ("row.item.uri, queue.current?.url, SystemClock.elapsedRealtime()", "row.item.dragOrderId, queue.current?.url, SystemClock.elapsedRealtime()"),
+          ):
+              repl(panel, old, new)
+          marker = "private data class QRow(val key: String, val item: SongPlayer.QueueItem, val queued: Boolean, val index: Int)"
+          repl(panel, marker, marker + """
+
+          private val SongPlayer.QueueItem.dragOrderId: String
+              get() = if (provider == SongPlayer.LOCAL) uid else uri""")
+
+          repl(local, """        val (all, fromSpotify) = if (isStation || com.music.spotui.data.DataSaver.offlineMode) list to emptyList<LocalTrack>() else AccountSync.withRemoteQueue(list, index.coerceIn(0, list.lastIndex))
+                  queueRowIds.clear()""", """        val (withRemote, fromSpotify) = if (isStation || com.music.spotui.data.DataSaver.offlineMode) list to emptyList<LocalTrack>() else AccountSync.withRemoteQueue(list, index.coerceIn(0, list.lastIndex))
+                  // Each occurrence of the same phone file needs its own row, including in mixed playlists.
+                  val seen = java.util.Collections.newSetFromMap(java.util.IdentityHashMap<LocalTrack, Boolean>())
+                  val all = withRemote.map { if (seen.add(it)) it else it.copy() }
+                  queueRowIds.clear()""")
+
+          queue_ui = src / "ui/components/LocalQueueDrag.kt"
+          assert not queue_ui.exists()
+          queue_ui.write_text("""package com.music.spotui.ui.components
+
+          import androidx.compose.foundation.lazy.LazyListState
+          import androidx.compose.runtime.Composable
+          import androidx.compose.runtime.remember
+          import androidx.compose.runtime.rememberUpdatedState
+          import com.music.spotui.di.SongPlayer
+          import sh.calvin.reorderable.rememberReorderableLazyListState
+
+          @Composable
+          internal fun rememberLocalQueueDrag(list: LazyListState, queue: SongPlayer.EngineQueue, enabled: Boolean) =
+              run {
+                  val rows = remember(queue.queued, queue.nextUp) {
+                      (queue.queued + queue.nextUp).filter { it.provider == SongPlayer.LOCAL }.associateBy { it.uid }
+                  }
+                  val latestRows = rememberUpdatedState(rows)
+                  val latestEnabled = rememberUpdatedState(enabled)
+                  rememberReorderableLazyListState(list) { from, to ->
+                      if (latestEnabled.value) {
+                          val source = (from.key as? String)?.let(latestRows.value::get)
+                          val target = (to.key as? String)?.let(latestRows.value::get)
+                          if (source != null && target != null) SongPlayer.reorder(source, target, after = from.index < to.index)
+                      }
+                  }
+              }
+          """)
+
+          classic = src / "ui/screens/QueueScreen.kt"
+          repl(classic, "import androidx.compose.foundation.lazy.LazyColumn\n", """import androidx.compose.foundation.lazy.LazyColumn
+          import androidx.compose.foundation.lazy.rememberLazyListState
+          import androidx.compose.material.icons.rounded.DragHandle
+          import com.music.spotui.ui.components.rememberLocalQueueDrag
+          import sh.calvin.reorderable.ReorderableItem
+          """)
+          marker = "    val context = androidx.compose.ui.platform.LocalContext.current"
+          repl(classic, marker, """    val listState = rememberLazyListState()
+              val canDrag = term.isEmpty() && com.music.spotui.data.preferences.MixedFilesPref.enabled &&
+                  com.music.spotui.di.LocalPlayer.active.value
+              val reorder = rememberLocalQueueDrag(listState, q, canDrag)
+              @Composable
+              fun androidx.compose.foundation.lazy.LazyItemScope.DraggableRow(item: SongPlayer.QueueItem, manuallyQueued: Boolean) {
+                  val body: @Composable (Modifier?) -> Unit = { handle ->
+                      SwipeRemove(item) {
+                          QueueRow(song = item.song, highlight = false, onClick = { SongPlayer.skipTo(item) },
+                              showManualBadge = manuallyQueued, reorderHandle = handle)
+                      }
+                  }
+                  if (canDrag && item.provider == SongPlayer.LOCAL) {
+                      ReorderableItem(reorder, key = item.uid) { body(Modifier.draggableHandle()) }
+                  } else Box(animatedRow()) { body(null) }
+              }
+          """ + marker)
+          repl(classic, "        LazyColumn(\n            contentPadding", "        LazyColumn(\n            state = listState,\n            contentPadding")
+          repl(classic, """                    Box(animatedRow()) {
+                                  SwipeRemove(item) {
+                                      QueueRow(
+                                          song = item.song,
+                                          highlight = false,
+                                          onClick = { SongPlayer.skipTo(item) },
+                                          showManualBadge = item.manuallyQueued && VnFpsPref.manualQueueBadge,
+                                      )
+                                  }
+                              }""", """                    DraggableRow(item, item.manuallyQueued && VnFpsPref.manualQueueBadge)""")
+          repl(classic, """                    Box(animatedRow()) {
+                                  SwipeRemove(item) { QueueRow(song = item.song, highlight = false, onClick = { SongPlayer.skipTo(item) }) }
+                              }""", """                    DraggableRow(item, false)""")
+          repl(classic, """    return rows.map { item ->
+                  val count""", """    return rows.map { item ->
+                  if (item.provider == SongPlayer.LOCAL) return@map item.uid
+                  val count""")
+          repl(classic, "    showManualBadge: Boolean = false,\n", "    showManualBadge: Boolean = false,\n    reorderHandle: Modifier? = null,\n")
+          repl(classic, """                text = song.singer,
+                          color = Color.Gray,
+                          fontSize = 13.sp,
+                          maxLines = 1,
+                          overflow = TextOverflow.Ellipsis,
+                      )
+                  }
+              }
+          }""", """                text = song.singer,
+                          color = Color.Gray,
+                          fontSize = 13.sp,
+                          maxLines = 1,
+                          overflow = TextOverflow.Ellipsis,
+                      )
+                  }
+                  if (reorderHandle != null) {
+                      Icon(Icons.Rounded.DragHandle, stringResource(R.string.immersive_queue_reorder),
+                          tint = AppText, modifier = reorderHandle.size(40.dp).padding(8.dp))
+                  }
+              }
+          }""")
+
+          imm = src / "ui/immersive/pages/ImmersiveActivityScreens.kt"
+          repl(imm, "import androidx.compose.material.icons.rounded.Check\n", """import androidx.compose.material.icons.rounded.Check
+          import androidx.compose.material.icons.rounded.DragHandle
+          import androidx.compose.foundation.lazy.rememberLazyListState
+          import com.music.spotui.ui.components.rememberLocalQueueDrag
+          import sh.calvin.reorderable.ReorderableItem
+          """)
+          marker = '    ImmersivePage(title = stringResource(R.string.action_queue_label), onBack = { navController.popBackStack() }) {'
+          repl(imm, marker, """    val listState = rememberLazyListState()
+              val canDrag = term.isEmpty() && com.music.spotui.data.preferences.MixedFilesPref.enabled && LocalPlayer.active.value
+              val reorder = rememberLocalQueueDrag(listState, q, canDrag)
+              @Composable
+              fun androidx.compose.foundation.lazy.LazyItemScope.DraggableRow(item: SongPlayer.QueueItem, manual: Boolean) {
+                  val body: @Composable (Modifier?) -> Unit = { handle ->
+                      ImmersiveSwipeToRemove(item.uid + item.uri, onRemove = { SongPlayer.removeFromQueue(item) }) {
+                          Box(Modifier.background(Immersive.Page)) {
+                              ImmersiveSongRow(
+                                  song = item.song,
+                                  playing = false,
+                                  onClick = { SongPlayer.skipTo(item) },
+                                  onMore = null,
+                                  titleLeading = if (manual) ({ VnManualQueueIcon() }) else null,
+                                  trailing = if (handle != null) ({
+                                      Icon(Icons.Rounded.DragHandle, stringResource(R.string.immersive_queue_reorder),
+                                          tint = Immersive.TextSecondary, modifier = handle.size(40.dp).padding(8.dp))
+                                  }) else null,
+                              )
+                          }
+                      }
+                  }
+                  if (canDrag && item.provider == SongPlayer.LOCAL) {
+                      ReorderableItem(reorder, key = item.uid) { body(Modifier.draggableHandle()) }
+                  } else Column(immersiveItemPlacement()) { body(null) }
+              }
+              ImmersivePage(title = stringResource(R.string.action_queue_label), onBack = { navController.popBackStack() }, listState = listState) {""")
+          repl(imm, """            itemsIndexed(queued, key = { i, it -> "q" + i + it.uid + it.uri }) { _, item ->
+                          Column(immersiveItemPlacement()) {
+                              ImmersiveSwipeToRemove(item.uid + item.uri, onRemove = { SongPlayer.removeFromQueue(item) }) {
+                                  Box(Modifier.background(Immersive.Page)) {
+                                      val manual = item.manuallyQueued && com.music.spotui.ui.screens.VnFpsPref.manualQueueBadge
+                                      ImmersiveSongRow(
+                                          song = item.song,
+                                          playing = false,
+                                          onClick = { SongPlayer.skipTo(item) },
+                                          onMore = null,
+                                          titleLeading = if (manual) ({ VnManualQueueIcon() }) else null,
+                                      )
+                                  }
+                              }
+                          }
+                      }""", """            itemsIndexed(queued, key = { i, it -> if (it.provider == SongPlayer.LOCAL) it.uid else "q" + i + it.uid + it.uri }) { _, item ->
+                          DraggableRow(item, item.manuallyQueued && com.music.spotui.ui.screens.VnFpsPref.manualQueueBadge)
+                      }""")
+          repl(imm, """            itemsIndexed(next, key = { i, it -> "n" + i + it.uid + it.uri }) { _, item ->
+                          Column(immersiveItemPlacement()) {
+                              ImmersiveSwipeToRemove(item.uid + item.uri, onRemove = { SongPlayer.removeFromQueue(item) }) {
+                                  Box(Modifier.background(Immersive.Page)) { ImmersiveSongRow(song = item.song, playing = false, onClick = { SongPlayer.skipTo(item) }, onMore = null) }
+                              }
+                          }
+                      }""", """            itemsIndexed(next, key = { i, it -> if (it.provider == SongPlayer.LOCAL) it.uid else "n" + i + it.uid + it.uri }) { _, item ->
+                          DraggableRow(item, false)
+                      }""")
+          VNERA_PYTHON
+
       - name: Build Debug APK
         run: |
           chmod +x gradlew
