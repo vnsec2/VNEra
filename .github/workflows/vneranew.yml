@@ -7075,6 +7075,205 @@ jobs:
           }
           VNERA_KOTLIN
 
+      - name: Add opt-in VNEra queue order for native playback
+        shell: bash
+        run: |
+          python3 <<'VNERA_PYTHON'
+          from pathlib import Path
+
+          APP = Path("app/src/main")
+          SOURCE = APP / "java/com/music/spotui"
+
+
+          def replace(path, old, new):
+              source = path.read_text(encoding="utf-8")
+              if source.count(old) != 1:
+                  raise SystemExit(f"Expected one match in {path}: {old[:115]!r}")
+              path.write_text(source.replace(old, new, 1), encoding="utf-8")
+
+
+          for folder, title, detail in (
+              ("values", "Switch to VNEra", "Try using VNEra’s playback approach for a smoother overall experience."),
+              ("values-el", "Άλλαξε σε VNEra", "Προσπάθησε να χρησιμοποιήσεις των VNEra τρόπο για να κάνεις ομαλότερη την συνολική εμπειρία"),
+          ):
+              replace(
+                  APP / "res" / folder / "strings_future.xml",
+                  '    <string name="welcome_rotate_sources">',
+                  f'    <string name="settings_vnera_queue_title">{title}</string>\n'
+                  f'    <string name="settings_vnera_queue_detail">{detail}</string>\n'
+                  '    <string name="welcome_rotate_sources">',
+              )
+
+          classic = SOURCE / "ui/screens/SettingsScreen.kt"
+          replace(
+              classic,
+              '            var keepPlaying by remember {',
+              '''            if (nativeAudio) {
+                          var vneraQueue by remember { mutableStateOf(com.music.spotui.di.NativeAudio.vneraQueueEnabled) }
+                          OptionRow(
+                              label = stringResource(R.string.settings_vnera_queue_title),
+                              detail = stringResource(R.string.settings_vnera_queue_detail),
+                              checked = vneraQueue,
+                              onChecked = { vneraQueue = it; com.music.spotui.di.NativeAudio.updateVneraQueue(ctx, it) },
+                          )
+                      }
+                      var keepPlaying by remember {''',
+          )
+
+          immersive = SOURCE / "ui/immersive/pages/ImmersiveSettingsScreen.kt"
+          replace(
+              immersive,
+              '''        immersiveGroup("controls", headerRes = R.string.settings_section_controls) {
+                      row {
+                          var nativeAudio by remember { mutableStateOf(com.music.spotui.di.NativeAudio.enabled) }''',
+              '''        immersiveGroup("controls", headerRes = R.string.settings_section_controls) {
+                      row {''',
+          )
+          replace(
+              immersive,
+              '    ImmersivePage(title = stringResource(R.string.settings_section_playback), onBack = back) {',
+              '''    var nativeAudio by remember { mutableStateOf(com.music.spotui.di.NativeAudio.enabled) }
+              var vneraQueue by remember { mutableStateOf(com.music.spotui.di.NativeAudio.vneraQueueEnabled) }
+              ImmersivePage(title = stringResource(R.string.settings_section_playback), onBack = back) {''',
+          )
+          replace(
+              immersive,
+              '''            row {
+                          ImmersiveSwitchRow(
+                              stringResource(R.string.settings_keep_playing_title), checked = keepPlaying,''',
+              '''            if (nativeAudio) {
+                          row {
+                              ImmersiveSwitchRow(
+                                  stringResource(R.string.settings_vnera_queue_title), checked = vneraQueue,
+                                  onChecked = { vneraQueue = it; com.music.spotui.di.NativeAudio.updateVneraQueue(ctx, it) },
+                                  detail = stringResource(R.string.settings_vnera_queue_detail),
+                              )
+                          }
+                      }
+                      row {
+                          ImmersiveSwitchRow(
+                              stringResource(R.string.settings_keep_playing_title), checked = keepPlaying,''',
+          )
+
+          audio = SOURCE / "di/NativeAudio.kt"
+          replace(
+              audio,
+              '    @Volatile private var staleDeviceIds:',
+              '''    private const val KEY_VNERA_QUEUE = "vnera_queue"
+
+              @Volatile
+              var vneraQueueEnabled = Graph.app.getSharedPreferences(PREFS, 0).getBoolean(KEY_VNERA_QUEUE, false)
+                  private set
+
+              internal val useVneraQueue: Boolean get() = on && vneraQueueEnabled && !mirrors
+
+              fun updateVneraQueue(context: Context, value: Boolean) {
+                  vneraQueueEnabled = value
+                  context.getSharedPreferences(PREFS, 0).edit().putBoolean(KEY_VNERA_QUEUE, value).apply()
+              }
+
+              @Volatile private var staleDeviceIds:''',
+          )
+          replace(
+              audio,
+              '''        if (trackUri != null && trackUri != contextUri) e.play(contextUri, trackUri, index, order = order?.takeIf { it.isNotEmpty() }, shuffle = shuffle)
+                  else e.play(contextUri, shuffle = shuffle)''',
+              '''        lastVneraNext = null
+                  if (trackUri != null && trackUri != contextUri) {
+                      val ordered = order?.takeIf { it.isNotEmpty() }
+                      val useExplicitOrder = useVneraQueue && ordered?.contains(trackUri) == true
+                      val orderedIndex = if (useExplicitOrder && index == null) {
+                          ordered?.let { items -> items.indexOf(trackUri).takeIf { it == items.lastIndexOf(trackUri) } }
+                      } else index
+                      e.play(contextUri, trackUri, orderedIndex, order = ordered, shuffle = shuffle, freshOrder = useExplicitOrder)
+                  } else e.play(contextUri, shuffle = shuffle)''',
+          )
+          replace(
+              audio,
+              '    private val queuedSteps =',
+              '''    @Volatile private var lastVneraNext: Pair<NativeEngine, app.myspoti.api.Queue>? = null
+
+              private suspend fun skipNextInVneraOrder(e: NativeEngine) {
+                  if (useVneraQueue) {
+                      val snapshot = SongPlayer.vneraNextQueue(e.now.value?.uri)
+                      val first = snapshot?.let { it.queued.firstOrNull() ?: it.nextUp.firstOrNull() }
+                      val previous = lastVneraNext
+                      if (snapshot != null && first != null && (previous == null || previous.first !== e || previous.second != snapshot)) {
+                          e.skipTo(first.uri, first.uid)
+                          lastVneraNext = e to snapshot
+                          return
+                      }
+                  }
+                  e.skipNext()
+              }
+
+              private val queuedSteps =''',
+          )
+          replace(
+              audio,
+              '''                                if (ensureActiveSession(e)) e.skipNext() else SongPlayer.playColdStepFromNative(forward = true)''',
+              '''                                if (ensureActiveSession(e)) skipNextInVneraOrder(e)
+                                          else SongPlayer.playColdStepFromNative(forward = true)''',
+          )
+          replace(
+              audio,
+              '    private suspend fun stop() = lock.withLock {',
+              '''    private suspend fun stop() = lock.withLock {
+                  lastVneraNext = null''',
+          )
+          # Match the queue to the song the native engine is actually playing before using a target.
+          song_player = SOURCE / "di/SongPlayer.kt"
+          replace(
+              song_player,
+              '    private const val QUEUE_ECHO_MS =',
+              '''    internal suspend fun vneraNextQueue(currentUri: String?): app.myspoti.api.Queue? {
+                  if (currentUri?.startsWith(SPOTIFY_TRACK_PREFIX) != true) return null
+                  return kotlinx.coroutines.withTimeoutOrNull(QUEUE_ECHO_MS) {
+                      queueLock.withLock {
+                          if (_activeDevice.value != null || LocalPlayer.active.value || !NativeAudio.useVneraQueue ||
+                              NativeAudio.current.value?.now?.value?.uri != currentUri
+                          ) return@withLock null
+                          val queue = api.player.queue.value ?: return@withLock null
+                          if (queue.current?.uri != currentUri) return@withLock null
+                          val first = queue.queued.firstOrNull() ?: queue.nextUp.firstOrNull() ?: return@withLock null
+                          queue.takeIf { first.uri.startsWith(SPOTIFY_TRACK_PREFIX) }
+                      }
+                  }
+              }
+
+              private const val QUEUE_ECHO_MS =''',
+          )
+
+          engine = Path("engine/src/commonMain/kotlin/app/myspoti/engine")
+          replace(
+              engine / "NativeEngine.kt",
+              '''    suspend fun play(contextUri: String, trackUri: String? = null, trackIndex: Int? = null, feature: String = "harmony", order: List<String>? = null, shuffle: Boolean? = null) =
+                  command("play", Bodies.playFields(config, contextUri, trackUri, trackIndex, feature, order, env.nowMs(), shuffle))''',
+              '''    suspend fun play(
+                  contextUri: String, trackUri: String? = null, trackIndex: Int? = null, feature: String = "harmony",
+                  order: List<String>? = null, shuffle: Boolean? = null, freshOrder: Boolean = false,
+              ) = command(
+                  "play",
+                  Bodies.playFields(config, contextUri, trackUri, trackIndex, feature, order, env.nowMs(), shuffle, freshOrder),
+              )''',
+          )
+          replace(
+              engine / "Requests.kt",
+              '''        order: List<String>? = null, orderStamp: Long = 0, shuffle: Boolean? = null,
+              ): JsonObject''',
+              '''        order: List<String>? = null, orderStamp: Long = 0, shuffle: Boolean? = null, freshOrder: Boolean = false,
+              ): JsonObject''',
+          )
+          replace(
+              engine / "Requests.kt",
+              '''            else {
+                          putJsonArray("pages")''',
+              '''            else {
+                          if (freshOrder) put("url", "context://$contextUri?order=$orderStamp")
+                          putJsonArray("pages")''',
+          )
+          VNERA_PYTHON
+
       - name: Build Debug APK
         run: |
           chmod +x gradlew
