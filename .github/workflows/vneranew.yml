@@ -8481,6 +8481,114 @@ jobs:
               path.write_text(updated, encoding="utf-8")
           VNERA_PYTHON
 
+      - name: Report offered and playable Spotify bitrates
+        shell: bash
+        run: |
+          python3 <<'VNERA_PYTHON'
+          from pathlib import Path
+
+          def replace(path, old, new):
+              text = path.read_text(encoding="utf-8")
+              assert text.count(old) == 1, (str(path), old[:100])
+              path.write_text(text.replace(old, new, 1), encoding="utf-8")
+
+          core = Path("engine/src/commonMain/kotlin/app/myspoti/engine")
+          resolver = core / "Resolver.kt"
+          replace(resolver,
+              'class ChosenFile(val fileId: String, val format: Int, val bitrate: Int, val audioQuality: String, val gainDb: Double?)',
+              '''class ChosenFile(
+              val fileId: String, val format: Int, val bitrate: Int, val audioQuality: String, val gainDb: Double?,
+              val offeredBitrates: List<Int> = emptyList(),
+              val playableBitrates: List<Int> = emptyList(),
+              val requestedBitrate: Int? = null,
+          )''')
+          replace(resolver, '            val candidates = LISTS.map { list ->', '            val offered = LISTS.map { list ->')
+          replace(resolver,
+              '''                    .mapNotNull { file -> file.format?.toIntOrNull()?.let { file to it } }
+                              .filter { (_, format) -> filter == 0L || format in 0..62 && (filter shr format) and 1L == 1L }
+                      }
+                      val preferred''',
+              '''                    .mapNotNull { file -> file.format?.toIntOrNull()?.let { file to it } }
+                      }
+                      val candidates = offered.map { files ->
+                          files.filter { (_, format) -> filter == 0L || format in 0..62 && (filter shr format) and 1L == 1L }
+                      }
+                      fun bitrates(files: List<List<Pair<ManifestFile, Int>>>): List<Int> =
+                          files.flatten().mapNotNull { (file, _) -> file.bitrate?.takeIf { it > 0 } }.distinct().sorted()
+                      val preferred''')
+          replace(resolver,
+              '            return ChosenFile(file.fileId!!, format, file.bitrate ?: 0, file.audioQuality ?: "HIGH", file.gainDb)',
+              '''            return ChosenFile(
+                          file.fileId!!, format, file.bitrate ?: 0, file.audioQuality ?: "HIGH", file.gainDb,
+                          offeredBitrates = bitrates(offered),
+                          playableBitrates = bitrates(candidates),
+                          requestedBitrate = targetBitrate.takeUnless { lowest },
+                      )''')
+
+          engine = core / "NativeEngine.kt"
+          replace(engine, '        val codec: String = "",',
+              '''        val codec: String = "",
+                  val offeredBitrates: List<Int> = emptyList(),
+                  val playableBitrates: List<Int> = emptyList(),
+                  val requestedBitrate: Int? = null,''')
+          replace(engine,
+              '''        publishNowTrack(p?.track, positionMs, playing, buffering, p?.media)''',
+              '''        publishNowTrack(p?.track, positionMs, playing, buffering, p)
+          '''.rstrip())
+          replace(engine,
+              '''        track: SmTrack?, positionMs: Long, playing: Boolean, buffering: Boolean = false, media: PlayableMedia? = null,''',
+              '''        track: SmTrack?, positionMs: Long, playing: Boolean, buffering: Boolean = false, playback: Playback? = null,''')
+          replace(engine,
+              '''            effectiveSpeed(m.uri, track.contentType), media?.bitrate ?: 0, media?.codec.orEmpty(),''',
+              '''            effectiveSpeed(m.uri, track.contentType), playback?.media?.bitrate ?: 0, playback?.media?.codec.orEmpty(),
+                      playback?.file?.offeredBitrates.orEmpty(), playback?.file?.playableBitrates.orEmpty(),
+                      playback?.file?.requestedBitrate,''')
+
+          spotify = Path("api-spotify/src/main/kotlin/app/myspoti/spotify/SpotifyPlayer.kt")
+          replace(spotify,
+              '''    fun nativeAudioInfo(): Pair<Int, String>? =
+                  audio?.takeIf { engineHolds() && !mirrored && !remoteControl && !remoteActive }?.now?.value
+                      ?.let { it.bitrate to it.codec }''',
+              '''    fun nativeAudioState(): app.myspoti.engine.NativeEngine.Now? =
+                  audio?.takeIf { engineHolds() && !mirrored && !remoteControl && !remoteActive }?.now?.value
+
+              fun nativeAudioInfo(): Pair<Int, String>? =
+                  nativeAudioState()?.let { it.bitrate to it.codec }''')
+          app = Path("app/src/main")
+          stats = app / "java/com/music/spotui/ui/components/StatsForNerdsSheet.kt"
+          replace(stats, '        val native = if (local) null else page.nativeAudioInfo()',
+                         '        val native = if (local) null else page.nativeAudioState()')
+          replace(stats, '            val (bitrate, mime) = native ?: page.audioInfo()',
+              '''            val (bitrate, mime) = native?.let { it.bitrate to it.codec } ?: page.audioInfo()
+                      if (native != null && bitrate > 0) {
+                          fun rates(values: List<Int>): String =
+                              if (values.isEmpty()) c.getString(R.string.nerd_page_reports_none)
+                              else values.joinToString(" / ") { (it / 1000).toString() } + " kbit/s"
+                          native.requestedBitrate?.let {
+                              rows += c.getString(R.string.nerd_native_load_target) to rates(listOf(it))
+                          }
+                          rows += c.getString(R.string.nerd_native_offered) to rates(native.offeredBitrates)
+                          rows += c.getString(R.string.nerd_native_playable) to rates(native.playableBitrates)
+                      }''')
+          for lang, target, offered, playable in (
+              ("values", "Target at load", "AAC files offered by Spotify", "AAC files playable here"),
+              ("values-el", "Στόχος κατά τη φόρτωση", "AAC που έστειλε το Spotify", "AAC που μπορεί να παίξει"),
+          ):
+              replace(app / "res" / lang / "strings_future.xml", "</resources>",
+                      f'    <string name="nerd_native_load_target">{target}</string>\n'
+                      f'    <string name="nerd_native_offered">{offered}</string>\n'
+                      f'    <string name="nerd_native_playable">{playable}</string>\n'
+                      "</resources>")
+
+          test = Path("engine/src/jvmTest/kotlin/app/myspoti/engine/MirrorModeTest.kt")
+          replace(test, '''        assertEquals(64_000, Resolver.chooseFile(withDual, filter, targetBitrate = 24_000)!!.bitrate)''',
+              '''        val chosen = Resolver.chooseFile(withDual, filter, targetBitrate = 24_000)!!
+                  assertEquals(64_000, chosen.bitrate)
+                  assertEquals(24_000, chosen.requestedBitrate)
+                  assertEquals(listOf(24_000, 64_000, 96_000, 128_000, 256_000), chosen.offeredBitrates)
+                  assertEquals(listOf(64_000, 96_000, 128_000, 256_000), chosen.playableBitrates)''')
+          VNERA_PYTHON
+
       - name: Build Debug APK
         run: |
           chmod +x gradlew
