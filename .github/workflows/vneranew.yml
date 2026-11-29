@@ -6660,6 +6660,116 @@ jobs:
           """ + marker)
           VNERA_PYTHON
 
+      - name: Smooth the two AutoMix loop handovers
+        shell: bash
+        run: |
+          python3 <<'VNERA_PYTHON'
+          from pathlib import Path
+
+
+          def replace_once(path, old, new):
+              source = path.read_text()
+              if source.count(old) != 1:
+                  raise SystemExit(f"Expected one matching block in {path}")
+              path.write_text(source.replace(old, new, 1))
+
+
+          module = Path("automix/src")
+          main = module / "main/kotlin/app/myspoti/automix/segue"
+          compact = main / "SegueCompact.kt"
+          replace_once(compact, """    /** A plain equal-power fade: nothing but the two levels. */
+              fun fade(): List<SeguePlan.Lane> {
+                  val xs = grid(0.0, 1.0)
+                  return listOf(level(LaneSide.OUTGOING, xs) { cos(PI / 2 * it) }, level(LaneSide.INCOMING, xs) { sin(PI / 2 * it) })
+              }""", """    /** A plain equal-power fade, with the outgoing song alone until [from]. */
+              fun fade(from: Double = 0.0): List<SeguePlan.Lane> {
+                  val xs = listOf(0.0) + grid(from, 1.0)
+                  fun angle(x: Double) = PI / 2 * ((x - from) / (1.0 - from)).coerceIn(0.0, 1.0)
+                  return listOf(level(LaneSide.OUTGOING, xs) { cos(angle(it)) }, level(LaneSide.INCOMING, xs) { sin(angle(it)) })
+              }""")
+
+          styles = main / "OrpheonStyles.kt"
+          replace_once(styles, """        if (tuning.outroLoops == OutroLoops.BEAT_ENTRY && place.beats >= 4 && place.beatSec != null) {
+                      // Two original beats and a two-beat repeat, then a short handover to the downbeat.
+                      val sliceStart = place.startUs + (place.spanUs * ((place.beats - 4).toDouble() / place.beats)).roundToLong()
+                      val sliceLength = (place.beatSec * 2_000_000).roundToInt()
+                      val handover = 1.0 - beat(place) * 0.25
+                      val points = listOf(0.0) + base.grid(handover, 1.0, 6)
+                      fun progress(x: Double) = ((x - handover) / (1.0 - handover)).coerceIn(0.0, 1.0)
+                      return Shape(
+                          listOf(base.level(out, points) { 1.0 - progress(it) }, base.level(inc, points, ::progress)),
+                          listOf(SeguePlan.Gesture(GestureKind.LOOP, sliceStart, sliceLength)),
+                      )
+                  }
+                  val beat = beat(place)
+                  // Leave three beats for the original slice and two repeats.
+                  val steps = if (tuning.outroLoops == OutroLoops.SHORT && place.beats >= 3) {
+                      listOf(LoopStep((place.beats - 3).toDouble() / place.beats, 1.0))
+                  } else style.loops""", """        val beat = beat(place)
+                  val sliceBeats = when (tuning.outroLoops) {
+                      OutroLoops.SHORT -> 1
+                      OutroLoops.BEAT_ENTRY -> 2
+                      else -> 0
+                  }
+                  val overlapBeats = if (sliceBeats == 1) 2 else 1
+                  val leadBeats = sliceBeats * 2 + if (sliceBeats == 1) 1 else 0
+                  if (sliceBeats > 0 && place.beats >= leadBeats && place.beatSec != null) {
+                      val start = (place.beats - leadBeats).toDouble() / place.beats
+                      val sliceStart = place.startUs + (place.spanUs * start).roundToLong()
+                      val sliceLength = (place.beatSec * sliceBeats * 1_000_000).roundToInt()
+                      // Let the original slice play alone, then overlap the repeat into the next downbeat.
+                      return Shape(
+                          base.fade(from = 1.0 - overlapBeats * beat),
+                          listOf(SeguePlan.Gesture(GestureKind.LOOP, sliceStart, sliceLength)),
+                      )
+                  }
+                  val steps = style.loops""")
+
+          test = module / "test/kotlin/app/myspoti/automix/segue/OrpheonPlannerTest.kt"
+          replace_once(test, "import kotlin.math.max\n", "import kotlin.math.max\nimport kotlin.math.pow\n")
+          replace_once(test, """    @Test fun beatEntryRepeatsTwoBeatsAndKeepsTheIncomingMutedUntilTheHandover() {
+                  val style = OrpheonStyles.CATALOGUE.first { it.id == "hiphop-loop" }
+                  val shape = OrpheonLanes(t.copy(outroLoops = OutroLoops.BEAT_ENTRY))
+                      .shape(style, StylePlace(4.0, 10_000_000L, 4_000_000L, 0.5, 8), eq = true)
+                  val gesture = shape.gestures.single()
+                  assertEquals(GestureKind.LOOP, gesture.kind)
+                  assertEquals(12_000_000L, gesture.atUs)
+                  assertEquals(1_000_000, gesture.units)
+                  val incoming = shape.lanes.single { it.side == LaneSide.INCOMING && it.target == Target.LEVEL }
+                  assertTrue(incoming.knots.filter { it.t <= 960_000 }.all { it.valueMilli == null })
+                  assertEquals(0L, incoming.knots.last().valueMilli ?: Long.MIN_VALUE)
+              }""", """    @Test fun explicitLoopsOverlapTheIncomingSongWithoutDippingInPower() {
+                  val style = OrpheonStyles.CATALOGUE.first { it.id == "hiphop-loop" }
+                  val place = StylePlace(4.0, 10_000_000L, 4_000_000L, 0.5, 8)
+                  for ((mode, sliceUs, overlapStart) in listOf(
+                      Triple(OutroLoops.SHORT, 500_000, 750_000.0),
+                      Triple(OutroLoops.BEAT_ENTRY, 1_000_000, 875_000.0),
+                  )) {
+                      val shape = OrpheonLanes(t.copy(outroLoops = mode)).shape(style, place, eq = true)
+                      val gesture = shape.gestures.single()
+                      assertEquals(GestureKind.LOOP, gesture.kind)
+                      assertEquals(if (mode == OutroLoops.SHORT) 12_500_000L else 12_000_000L, gesture.atUs)
+                      assertEquals(sliceUs, gesture.units)
+
+                      fun level(side: LaneSide) = LaneCurve(shape.lanes.single { it.side == side && it.target == Target.LEVEL })
+                      fun gain(curve: LaneCurve, at: Double) = if (curve.isNull(at)) 0.0 else 10.0.pow(curve.value(at) / 20)
+                      val outgoing = level(LaneSide.OUTGOING)
+                      val incoming = level(LaneSide.INCOMING)
+                      val end = SegueFormat.T_MAX.toDouble()
+                      assertTrue(incoming.isNull(overlapStart - 1))
+                      assertTrue(outgoing.isNull(end))
+                      assertEquals(1.0, gain(incoming, end), 1e-6)
+                      val mid = (overlapStart + end) / 2
+                      assertEquals(0.707, gain(outgoing, mid), 1e-3)
+                      assertEquals(0.707, gain(incoming, mid), 1e-3)
+                      for (i in 0..100) {
+                          val at = overlapStart + (end - overlapStart) * i / 100
+                          assertTrue(gain(outgoing, at).pow(2) + gain(incoming, at).pow(2) >= 0.97)
+                      }
+                  }
+              }""")
+          VNERA_PYTHON
+
       - name: Build Debug APK
         run: |
           chmod +x gradlew
