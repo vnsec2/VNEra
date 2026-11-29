@@ -7084,6 +7084,282 @@ jobs:
           </resources>""")
           VNERA_PYTHON
 
+      - name: Queue device files with extension tracks
+        shell: bash
+        run: |
+          python3 <<'VNERA_PYTHON'
+          from pathlib import Path
+
+
+          def repl(path, old, new):
+              source = path.read_text()
+              if source.count(old) != 1:
+                  raise SystemExit(f"Expected one match in {path}: {old[:100]}")
+              path.write_text(source.replace(old, new, 1))
+
+
+          app = Path("app/src/main")
+          src = app / "java/com/music/spotui"
+          pref = src / "data/preferences/MixedFilesPref.kt"
+          assert not pref.exists()
+          pref.write_text("""package com.music.spotui.data.preferences
+
+          import androidx.compose.runtime.getValue
+          import androidx.compose.runtime.mutableStateOf
+          import androidx.compose.runtime.setValue
+          import com.music.spotui.di.Graph
+          import com.music.spotui.di.LocalPlayer
+
+          object MixedFilesPref {
+              private const val KEY = "mixed_device_files"
+              private val prefs get() = Graph.app.getSharedPreferences("myspoti_prefs", 0)
+
+              var enabled by mutableStateOf(prefs.getBoolean(KEY, false))
+                  private set
+
+              fun set(value: Boolean) {
+                  if (enabled == value) return
+                  enabled = value
+                  prefs.edit().putBoolean(KEY, value).apply()
+                  LocalPlayer.mixedFilesSettingChanged()
+              }
+          }
+          """)
+
+          settings = src / "ui/screens/VnFrameRateManager.kt"
+          marker = "        if (VnFpsPref.PLAYER_VOLUME_HOLD_MUTE_AVAILABLE) VnNativeSwitchRow("
+          repl(settings, marker, """        VnNativeSwitchRow(
+                      title = stringResource(R.string.vn_mixed_files),
+                      subtitle = stringResource(R.string.vn_mixed_files_detail),
+                      checked = com.music.spotui.data.preferences.MixedFilesPref.enabled,
+                      onCheckedChange = com.music.spotui.data.preferences.MixedFilesPref::set,
+                  )
+                  VnCardDivider()
+          """ + marker)
+
+          for locale, title, detail in (
+              ("values", "Mix local files and streaming", "Queue device files with extension tracks and fade between sources, even with AutoMix off."),
+              ("values-el", "Τοπικά αρχεία και streaming", "Βάζει τοπικά αρχεία στην ίδια ουρά με κομμάτια από extensions και σβήνει απαλά κατά την αλλαγή πηγής, ακόμα και με το AutoMix κλειστό."),
+          ):
+              path = app / "res" / locale / "vnera_mixed_files.xml"
+              assert not path.exists()
+              path.write_text(f"""<resources>
+              <string name="vn_mixed_files">{title}</string>
+              <string name="vn_mixed_files_detail">{detail}</string>
+          </resources>
+          """)
+
+          sheet = src / "ui/screens/LibraryExtras.kt"
+          marker = """                Text(stringResource(R.string.context_menu_add_to_playlist), color = AppText, fontSize = 20.sp, fontWeight = FontWeight.Bold,
+                              modifier = Modifier.padding(20.dp, 4.dp, 20.dp, 4.dp))
+                          Text(stringResource(R.string.local_add_note)"""
+          repl(sheet, marker, """                if (LocalPlayer.canQueueDeviceFiles()) {
+                              SheetRow(Icons.AutoMirrored.Filled.PlaylistAdd, stringResource(R.string.context_menu_play_next)) {
+                                  if (LocalPlayer.queueDeviceFile(track, next = true)) onDismiss()
+                              }
+                              SheetRow(Icons.AutoMirrored.Filled.PlaylistAdd, stringResource(R.string.context_menu_add_to_queue)) {
+                                  if (LocalPlayer.queueDeviceFile(track, next = false)) {
+                                      Toast.makeText(context, R.string.snackbar_added_to_queue, Toast.LENGTH_SHORT).show()
+                                      onDismiss()
+                                  }
+                              }
+                          }
+          """ + marker)
+
+          p = src / "di/LocalPlayer.kt"
+          repl(p, "import androidx.media3.common.MediaItem\n", "import androidx.media3.common.MediaItem\nimport com.music.spotui.data.preferences.MixedFilesPref\n")
+          repl(p, """        override fun onTimelineChanged(timeline: androidx.media3.common.Timeline, reason: Int) = applyRepeat(p)""", """        override fun onTimelineChanged(timeline: androidx.media3.common.Timeline, reason: Int) {
+                      applyRepeat(p)
+                      if (reason == Player.TIMELINE_CHANGE_REASON_PLAYLIST_CHANGED && MixedFilesPref.enabled && exo === p && p.isPlaying) {
+                          handler.removeCallbacks(tick)
+                          handler.post(tick)
+                      }
+                  }""")
+          repl(p, """            // Anything but the transition the fade itself makes (a skip, a tap in the queue) ends the fade.
+                      if (!startingFade) endFade()""", """            val fadeInFile = !startingFade && reason == Player.MEDIA_ITEM_TRANSITION_REASON_AUTO &&
+                          mixedFileTarget?.let { it === current() } == true && MixedFilesPref.enabled
+                      // A skip, seek or natural transition clears the outgoing fade.
+                      if (!startingFade) endFade()""")
+          repl(p, """            if (skipHidden(p, reason)) return
+                      prefetchNext(p); continueIfLast(p)""", """            if (skipHidden(p, reason)) return
+                      if (fadeInFile && exo === p) {
+                          mixedFileFadeIn = true
+                          p.volume = CrossfadeRamp.incomingGain(CrossfadeRamp.progress(p.currentPosition, MIXED_FILE_FADE_IN_MS))
+                          handler.removeCallbacks(tick)
+                          handler.post(tick)
+                      }
+                      prefetchNext(p); continueIfLast(p)""")
+          marker = "    private val tick: Runnable = object : Runnable {"
+          repl(p, marker, """    private const val MIXED_FILE_FADE_SECONDS = 1
+              private const val MIXED_FILE_FADE_IN_MS = 350L
+              private var mixedFileTarget: LocalTrack? = null
+              private var mixedFileFadeIn = false
+
+              private fun clearMixedFileFade(p: ExoPlayer?) {
+                  if (mixedFileTarget != null || mixedFileFadeIn) p?.volume = 1f
+                  mixedFileTarget = null
+                  mixedFileFadeIn = false
+              }
+
+              internal fun mixedFilesSettingChanged() {
+                  val p = exo ?: return
+                  clearMixedFileFade(p)
+                  if (active.value && p.isPlaying) {
+                      handler.removeCallbacks(tick)
+                      handler.post(tick)
+                  }
+              }
+
+              private fun isDeviceMusic(track: LocalTrack): Boolean =
+                  (track.uri.scheme == "content" || track.uri.scheme == "file") && spotifyId(track).isBlank()
+
+              /** Fade across the Media3 item boundary using one player and the next item's existing buffer. */
+              private fun mixedFileFadeTick(p: ExoPlayer): Boolean {
+                  if (!MixedFilesPref.enabled || CastPlayback.active) {
+                      clearMixedFileFade(p)
+                      return false
+                  }
+                  if (mixedFileFadeIn) {
+                      val progress = CrossfadeRamp.progress(p.currentPosition, MIXED_FILE_FADE_IN_MS)
+                      p.volume = CrossfadeRamp.incomingGain(progress)
+                      if (progress >= 1f) mixedFileFadeIn = false
+                      else {
+                          if (p.isPlaying) handler.postDelayed(tick, 30L)
+                          return true
+                      }
+                  }
+                  val a = current()
+                  val b = tracks.getOrNull(p.nextMediaItemIndex)
+                  val crossing = a != null && b != null && !a.isRadio && !b.isRadio && !a.speech && !b.speech &&
+                      !LocalRepeat.loopsSong(repeat, p.mediaItemCount) &&
+                      (isDeviceMusic(a) && spotifyId(b).isNotBlank() || isDeviceMusic(b) && spotifyId(a).isNotBlank())
+                  if (!crossing) {
+                      clearMixedFileFade(p)
+                      return false
+                  }
+                  if (!p.isPlaying) return true
+                  cancelMix("using the local-file transition", again = true)
+                  val length = p.duration
+                  val at = p.currentPosition
+                  if (CrossfadeRamp.shouldStart(MIXED_FILE_FADE_SECONDS, length, at)) {
+                      val fade = CrossfadeRamp.fadeMs(MIXED_FILE_FADE_SECONDS, length)
+                      mixedFileTarget = b
+                      p.volume = CrossfadeRamp.outgoingGain(CrossfadeRamp.progress(at - (length - fade), fade))
+                      handler.postDelayed(tick, 30L)
+                  } else {
+                      clearMixedFileFade(p)
+                      CrossfadeRamp.nextLookMs(MIXED_FILE_FADE_SECONDS, length, at, p.playbackParameters.speed)
+                          ?.let { handler.postDelayed(tick, it) }
+                  }
+                  return true
+              }
+
+          """ + marker)
+          repl(p, """            if (mix != null || (com.music.spotui.automix.AutoMix.on && !CastPlayback.active)) {""", """            if (mix?.state?.let { it >= MixState.MIXING } != true && mixedFileFadeTick(p)) return
+                      if (mix != null || (com.music.spotui.automix.AutoMix.on && !CastPlayback.active)) {""")
+          repl(p, """    private fun endFade() {
+                  handler.removeCallbacks(tick)""", """    private fun endFade() {
+                  handler.removeCallbacks(tick)
+                  clearMixedFileFade(exo)""")
+          repl(p, """    fun enqueue(t: LocalTrack, next: Boolean) {""", """    internal fun canQueueDeviceFiles(): Boolean =
+                  MixedFilesPref.enabled && active.value && !CastPlayback.active && current()?.isRadio == false && !MixedPlaylistQueue.active
+
+              internal fun queueDeviceFile(track: LocalTrack, next: Boolean): Boolean {
+                  if (!canQueueDeviceFiles()) return false
+                  enqueue(track, next)
+                  mixedFilesSettingChanged()
+                  return true
+              }
+
+              fun enqueue(t: LocalTrack, next: Boolean) {""")
+          # Avoid stealing volume from a mixed-file fade for the sleep timer, as with every other fade.
+          repl(p, """    fun setGain(gain: Float) { if (outgoing == null && mix == null) exo?.volume = gain }""", """    fun setGain(gain: Float) {
+                  if (outgoing == null && mix == null && mixedFileTarget == null && !mixedFileFadeIn) exo?.volume = gain
+              }""")
+
+          ext = src / "extensions/ExtensionAudio.kt"
+          repl(ext, "import com.music.spotui.data.local.LocalTrack\n", """import com.music.spotui.data.local.LocalFileMatch
+          import com.music.spotui.data.local.LocalFileMatch.isDeviceFile
+          import com.music.spotui.data.local.LocalFileMatch.isUnmatchedLocal
+          import com.music.spotui.data.local.LocalMusic
+          import com.music.spotui.data.local.LocalTrack
+          import com.music.spotui.data.preferences.MixedFilesPref
+          """)
+          repl(ext, """        if (picked.spotifyTrackId.isBlank() || !Extensions.hasAudioSource()) return false
+                  // Another Spotify Connect device plays: the song goes there, played by Spotify.
+                  if (com.music.spotui.di.SongPlayer.activeDevice.value != null) return false""", """        if (!Extensions.hasAudioSource()) return false
+                  // Another Spotify Connect device plays: the song goes there, played by Spotify.
+                  if (com.music.spotui.di.SongPlayer.activeDevice.value != null) return false
+                  val mixed = MixedFilesPref.enabled && songs.any { it.isDeviceFile && it.spotifyTrackId.isBlank() }
+                  if (picked.isDeviceFile && picked.spotifyTrackId.isBlank()) {
+                      if (!mixed) return false
+                      val (tracks, at) = queueWithDeviceFiles(songs, picked)
+                      if (at < 0) return false
+                      return withContext(Dispatchers.Main) {
+                          if (isLatest()) LocalPlayer.play(tracks, at, shuffle = shuffle, context = context, contextUri = contextUri, continues = true)
+                          true
+                      }
+                  }
+                  if (picked.spotifyTrackId.isBlank()) return false""")
+          repl(ext, """        val (list, at) = withContext(Dispatchers.Default) { AudioRoute.queue(songs, picked) }
+                  val tracks = withContext(Dispatchers.Default) { list.map(::localTrack) }
+                  return withContext(Dispatchers.Main) {""", """        val (tracks, at) = if (mixed) queueWithDeviceFiles(songs, picked) else withContext(Dispatchers.Default) {
+                      val (list, index) = AudioRoute.queue(songs, picked)
+                      list.map(::localTrack) to index
+                  }
+                  if (at < 0) return false
+                  return withContext(Dispatchers.Main) {""")
+          marker = "    /** The rest of the list [uri] came after it was picked: see [LocalPlayer.listGrew]. */"
+          repl(ext, marker, """    private suspend fun queueWithDeviceFiles(songs: List<SongsModel>, picked: SongsModel?): Pair<List<LocalTrack>, Int> {
+                  val files = LocalMusic.tracks(Graph.app).associateBy(LocalFileMatch::key)
+                  return withContext(Dispatchers.Default) {
+                      val selected = songs.indexOfFirst { it === picked }.takeIf { it >= 0 } ?: songs.indexOfFirst { it == picked }
+                      val tracks = ArrayList<LocalTrack>()
+                      var at = -1
+                      for ((index, song) in songs.withIndex()) {
+                          if (song.isUnmatchedLocal || (!song.playable && index != selected)) continue
+                          // A streamed row from the local player can also use a "local:" display key.
+                          val entry = files[song.url] ?: song.spotifyTrackId.takeIf { it.isNotBlank() }?.let { localTrack(song) }
+                          if (entry == null) continue
+                          if (index == selected) at = tracks.size
+                          tracks += entry
+                      }
+                      tracks to at
+                  }
+              }
+
+          """ + marker)
+          repl(ext, """        val tracks = withContext(Dispatchers.Default) {
+                      songs.filter { it.spotifyTrackId.isNotBlank() && it.playable }.distinctBy { it.spotifyTrackId }.map(::localTrack)
+                  }""", """        val tracks = if (MixedFilesPref.enabled && songs.any { it.isDeviceFile && it.spotifyTrackId.isBlank() }) queueWithDeviceFiles(songs, null).first
+                  else withContext(Dispatchers.Default) {
+                      songs.filter { it.spotifyTrackId.isNotBlank() && it.playable }.distinctBy { it.spotifyTrackId }.map(::localTrack)
+                  }""")
+          repl(ext, "import com.music.spotui.di.LocalPlayer\n", "import com.music.spotui.di.Graph\nimport com.music.spotui.di.LocalPlayer\n")
+
+          context = src / "ui/screens/ContextScreen.kt"
+          repl(context, """            if (song.isDeviceFile) {
+                          viewModelScope.launch {
+                              val files = com.music.spotui.data.local.LocalMusic.tracks(Graph.app).associateBy { key(it) }""", """            if (song.isDeviceFile) {
+                          val mixSources = !limited && com.music.spotui.data.preferences.MixedFilesPref.enabled &&
+                              com.music.spotui.extensions.Extensions.hasAudioSource() && com.music.spotui.di.MixedPlaylistQueue.isMixed(sorted)
+                          viewModelScope.launch {
+                              if (mixSources && com.music.spotui.extensions.ExtensionAudio.playList(sorted, song, p.name, state.shuffle.value, p.uri)) return@launch
+                              val files = com.music.spotui.data.local.LocalMusic.tracks(Graph.app).associateBy { key(it) }""")
+          repl(context, """            SongPlayer.playThroughExtensions(song.spotifyTrackId, song, p.name, { playOnSpotify(p, song, sort, forceOrder) }, songs = ordered, contextUri = p.uri) { isLatest, _ ->""", """            SongPlayer.playThroughExtensions(song.spotifyTrackId, song, p.name, {
+                          if (com.music.spotui.data.preferences.MixedFilesPref.enabled && com.music.spotui.di.MixedPlaylistQueue.isMixed(ordered)) {
+                              com.music.spotui.di.MixedPlaylistQueue.start(ordered, song, shuffle, p.name, p.uri)
+                          } else playOnSpotify(p, song, sort, forceOrder)
+                      }, songs = ordered, contextUri = p.uri) { isLatest, _ ->""")
+
+          repl(p, """        val have = tracks.mapTo(HashSet(), ::spotifyId)
+                  val more = songs.filter { t -> spotifyId(t).let { it.isNotBlank() && have.add(it) } }""", """        fun key(track: LocalTrack): String = spotifyId(track).ifBlank {
+                      if (MixedFilesPref.enabled && isDeviceMusic(track)) "local:${track.uri}" else ""
+                  }
+                  val have = tracks.mapTo(HashSet(), ::key)
+                  val more = songs.filter { key(it).let { id -> id.isNotBlank() && have.add(id) } }""")
+          VNERA_PYTHON
+
       - name: Build Debug APK
         run: |
           chmod +x gradlew
