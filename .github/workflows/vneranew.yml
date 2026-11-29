@@ -8589,6 +8589,94 @@ jobs:
                   assertEquals(listOf(64_000, 96_000, 128_000, 256_000), chosen.playableBitrates)''')
           VNERA_PYTHON
 
+      - name: Delay next-track preload in the VNEra Spotify mirror
+        shell: bash
+        run: |
+          python3 <<'VNERA_PYTHON'
+          from pathlib import Path
+
+
+          def replace(path, old, new):
+              source = path.read_text(encoding="utf-8")
+              assert source.count(old) == 1, (str(path), old[:100])
+              path.write_text(source.replace(old, new, 1), encoding="utf-8")
+
+
+          engine = Path("engine/src/commonMain/kotlin/app/myspoti/engine/NativeEngine.kt")
+          replace(
+              engine,
+              '''    private val targetBitrate: () -> Int? = { null },
+          ) {''',
+              '''    private val targetBitrate: () -> Int? = { null },
+              private val nextPreloadLeadOverrideMs: () -> Long? = { null },
+          ) {''',
+          )
+          replace(
+              engine,
+              '''    private suspend fun progress(p: Playback, position: Long) {
+                  if (p.playing) timeline.tick(p, position)''',
+              '''    private suspend fun progress(p: Playback, position: Long) {
+                  if (p.playing) timeline.tick(p, position)
+                  val lead = nextPreloadLeadOverrideMs() ?: config.preloadBeforeEndMs''',
+          )
+          replace(engine, '            if (config.preloadBeforeEndMs == null) preloadNext(p)',
+                          '            if (lead == null) preloadNext(p)')
+          replace(engine, '        val lead = config.preloadBeforeEndMs\n', '')
+
+          native = Path("app/src/main/java/com/music/spotui/di/NativeAudio.kt")
+          replace(
+              native, '''            targetBitrate = ::preferredBitrate)''',
+              '''            targetBitrate = ::preferredBitrate,
+                      nextPreloadLeadOverrideMs = { if (vneraQueueEnabled && mirrorHolds) 10_000L else null },
+                  )''',
+          )
+
+          fakes = Path("engine/src/jvmTest/kotlin/app/myspoti/engine/Fakes.kt")
+          replace(
+              fakes, 'class Rig(scope: CoroutineScope, config: EngineConfig = EngineConfig()) {',
+              '''class Rig(
+              scope: CoroutineScope,
+              config: EngineConfig = EngineConfig(),
+              nextPreloadLeadOverrideMs: () -> Long? = { null },
+          ) {''',
+          )
+          replace(
+              fakes, '    val engine = NativeEngine(http, tokens, sockets, player, env, config, scope)',
+              '''    val engine = NativeEngine(http, tokens, sockets, player, env, config, scope,
+                  nextPreloadLeadOverrideMs = nextPreloadLeadOverrideMs)''',
+          )
+          test = fakes.with_name("MirrorModeTest.kt")
+          replace(
+              test, '''    @Test
+              fun now_follows_load_play_pause_and_seek()''',
+              '''    @Test
+              fun late_mirror_preload_keeps_listen_reports_and_loads_the_next_track() = runTest {
+                  val rig = Rig(backgroundScope, nextPreloadLeadOverrideMs = { 10_000L })
+                  rig.start()
+                  rig.engine.lowestQuality = true
+                  rig.engine.handleDealerFrame(rig.replaceState(2, paused = false, seekTo = 0))
+                  rig.engine.handlePlayerEvent(PlayerEvent.Loaded(153_889))
+                  rig.engine.handlePlayerEvent(PlayerEvent.Playing(0))
+                  rig.playFor(0, 30_000)
+                  assertTrue(rig.player.preloaded.isEmpty())
+                  assertEquals(listOf("before_track_load", "started_playing", "played_threshold_reached"), rig.http.debugSources())
+
+                  rig.playFor(30_000, 143_000)
+                  assertTrue(rig.player.preloaded.isEmpty())
+                  rig.playFor(143_000, 145_000)
+                  assertEquals(rig.trackUriOf(rig.advanceOf(2)), rig.player.preloaded.single().trackUri)
+
+                  rig.playFor(145_000, 153_500)
+                  rig.engine.handlePlayerEvent(PlayerEvent.Ended(153_889))
+                  assertTrue(rig.http.melodyTypes().any { "track_stream_verification" in it })
+                  assertEquals(rig.trackUriOf(rig.advanceOf(2)), rig.player.loaded?.trackUri)
+              }
+
+              @Test
+              fun now_follows_load_play_pause_and_seek()''',
+          )
+          VNERA_PYTHON
+
       - name: Build Debug APK
         run: |
           chmod +x gradlew
