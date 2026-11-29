@@ -8171,6 +8171,229 @@ jobs:
           )
           VNERA_PYTHON
 
+      - name: Apply VNEra streaming quality to the native Spotify player
+        shell: bash
+        run: |
+          python3 <<'VNERA_PYTHON'
+          from pathlib import Path
+
+
+          def replace(path, old, new):
+              text = path.read_text(encoding="utf-8")
+              if text.count(old) != 1:
+                  raise SystemExit(f"Expected one match in {path}: {old[:110]!r}")
+              path.write_text(text.replace(old, new, 1), encoding="utf-8")
+
+
+          core = Path("engine/src/commonMain/kotlin/app/myspoti/engine")
+          resolver = core / "Resolver.kt"
+          replace(
+              resolver,
+              '''    suspend fun resolve(track: SmTrack, filter: Long, lowest: Boolean = false): PlayableMedia {
+                  val file = chooseFile(track, filter, lowest)
+                      ?: throw EngineException.Protocol("no playable file for ${track.metadata.uri}")''',
+              '''    suspend fun resolve(track: SmTrack, file: ChosenFile): PlayableMedia {''',
+          )
+          replace(
+              resolver,
+              '''        fun chooseFile(track: SmTrack, filter: Long, lowest: Boolean = false): ChosenFile? {
+                      for (list in LISTS) {
+                          val best = track.manifest[list].orEmpty()
+                              .filter { it.fileId != null && it.trackType != "VIDEO" }
+                              .mapNotNull { f -> f.format?.toIntOrNull()?.let { f to it } }
+                              .filter { (_, fmt) -> filter == 0L || fmt in 0..62 && (filter shr fmt) and 1L == 1L }
+                              .let { files -> if (lowest) files.minByOrNull { (f, _) -> f.bitrate?.takeIf { it > 0 } ?: Int.MAX_VALUE } else files.maxByOrNull { (f, _) -> f.bitrate ?: 0 } }
+                          if (best != null) {
+                              val (f, fmt) = best
+                              return ChosenFile(f.fileId!!, fmt, f.bitrate ?: 0, f.audioQuality ?: "HIGH", f.gainDb)
+                          }
+                      }
+                      return null
+                  }''',
+              '''        fun chooseFile(track: SmTrack, filter: Long, lowest: Boolean = false, bitrateLimit: Int? = null): ChosenFile? {
+                      val candidates = LISTS.map { list ->
+                          track.manifest[list].orEmpty()
+                              .filter { it.fileId != null && it.trackType != "VIDEO" }
+                              .mapNotNull { file -> file.format?.toIntOrNull()?.let { file to it } }
+                              .filter { (_, format) -> filter == 0L || format in 0..62 && (filter shr format) and 1L == 1L }
+                      }
+                      val preferred = if (bitrateLimit != null && !lowest) {
+                          val known = candidates.flatten().filter { (file, _) -> (file.bitrate ?: 0) > 0 }
+                          known.filter { (file, _) -> file.bitrate!! <= bitrateLimit }
+                              .maxByOrNull { (file, _) -> file.bitrate!! }
+                              ?: known.minByOrNull { (file, _) -> file.bitrate!! }
+                      } else null
+                      val (file, format) = preferred ?: candidates.firstNotNullOfOrNull { files ->
+                          if (lowest) files.minByOrNull { (f, _) -> f.bitrate?.takeIf { it > 0 } ?: Int.MAX_VALUE }
+                          else files.maxByOrNull { (f, _) -> f.bitrate ?: 0 }
+                      } ?: return null
+                      return ChosenFile(file.fileId!!, format, file.bitrate ?: 0, file.audioQuality ?: "HIGH", file.gainDb)
+                  }''',
+          )
+          engine = core / "NativeEngine.kt"
+          replace(
+              engine, '''    private val scope: CoroutineScope,
+          ) {''', '''    private val scope: CoroutineScope,
+              private val bitrateLimit: () -> Int? = { null },
+          ) {''',
+          )
+          replace(
+              engine, '''        val speed: Double = 1.0,
+              )''', '''        val speed: Double = 1.0,
+                  val bitrate: Int = 0,
+                  val codec: String = "",
+              )''',
+          )
+          replace(
+              engine,
+              '''        publishNowTrack(p?.track, positionMs, playing, buffering)
+              }
+
+              private fun publishNowTrack(track: SmTrack?, positionMs: Long, playing: Boolean, buffering: Boolean = false) {''',
+              '''        publishNowTrack(p?.track, positionMs, playing, buffering, p?.media)
+              }
+
+              private fun publishNowTrack(
+                  track: SmTrack?, positionMs: Long, playing: Boolean, buffering: Boolean = false, media: PlayableMedia? = null,
+              ) {''',
+          )
+          replace(
+              engine, '''            effectiveSpeed(m.uri, track.contentType),
+                  )''', '''            effectiveSpeed(m.uri, track.contentType), media?.bitrate ?: 0, media?.codec.orEmpty(),
+                  )''',
+          )
+          for track in ('track', 'nextTrack'):
+              path = engine
+              old = f'Resolver.chooseFile({track}, formatFilter, lowestQuality)'
+              src = path.read_text(encoding="utf-8")
+              assert src.count(old) == (2 if track == 'track' else 1)
+              path.write_text(src.replace(old, f'chooseFile({track})'), encoding="utf-8")
+          replace(engine, '''    var lowestQuality = false''',
+                  '''    var lowestQuality = false
+
+              private fun chooseFile(track: SmTrack): ChosenFile? =
+                  Resolver.chooseFile(track, formatFilter, lowestQuality, bitrateLimit())''')
+          replace(
+              engine, '''            val media = resolver.resolve(track, formatFilter, lowestQuality)
+                      val playback''',
+              '''            val media = resolver.resolve(track, file)
+                      val playback''',
+          )
+          replace(
+              engine, '''            val media = resolver.resolve(track, formatFilter, lowestQuality)
+                      player.preload''',
+              '''            val file = chooseFile(track) ?: return
+                      val media = resolver.resolve(track, file)
+                      player.preload''',
+          )
+
+          app = Path("app/src/main")
+          src = app / "java/com/music/spotui"
+          prefs = src / "data/preferences/QualityPref.kt"
+          replace(
+              prefs, '''    val q = effectiveStreamingQuality(c)
+              runtime.scope.launch''', '''    val q = effectiveStreamingQuality(c)
+              com.music.spotui.di.NativeAudio.updateStreamingQuality(q)
+              runtime.scope.launch''',
+          )
+          native = src / "di/NativeAudio.kt"
+          replace(
+              native, '''    internal val useVneraQueue: Boolean get() = on && vneraQueueEnabled && !mirrors''',
+              '''    internal val useVneraQueue: Boolean get() = on && vneraQueueEnabled && !mirrors
+
+              @Volatile private var streamingQuality = com.music.spotui.data.preferences.StreamingQuality.AUTO
+
+              internal fun updateStreamingQuality(quality: com.music.spotui.data.preferences.StreamingQuality) {
+                  streamingQuality = quality
+              }
+
+              private fun preferredBitrateLimit(): Int? {
+                  if (!useVneraQueue) return null
+                  return when (streamingQuality) {
+                      com.music.spotui.data.preferences.StreamingQuality.AUTO -> null
+                      com.music.spotui.data.preferences.StreamingQuality.LOW -> 24_000
+                      com.music.spotui.data.preferences.StreamingQuality.NORMAL -> 96_000
+                      com.music.spotui.data.preferences.StreamingQuality.HIGH -> 160_000
+                      com.music.spotui.data.preferences.StreamingQuality.VERY_HIGH -> 256_000
+                  }
+              }''',
+          )
+          replace(native, '''        val e = NativeEngine(logged, NativeTokens(spotify.http), OkHttpWebSockets(MyspotiRuntime.apiHttp), Observed(p), AndroidEnvironment, config, scope)''',
+                  '''        val e = NativeEngine(logged, NativeTokens(spotify.http), OkHttpWebSockets(MyspotiRuntime.apiHttp), Observed(p), AndroidEnvironment, config, scope,
+                      bitrateLimit = ::preferredBitrateLimit)''')
+
+          spotify = Path("api-spotify/src/main/kotlin/app/myspoti/spotify/SpotifyPlayer.kt")
+          replace(
+              spotify, '''    /** What the page plays now: bitrate (bit/s, 0 = unknown) and codec ("audio/mp4; codecs=…"). */
+              suspend fun audioInfo(): Pair<Int, String> = runCatching {
+                  val o = bridge.call("player.audioInfo") as? JsonObject ?: return@runCatching 0 to ""
+                  (o["bitrate"]?.jsonPrimitive?.content?.toDoubleOrNull()?.toInt() ?: 0) to (o["mime"]?.jsonPrimitive?.content.orEmpty())
+              }.getOrDefault(0 to "")''',
+              '''    fun nativeAudioInfo(): Pair<Int, String>? =
+                  audio?.takeIf { engineHolds() && !mirrored && !remoteControl && !remoteActive }?.now?.value
+                      ?.let { it.bitrate to it.codec }
+
+              /** What is playing now: bitrate (bit/s, 0 = unknown) and codec. */
+              suspend fun audioInfo(): Pair<Int, String> = nativeAudioInfo() ?: runCatching {
+                  val o = bridge.call("player.audioInfo") as? JsonObject ?: return@runCatching 0 to ""
+                  (o["bitrate"]?.jsonPrimitive?.content?.toDoubleOrNull()?.toInt() ?: 0) to (o["mime"]?.jsonPrimitive?.content.orEmpty())
+              }.getOrDefault(0 to "")''',
+          )
+          stats = src / "ui/components/StatsForNerdsSheet.kt"
+          replace(
+              stats,
+              '''        // The level the page is given (the lowest one while it only mirrors), and what it says it plays aloud.
+                  rows += c.getString(R.string.nerd_requested) to c.getString(streamingLabel(StreamingQuality.of(page.streamingLevel)))''',
+              '''        val native = if (local) null else page.nativeAudioInfo()
+                  val requested = when {
+                      native == null -> StreamingQuality.of(page.streamingLevel)
+                      com.music.spotui.di.NativeAudio.useVneraQueue -> com.music.spotui.data.preferences.effectiveStreamingQuality(c)
+                      else -> StreamingQuality.AUTO
+                  }
+                  rows += c.getString(if (native == null) R.string.nerd_requested else R.string.nerd_native_requested) to
+                      c.getString(streamingLabel(requested))''',
+          )
+          replace(
+              stats,
+              '''            val (bitrate, mime) = page.audioInfo()
+                      rows += c.getString(R.string.nerd_page_reports) to''',
+              '''            val (bitrate, mime) = native ?: page.audioInfo()
+                      rows += c.getString(if (native == null) R.string.nerd_page_reports else R.string.nerd_native_actual) to''',
+          )
+          replace(stats, '''        return NerdSection(title, rows, c.getString(R.string.nerd_spotify_note))''',
+                  '''        return if (native == null) NerdSection(title, rows, c.getString(R.string.nerd_spotify_note))
+                  else NerdSection(c.getString(R.string.nerd_native_spotify), rows, c.getString(R.string.nerd_native_note))''')
+          for lang, title, chosen, actual, note in (
+              ("values", "Spotify (native player)", "Requested quality", "Playing file", "The native player uses the files Spotify makes available for this track and account."),
+              ("values-el", "Spotify (εγγενής player)", "Ζητούμενη ποιότητα", "Αρχείο αναπαραγωγής", "Ο εγγενής player χρησιμοποιεί τα αρχεία που διαθέτει το Spotify για το συγκεκριμένο κομμάτι και λογαριασμό."),
+          ):
+              replace(app / "res" / lang / "strings_future.xml", "</resources>",
+                      f'    <string name="nerd_native_spotify">{title}</string>\n'
+                      f'    <string name="nerd_native_requested">{chosen}</string>\n'
+                      f'    <string name="nerd_native_actual">{actual}</string>\n'
+                      f'    <string name="nerd_native_note">{note}</string>\n'
+                      "</resources>")
+
+          test = Path("engine/src/jvmTest/kotlin/app/myspoti/engine/MirrorModeTest.kt")
+          replace(test, '''    @Test
+              fun now_follows_load_play_pause_and_seek()''', '''    @Test
+              fun requested_bitrate_uses_only_supported_audio_and_falls_back_to_smallest() {
+                  val withDual = SmTrack(track.metadata, track.manifest + (
+                      "file_ids_mp4_dual" to listOf(file('d', 5, 24_000), file('e', 3, 96_000))
+                  ))
+                  val filter = (1L shl 3) or (1L shl 10) or (1L shl 11) or (1L shl 12)
+                  assertEquals(64_000, Resolver.chooseFile(withDual, filter, bitrateLimit = 24_000)!!.bitrate)
+                  assertEquals(24_000, Resolver.chooseFile(withDual, filter or (1L shl 5), bitrateLimit = 24_000)!!.bitrate)
+                  assertEquals(96_000, Resolver.chooseFile(withDual, filter, bitrateLimit = 96_000)!!.bitrate)
+                  assertEquals(128_000, Resolver.chooseFile(withDual, filter, bitrateLimit = 160_000)!!.bitrate)
+                  assertEquals(256_000, Resolver.chooseFile(withDual, filter)!!.bitrate)
+                  assertEquals(64_000, Resolver.chooseFile(withDual, filter, lowest = true, bitrateLimit = 160_000)!!.bitrate)
+              }
+
+              @Test
+              fun now_follows_load_play_pause_and_seek()''')
+          VNERA_PYTHON
+
       - name: Build Debug APK
         run: |
           chmod +x gradlew
