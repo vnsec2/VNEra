@@ -8677,6 +8677,346 @@ jobs:
           )
           VNERA_PYTHON
 
+      - name: Add optional favorite and shuffle indicator styling
+        shell: bash
+        run: |
+          python3 <<'VNERA_PYTHON'
+          from pathlib import Path
+
+
+          def replace(path, old, new):
+              source = path.read_text(encoding="utf-8")
+              assert source.count(old) == 1, (str(path), old[:100])
+              path.write_text(source.replace(old, new, 1), encoding="utf-8")
+
+
+          app = Path("app/src/main")
+          src = app / "java/com/music/spotui"
+          for lang, title, detail in (
+              ("values", "Show a new icon style (Apple Music inspired)", "Make the icons look nicer"),
+              ("values-el", "εμφάνισει καινούργιο στυλ (τύπου) Apple Music", "Κάνε πιο ωραία τα εικονίδια"),
+          ):
+              replace(app / "res" / lang / "strings_future.xml", "</resources>",
+                      f'    <string name="vn_player_icon_style">{title}</string>\n'
+                      f'    <string name="vn_player_icon_style_detail">{detail}</string>\n'
+                      "</resources>")
+
+          settings = src / "ui/screens/VnFrameRateManager.kt"
+          replace(settings, '    private const val KEY_MANUAL_QUEUE_BADGE =',
+              '''    private const val KEY_PLAYER_ICON_STYLE = "player_icon_style"
+              private const val KEY_MANUAL_QUEUE_BADGE =''')
+          replace(settings, '    var manualQueueBadge by mutableStateOf(false)',
+              '''    var playerIconStyle by mutableStateOf(false)
+                  private set
+              var manualQueueBadge by mutableStateOf(false)''')
+          replace(settings, '        manualQueueBadge = sp.getBoolean(KEY_MANUAL_QUEUE_BADGE, false)',
+              '''        playerIconStyle = sp.getBoolean(KEY_PLAYER_ICON_STYLE, false)
+                  manualQueueBadge = sp.getBoolean(KEY_MANUAL_QUEUE_BADGE, false)''')
+          replace(settings, '    fun updateQueueMoodsVisible(',
+              '''    fun updatePlayerIconStyle(c: Context, enabled: Boolean) {
+                  ensureInit(c)
+                  playerIconStyle = enabled
+                  prefs(c).edit().putBoolean(KEY_PLAYER_ICON_STYLE, enabled).apply()
+              }
+
+              fun updateQueueMoodsVisible(''')
+          replace(settings, '        KEY_MANUAL_QUEUE_BADGE,',
+              '''        KEY_MANUAL_QUEUE_BADGE,
+                  KEY_PLAYER_ICON_STYLE,''')
+          replace(settings, '''    VnSectionBlock(sectionTitle = "VNERA · ΕΜΦΑΝΙΣΗ", modifier = modifier) {''',
+              '''    VnSectionBlock(sectionTitle = "VNERA · ΕΜΦΑΝΙΣΗ", modifier = modifier) {
+                  VnNativeSwitchRow(
+                      title = stringResource(R.string.vn_player_icon_style),
+                      subtitle = stringResource(R.string.vn_player_icon_style_detail),
+                      checked = VnFpsPref.playerIconStyle,
+                      onCheckedChange = { VnFpsPref.updatePlayerIconStyle(c, it) },
+                  )
+                  VnCardDivider()''')
+
+          player = src / "ui/immersive/player/ImmersivePlayer.kt"
+          replace(player, '''        onClick = actions.toggleLike,
+                  active = state.liked,''',
+              '''        onClick = actions.toggleLike,
+                  active = state.liked,
+                  flatFavorite = com.music.spotui.ui.screens.VnFpsPref.playerIconStyle,''')
+
+          controls = src / "ui/immersive/player/PlayerControls.kt"
+          replace(controls,
+              '''    active: Boolean = false,
+          ) {
+              val discAlpha by animateFloatAsState(
+                  targetValue = if (active) 0.40f else 0.24f,''',
+              '''    active: Boolean = false,
+              flatFavorite: Boolean = false,
+          ) {
+              val discAlpha by animateFloatAsState(
+                  targetValue = if (flatFavorite) 0f else if (active) 0.40f else 0.24f,''')
+          replace(controls,
+              '''                contentDescription = contentDescription,
+                          tint = LocalPlayerTint.current,
+                          modifier = Modifier.size(19.dp),''',
+              '''                contentDescription = contentDescription,
+                          tint = if (flatFavorite && active) Color(0xFFFFD18C) else LocalPlayerTint.current,
+                          modifier = Modifier.size(if (flatFavorite) 23.dp else 19.dp),''')
+          replace(controls, '''import androidx.compose.ui.semantics.semantics''',
+              '''import androidx.compose.ui.semantics.semantics
+          import androidx.compose.ui.semantics.stateDescription''')
+          replace(controls,
+              '''    highlighted: Boolean = false,
+          ) {
+              Box(
+                  modifier = Modifier
+                      .size(BOTTOM_ACTION_SIZE)''',
+              '''    highlighted: Boolean = false,
+              status: String? = null,
+          ) {
+              Box(
+                  modifier = Modifier
+                      .size(BOTTOM_ACTION_SIZE)''')
+          replace(controls,
+              '''            .semantics { this.contentDescription = contentDescription },
+                  contentAlignment = Alignment.Center,
+              ) {
+                  Icon(
+                      imageVector = icon,
+                      contentDescription = null,
+                      tint = LocalPlayerTint.current.copy(alpha = if (highlighted) 1f else 0.84f),''',
+              '''            .semantics {
+                          this.contentDescription = contentDescription
+                          if (status != null) stateDescription = status
+                      },
+                  contentAlignment = Alignment.Center,
+              ) {
+                  Icon(
+                      imageVector = icon,
+                      contentDescription = null,
+                      tint = LocalPlayerTint.current.copy(alpha = if (highlighted) 1f else 0.84f),''')
+          replace(controls,
+              '''            Box(Modifier.align(Alignment.CenterEnd)) {
+                          BottomGlyph(
+                              icon = BitChordPlayerIcons.Queue,
+                              contentDescription = stringResource(if (queueOpen) R.string.immersive_player_queue_close else R.string.immersive_player_queue),
+                              onClick = onToggleQueue,
+                              highlighted = queueOpen,
+                          )
+                      }''',
+              '''            Box(Modifier.align(Alignment.CenterEnd)) {
+                          val showIndicator = com.music.spotui.ui.screens.VnFpsPref.playerIconStyle && shuffleEnabled
+                          val status = if (!showIndicator) null else stringResource(
+                              if (smartEnabled) R.string.smart_shuffle_title else R.string.immersive_player_shuffle_on,
+                          )
+                          BottomGlyph(
+                              icon = BitChordPlayerIcons.Queue,
+                              contentDescription = stringResource(if (queueOpen) R.string.immersive_player_queue_close else R.string.immersive_player_queue),
+                              onClick = onToggleQueue,
+                              highlighted = queueOpen,
+                              status = status,
+                          )
+                          if (showIndicator) {
+                              Box(
+                                  Modifier.align(Alignment.TopEnd).size(17.dp)
+                                      .background(Color(0xFFFFD18C), androidx.compose.foundation.shape.RoundedCornerShape(6.dp)),
+                                  contentAlignment = Alignment.Center,
+                              ) {
+                                  Icon(
+                                      imageVector = if (smartEnabled) Icons.Rounded.AutoAwesome else BitChordPlayerIcons.Shuffle,
+                                      contentDescription = null,
+                                      tint = Color(0xFF322417),
+                                      modifier = Modifier.size(11.dp),
+                                  )
+                              }
+                          }
+                      }''')
+          VNERA_PYTHON
+
+      - name: Route extension Spotify mirrors through the VNEra player
+        shell: bash
+        run: |
+          python3 <<'VNERA_PYTHON'
+          from pathlib import Path
+
+
+          def replace(path, old, new):
+              text = path.read_text(encoding="utf-8")
+              assert text.count(old) == 1, (str(path), old[:120])
+              path.write_text(text.replace(old, new, 1), encoding="utf-8")
+
+
+          app = Path("app/src/main")
+          src = app / "java/com/music/spotui"
+          for lang, old, new in (
+              ("values", "Try using VNEra’s playback approach for a smoother overall experience.",
+               "Try using VNEra’s playback approach for a smoother overall experience (better battery life)"),
+              ("values-el", "Προσπάθησε να χρησιμοποιήσεις των VNEra τρόπο για να κάνεις ομαλότερη την συνολική εμπειρία",
+               "Προσπάθησε να χρησιμοποιήσεις των VNEra τρόπο για να κάνεις ομαλότερη την συνολική εμπειρία (καλύτερη μπαταρία)"),
+          ):
+              replace(app / "res" / lang / "strings_future.xml", old, new)
+
+          extensions = src / "extensions/Extensions.kt"
+          replace(
+              extensions,
+              '''    private var mirrorTimer: kotlinx.coroutines.Job? = null
+
+              private fun mirrorStarted(id: String) {''',
+              '''    private var mirrorTimer: kotlinx.coroutines.Job? = null
+              @Volatile private var delegatedSpotifyMirror: String? = null
+
+              internal val hasDelegatedSpotifyMirror: Boolean
+                  get() = mirror.active?.extensionId?.let { it == delegatedSpotifyMirror } == true
+
+              private fun ownsDelegatedSpotifyMirror(id: String): Boolean =
+                  delegatedSpotifyMirror == id && hasDelegatedSpotifyMirror
+
+              private fun mirrorStarted(id: String) {''',
+          )
+          replace(
+              extensions,
+              '''        mirrorBy.value = name
+                  com.music.spotui.di.LocalPlayer.setMirrorFocus(true)''',
+              '''        mirrorBy.value = name
+                  if (!ownsDelegatedSpotifyMirror(id)) com.music.spotui.di.LocalPlayer.setMirrorFocus(true)''',
+          )
+          replace(
+              extensions,
+              '''        SongPlayer.unmuteMirrorNow()
+              }
+
+              /** The local player's state changed: the mute ends''',
+              '''        if (delegatedSpotifyMirror == id) {
+                      delegatedSpotifyMirror = null
+                      scope.launch(Dispatchers.Main.immediate) { com.music.spotui.di.AccountSync.listen.refresh() }
+                  } else SongPlayer.unmuteMirrorNow()
+              }
+
+              /** The local player's state changed: the mute ends''',
+          )
+          replace(
+              extensions,
+              '''            if (call.area == "player" && call.method in ARBITRATED && !arbitrate(extensionId, call.method)) return "null"''',
+              '''            if (call.area == "player" && call.method in ARBITRATED) {
+                          if (Extensions.ownsDelegatedSpotifyMirror(extensionId) || !arbitrate(extensionId, call.method)) return "null"
+                      }''',
+          )
+          replace(
+              extensions,
+              '''            if (!on) {
+                          if (!Extensions.mirror.disable(extensionId)) return "null"
+                          try { return dispatcher.execute(call) } finally { Extensions.mirrorEndedBy(extensionId) }
+                      }''',
+              '''            if (!on) {
+                          val delegated = Extensions.ownsDelegatedSpotifyMirror(extensionId)
+                          if (!Extensions.mirror.disable(extensionId)) return "null"
+                          try { return if (delegated) "null" else dispatcher.execute(call) }
+                          finally { Extensions.mirrorEndedBy(extensionId) }
+                      }''',
+          )
+          replace(
+              extensions,
+              '''            // Myspoti's own listen sync has the page already ("Count extension plays on Spotify"): it wins.
+                      if (com.music.spotui.di.AccountSync.holdsSpotify) {
+                          val why = "setLocalMute: Revera already plays this song on Spotify (Count extension plays on Spotify)"
+                          Extensions.log(extensionId, "refused: $why"); throw IllegalStateException(why)
+                      }
+                      if (!arbitrate(extensionId, "setLocalMute")) return "null"
+                      val (playing, uri, dur) = SongPlayer.localSnapshot3()
+                      Extensions.mirror.enable(extensionId, playing, uri, dur)?.let { Extensions.log(extensionId, "refused: $it"); throw IllegalStateException(it) }
+                      return try { dispatcher.execute(call).also { Extensions.mirrorStartedBy(extensionId) } }''',
+              '''            val delegated = withContext(Dispatchers.Main.immediate) {
+                          val native = com.music.spotui.di.NativeAudio
+                          val sync = com.music.spotui.di.AccountSync
+                          val ownsMirror = Extensions.ownsDelegatedSpotifyMirror(extensionId)
+                          if (sync.holdsSpotify && !ownsMirror) {
+                              val why = "setLocalMute: Revera already plays this song on Spotify (Count extension plays on Spotify)"
+                              Extensions.log(extensionId, "refused: $why")
+                              throw IllegalStateException(why)
+                          }
+                          if (!arbitrate(extensionId, "setLocalMute")) return@withContext null
+                          val canDelegate = ownsMirror || (
+                              native.enabled && native.vneraQueueEnabled && !com.music.spotui.data.DataSaver.active &&
+                                  com.music.spotui.data.preferences.AccountProviderPref.id == app.myspoti.api.account.AccountProviders.SPOTIFY &&
+                                  com.music.spotui.di.LocalPlayer.current()?.uri?.scheme == ExtensionAudio.SCHEME &&
+                                  Extensions.mirrorBy.value == null
+                              )
+                          val (playing, uri, dur) = SongPlayer.localSnapshot3()
+                          Extensions.mirror.enable(extensionId, playing, uri, dur)?.let {
+                              Extensions.log(extensionId, "refused: $it")
+                              throw IllegalStateException(it)
+                          }
+                          if (canDelegate) {
+                              Extensions.delegatedSpotifyMirror = extensionId
+                              Extensions.mirrorStartedBy(extensionId)
+                              sync.listen.refresh()
+                          }
+                          canDelegate
+                      }
+                      if (delegated != false) return "null"
+                      return try { dispatcher.execute(call).also { Extensions.mirrorStartedBy(extensionId) } }''',
+          )
+          replace(
+              extensions,
+              '''        mirrorBy.value = null
+                  com.music.spotui.di.LocalPlayer.setMirrorFocus(false)''',
+              '''        mirrorBy.value = null
+                  if (delegatedSpotifyMirror != id) com.music.spotui.di.LocalPlayer.setMirrorFocus(false)''',
+          )
+
+          sync = src / "di/AccountSync.kt"
+          replace(
+              sync,
+              '''    private val provider: String get() = AccountProviderPref.id''',
+              '''    private val provider: String get() = AccountProviderPref.id
+              private val allowSpotifyExtensionMirror: Boolean
+                  get() = provider == AccountProviders.SPOTIFY && com.music.spotui.extensions.Extensions.hasDelegatedSpotifyMirror''',
+          )
+          replace(
+              sync,
+              '            if (!ConnectMirrorPref.on || com.music.spotui.data.DataSaver.active) return null',
+              '            if ((!ConnectMirrorPref.on && !allowSpotifyExtensionMirror) || com.music.spotui.data.DataSaver.active) return null',
+          )
+          replace(
+              sync,
+              '''        override val enabled: Boolean get() = ConnectMirrorPref.on && when (provider) {''',
+              '''        override val enabled: Boolean get() = (ConnectMirrorPref.on || allowSpotifyExtensionMirror) && when (provider) {''',
+          )
+          replace(
+              sync,
+              '''            if (on && provider == AccountProviders.SPOTIFY) com.music.spotui.extensions.Extensions.mirrorReset("Myspoti plays the song on Spotify itself")''',
+              '''            if (on && provider == AccountProviders.SPOTIFY && !allowSpotifyExtensionMirror) {
+                          com.music.spotui.extensions.Extensions.mirrorReset("Myspoti plays the song on Spotify itself")
+                      }''',
+          )
+
+          native = src / "di/NativeAudio.kt"
+          replace(
+              native,
+              '''        scope.launch { runCatching { stop() } }
+              }
+
+              private const val ASIDE_MS''',
+              '''        scope.launch { runCatching { stop() } }
+                  if (com.music.spotui.extensions.Extensions.hasDelegatedSpotifyMirror) {
+                      MyspotiRuntime.scope.launch { AccountSync.listen.refresh() }
+                  }
+              }
+
+              private const val ASIDE_MS''',
+          )
+          replace(
+              native,
+              '''    override suspend fun ready(): NativeEngine = started(Graph.app, forceL3 = false)''',
+              '''    override suspend fun ready(): NativeEngine = try {
+                  started(Graph.app, forceL3 = false)
+              } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                  throw cancelled
+              } catch (error: Exception) {
+                  if (on && mirrorHolds && com.music.spotui.extensions.Extensions.hasDelegatedSpotifyMirror) {
+                      setAside("extension mirror did not start (${error.message})")
+                  }
+                  throw error
+              }''',
+          )
+          VNERA_PYTHON
+
       - name: Build Debug APK
         run: |
           chmod +x gradlew
