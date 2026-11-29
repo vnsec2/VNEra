@@ -8394,6 +8394,43 @@ jobs:
               fun now_follows_load_play_pause_and_seek()''')
           VNERA_PYTHON
 
+      - name: Refresh the audio quality sheet when playback changes
+        shell: bash
+        run: |
+          python3 <<'VNERA_PYTHON'
+          from pathlib import Path
+
+          path = Path("app/src/main/java/com/music/spotui/ui/components/PlayerSheets.kt")
+          source = path.read_text(encoding="utf-8")
+          start = source.index("    // Read again when another source plays the song (picked below, see SourcePicker).", source.index("fun QualitySheet("))
+          end = source.index("    com.music.spotui.ui.components.LookSheet(", start)
+          old = source[start:end]
+          assert old.count(".spotify.player.audioInfo()") == 1
+          new = '''    val answers = com.music.spotui.extensions.ExtensionAudio.answers.intValue
+              val uri = SongPlayer.nowPlaying.value.uri
+              val now by androidx.compose.runtime.produceState<String?>(null, local, answers, uri) {
+                  value = null
+                  if (local) {
+                      val t = com.music.spotui.di.LocalPlayer.current()
+                      val file = t?.let { com.music.spotui.data.offline.OfflineStore.byLocalId(it.id) }
+                      value = file?.let { "${it.file.substringAfterLast('.').uppercase()} · ${it.source}" }
+                          ?: t?.uri?.takeIf { it.scheme == com.music.spotui.extensions.ExtensionAudio.SCHEME }
+                              ?.let { com.music.spotui.extensions.ExtensionAudio.qualityOf(it.lastPathSegment.orEmpty()) }
+                          ?: ""
+                      return@produceState
+                  }
+                  val player = app.myspoti.host.android.MyspotiRuntime.spotify.player
+                  // The stream can finish loading while this sheet is open, or switch between engines.
+                  while (kotlin.coroutines.coroutineContext.isActive) {
+                      val (bitrate, mime) = player.audioInfo()
+                      value = if (bitrate <= 0) "" else "${codecName(mime)} · ${bitrate / 1000} kbit/s"
+                      kotlinx.coroutines.delay(1_500L)
+                  }
+              }
+          '''
+          path.write_text(source[:start] + new + source[end:], encoding="utf-8")
+          VNERA_PYTHON
+
       - name: Build Debug APK
         run: |
           chmod +x gradlew
