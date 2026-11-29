@@ -7524,7 +7524,7 @@ jobs:
                       title = stringResource(R.string.vn_offline_mode),
                       subtitle = stringResource(R.string.vn_offline_mode_detail),
                       checked = DataSaver.offlineMode,
-                      onCheckedChange = DataSaver::setOfflineMode,
+                      onCheckedChange = DataSaver::updateOfflineMode,
                   )
                   VnCardDivider()
                   if (VnFpsPref.PLAYER_VOLUME_HOLD_MUTE_AVAILABLE)''',
@@ -7567,7 +7567,7 @@ jobs:
           )
           replace(
               data, '    fun set(on: Boolean) {',
-              '''    fun setOfflineMode(on: Boolean) {
+              '''    fun updateOfflineMode(on: Boolean) {
                   if (offlineMode == on) return
                   offlineMode = on
                   context?.getSharedPreferences(PREFS, Context.MODE_PRIVATE)?.edit()?.putBoolean(KEY_OFFLINE_MODE, on)?.apply()
