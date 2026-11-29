@@ -106,2997 +106,369 @@ jobs:
           echo "Using monotonically increasing BUILD_VERSION_CODE=$BUILD_VERSION_CODE"
 
           mkdir -p app/src/main/java/com/music/spotui/ui/screens
-          cat <<'EOF' > app/src/main/java/com/music/spotui/ui/screens/VnFrameRateManager.kt
-          package com.music.spotui.ui.screens
-
-          import android.app.*
-          import android.content.*
-          import android.media.AudioManager
-          import android.os.*
-          import android.view.*
-          import android.widget.Toast
-          import androidx.activity.compose.BackHandler
-          import androidx.compose.animation.AnimatedVisibility
-          import androidx.compose.animation.animateColorAsState
-          import androidx.compose.animation.core.*
-          import androidx.compose.animation.fadeIn
-          import androidx.compose.animation.fadeOut
-          import androidx.compose.animation.slideInVertically
-          import androidx.compose.animation.slideOutVertically
-          import androidx.compose.foundation.*
-          import androidx.compose.foundation.gestures.*
-          import androidx.compose.foundation.layout.*
-          import androidx.compose.foundation.lazy.LazyListState
-          import androidx.compose.foundation.shape.*
-          import androidx.compose.material.icons.Icons
-          import androidx.compose.material.icons.rounded.Check
-          import androidx.compose.material.icons.rounded.Close
-          import androidx.compose.material.icons.rounded.Fullscreen
-          import androidx.compose.material.icons.rounded.PlayArrow
-          import androidx.compose.material3.*
-          import androidx.compose.runtime.*
-          import androidx.compose.ui.*
-          import androidx.compose.ui.draw.clip
-          import androidx.compose.ui.geometry.Offset
-          import androidx.compose.ui.graphics.*
-          import androidx.compose.ui.input.nestedscroll.*
-          import androidx.compose.ui.input.pointer.*
-          import androidx.compose.ui.platform.LocalConfiguration
-          import androidx.compose.ui.platform.LocalContext
-          import androidx.compose.ui.platform.LocalDensity
-          import androidx.compose.ui.platform.LocalView
-          import androidx.compose.ui.text.AnnotatedString
-          import androidx.compose.ui.text.TextStyle
-          import androidx.compose.ui.text.buildAnnotatedString
-          import androidx.compose.ui.text.font.FontWeight
-          import androidx.compose.ui.unit.*
-          import androidx.compose.ui.window.Dialog
-          import androidx.compose.ui.window.DialogProperties
-          import androidx.compose.ui.window.DialogWindowProvider
-          import androidx.compose.ui.window.Popup
-          import androidx.compose.ui.window.PopupProperties
-          import androidx.core.view.*
-          import com.music.spotui.data.DataSaver
-          import com.music.spotui.data.preferences.MusicVideoPref
-          import com.music.spotui.di.Graph
-          import com.music.spotui.di.SongPlayer
-          import com.music.spotui.ui.components.VideoFullscreenOverlay
-          import com.music.spotui.ui.components.VideoSurface
-          import com.music.spotui.video.MusicVideoController
-          import kotlinx.coroutines.delay
-          import kotlinx.coroutines.launch
-          import org.json.*
-          import java.io.File
-          import java.util.Locale
-          import kotlin.math.*
-
-          val LocalVnIsPlayerInlineLyric = compositionLocalOf { false }
-          val LocalVnFullscreenOverlayContent = compositionLocalOf { false }
-
-          object VnFpsPref {
-              const val PREFS_NAME = "vnera_display_prefs"
-              const val KEY_TARGET_FPS = "target_fps"
-              const val KEY_APP_FULLSCREEN = "app_fullscreen_enabled"
-              const val KEY_LYRICS_IMMERSIVE = "lyrics_immersive_fullscreen"
-              const val KEY_LYRICS_OFFSET_CONTROLS = "lyrics_offset_controls_enabled"
-              const val KEY_CUSTOM_COLOR = "custom_accent_color_argb"
-              const val KEY_ANIM_ENABLED = "element_animation_enabled"
-              const val KEY_ANIM_MODE = "element_animation_mode"
-              const val KEY_ANIM_PAUSE_ON_PAUSE = "element_animation_pause_on_playback_pause"
-              const val KEY_PLAYBACK_ALERTS = "playback_quality_order_alerts"
-              const val PLAYER_VOLUME_HOLD_MUTE_AVAILABLE = false
-              private const val KEY_PLAYER_VOLUME_HOLD_MUTE = "player_volume_hold_mute_enabled"
-              const val HOME_APPEARANCE_AVAILABLE = false
-              private const val KEY_HOME_CUSTOM_BACKGROUND = "home_custom_background"
-              private const val KEY_HOME_BACKGROUND_COLOR = "home_background_color"
-              private const val KEY_HOME_BACKGROUND_OPACITY = "home_background_opacity"
-              private const val KEY_HOME_BACKGROUND_ARTWORK = "home_background_motion"
-              private const val KEY_MANUAL_QUEUE_BADGE = "manual_queue_badge"
-              const val PLAYER_FOCUS_AVAILABLE = false
-              private const val KEY_PLAYER_FOCUS_CANVAS = "player_focus_canvas"
-              private const val KEY_CLIP_BUTTON_FOCUS_ONLY = "clip_button_focus_only"
-              private const val KEY_PLAYER_FOCUS_ENABLED = "player_focus_enabled"
-              const val PLAYER_DURATION_SETTING_AVAILABLE = false
-              private const val KEY_PLAYER_SHOW_TOTAL_DURATION = "player_show_total_duration"
-              const val QUEUE_VISIBILITY_SETTINGS_AVAILABLE = false
-              private const val KEY_QUEUE_PROVIDERS_VISIBLE = "queue_providers_visible"
-              private const val KEY_QUEUE_MOODS_VISIBLE = "queue_moods_visible"
-              const val KEY_KEEP_SHUFFLE = "keep_shuffle_enabled"
-              const val KEY_SHUFFLE_LOCKED_ON = "shuffle_locked_on"
-              const val KEY_LAST_BACKUP_JSON = "last_loaded_backup_json"
-              const val KEY_LAST_BACKUP_EXTENSIONS = "last_loaded_backup_extensions"
-              const val KEY_RESTORED_EXTENSIONS = "restored_extensions_list"
-              const val KEY_LYRICS_BEAUTIFUL = "lyrics_beautiful_enabled"
-              const val KEY_LYRICS_COLOR = "lyrics_custom_color_argb"
-              const val KEY_PLAYER_KARAOKE_BG_COLOR = "player_karaoke_bg_color_argb"
-              const val KEY_LYRICS_FONT_SCALE = "lyrics_font_scale"
-              const val KEY_PLAYER_LYRICS_FONT_SCALE = "player_lyrics_font_scale"
-              const val KEY_LYRICS_OFFSETS_JSON = "lyrics_track_offsets_json"
-              private const val MAX_SAVED_LYRIC_OFFSETS = 400
-
-              @Volatile private var initialized = false
-              @Volatile var appCtx: Context? = null
-              private var prefListener: SharedPreferences.OnSharedPreferenceChangeListener? = null
-
-              var targetFps by mutableIntStateOf(0); private set
-              var appFullscreenEnabled by mutableStateOf(false); private set
-              var lyricsImmersiveEnabled by mutableStateOf(false); private set
-              var lyricsOffsetControlsEnabled by mutableStateOf(true); private set
-              var lyricsBarsHidden by mutableStateOf(false)
-              var lyricsFullscreenOpen by mutableStateOf(false)
-              var nativeLyricsScreenActive by mutableStateOf(false)
-              var immersivePanelActive by mutableStateOf(false)
-              var onExternalOpenLyrics: (() -> Unit)? = null
-              var onExternalCloseLyrics: (() -> Unit)? = null
-
-              var activeLyricsScrollState: ScrollableState? = null
-              var savedPlayerLyricText by mutableStateOf("")
-              var savedPlayerLyricLines by mutableStateOf<List<String>>(emptyList())
-              var savedPlayerActiveLineIndex by mutableIntStateOf(-1)
-              var savedPlayerPreviewScrollIndex by mutableIntStateOf(0)
-              var savedPlayerPreviewScrollOffset by mutableIntStateOf(0)
-              var playerBackgroundColorArgb by mutableLongStateOf(0L)
-
-              var customAccentColorArgb by mutableLongStateOf(0L); private set
-              var elementAnimEnabled by mutableStateOf(false); private set
-              var elementAnimMode by mutableIntStateOf(1); private set
-              var elementAnimPauseOnPause by mutableStateOf(true); private set
-              var isPlaybackPlaying by mutableStateOf(false)
-              @Volatile var hasDirectPlayerIsPlaying = false
-              var playbackAlertsEnabled by mutableStateOf(false); private set
-              var playerVolumeHoldMuteEnabled by mutableStateOf(false); private set
-              var playerFocusCanvas by mutableStateOf(false)
-                  private set
-              var clipButtonFocusOnly by mutableStateOf(false)
-                  private set
-              var playerFocusEnabled by mutableStateOf(false)
-                  private set
-              var playerShowTotalDuration by mutableStateOf(false); private set
-              var homeCustomBackground by mutableStateOf(false)
-                  private set
-              var homeBackgroundColor by mutableLongStateOf(0L)
-                  private set
-              var homeBackgroundOpacity by mutableFloatStateOf(0.45f)
-                  private set
-              var homeBackgroundArtwork by mutableStateOf(false)
-                  private set
-              var manualQueueBadge by mutableStateOf(false)
-                  private set
-              var queueProvidersVisible by mutableStateOf(true); private set
-              var queueMoodsVisible by mutableStateOf(true); private set
-              var keepShuffleEnabled by mutableStateOf(false); private set
-              var shuffleLockedOn by mutableStateOf(false); private set
-              var cachedExtensionsText by mutableStateOf(""); private set
-              var lyricsBeautifulEnabled by mutableStateOf(false); private set
-              var lyricsCustomColorArgb by mutableLongStateOf(0L); private set
-              var playerKaraokeBgColorArgb by mutableLongStateOf(0L); private set
-              var lyricsFontScale by mutableFloatStateOf(1.0f); private set
-              var playerLyricsFontScale by mutableFloatStateOf(1.0f); private set
-              var staticAppPrimaryArgb by mutableLongStateOf(0L)
-
-              private val lyricOffsetsMap = LinkedHashMap<String, Int>()
-              var savedLyricOffsetsCount by mutableIntStateOf(0); private set
-              var currentTrackOffsetKey by mutableStateOf(""); private set
-              var currentTrackDisplayTitle by mutableStateOf(""); private set
-              var currentLyricOffsetMs by mutableIntStateOf(0); private set
-
-              val extraColorPalette = listOf(
-                  "Αυτόματο" to 0L, "Crimson" to 0xFFE53935L, "Coral" to 0xFFFF5722L, "Amber" to 0xFFFF9800L,
-                  "Gold" to 0xFFFFC107L, "Lime" to 0xFFAEEA00L, "Emerald" to 0xFF00C853L, "Mint" to 0xFF00BFA5L,
-                  "Cyan" to 0xFF00BCD4L, "Sky" to 0xFF29B6F6L, "Royal" to 0xFF2979FFL, "Indigo" to 0xFF3F51B5L,
-                  "Violet" to 0xFF7C4DFFL, "Lavender" to 0xFFB388FFL, "Magenta" to 0xFFE040FBL, "Rose" to 0xFFFF4081L,
-                  "Peach" to 0xFFFFAB91L, "Silver" to 0xFFCFD8DCL
-              )
-
-              fun resolveAppContext(): Context? {
-                  appCtx?.let { return it }
-                  return runCatching {
-                      val app = Class.forName("android.app.ActivityThread")
-                          .getMethod("currentApplication")
-                          .invoke(null) as? Context
-                      val ac = app?.applicationContext
-                      if (ac != null) appCtx = ac
-                      ac
-                  }.getOrNull()
-              }
-
-              private fun prefs(c: Context): SharedPreferences {
-                  val ac = c.applicationContext ?: c
-                  if (appCtx == null) appCtx = ac
-                  return ac.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-              }
-
-              private fun parseLyricOffsetsJsonIntoMap(raw: String) {
-                  synchronized(lyricOffsetsMap) {
-                      lyricOffsetsMap.clear()
-                      val trimmed = raw.trim()
-                      if (trimmed.startsWith("{")) {
-                          runCatching {
-                              val obj = JSONObject(trimmed)
-                              val it = obj.keys()
-                              while (it.hasNext()) {
-                                  val k = it.next().trim()
-                                  val v = obj.optInt(k, 0).coerceIn(-15_000, 15_000)
-                                  if (k.isNotEmpty() && v != 0) {
-                                      lyricOffsetsMap[k] = v
-                                  }
-                              }
-                          }
-                      }
-                      while (lyricOffsetsMap.size > MAX_SAVED_LYRIC_OFFSETS) {
-                          val firstKey = lyricOffsetsMap.keys.firstOrNull() ?: break
-                          lyricOffsetsMap.remove(firstKey)
-                      }
-                      savedLyricOffsetsCount = lyricOffsetsMap.size
-                      if (currentTrackOffsetKey.isNotEmpty()) {
-                          currentLyricOffsetMs = lyricOffsetsMap[currentTrackOffsetKey] ?: 0
-                      }
-                  }
-              }
-
-              private fun serializeLyricOffsetsCompact(): String {
-                  synchronized(lyricOffsetsMap) {
-                      if (lyricOffsetsMap.isEmpty()) return ""
-                      val obj = JSONObject()
-                      lyricOffsetsMap.forEach { (k, v) ->
-                          if (k.isNotBlank() && v != 0) obj.put(k, v)
-                      }
-                      return if (obj.length() == 0) "" else obj.toString()
-                  }
-              }
-
-              private fun persistLyricOffsets(c: Context) {
-                  val compact = serializeLyricOffsetsCompact()
-                  val ed = prefs(c).edit()
-                  if (compact.isEmpty()) ed.remove(KEY_LYRICS_OFFSETS_JSON)
-                  else ed.putString(KEY_LYRICS_OFFSETS_JSON, compact)
-                  ed.apply()
-              }
-
-              private fun buildCompactTrackKey(rawId: String, title: String, artist: String): String {
-                  val cleanTitle = title.trim().replace(Regex("\\s+"), " ").lowercase(Locale.ROOT)
-                  val cleanArtist = artist.trim().replace(Regex("\\s+"), " ").lowercase(Locale.ROOT)
-                  return when {
-                      cleanTitle.isNotEmpty() && cleanArtist.isNotEmpty() -> "$cleanTitle|$cleanArtist".take(110)
-                      cleanTitle.isNotEmpty() -> cleanTitle.take(110)
-                      rawId.isNotBlank() -> rawId.trim().take(110)
-                      else -> ""
-                  }
-              }
-
-              fun onActiveTrackChanged(c: Context?, rawId: String, title: String, artist: String = "") {
-                  (c ?: resolveAppContext())?.let { ensureInit(it) }
-                  val newKey = buildCompactTrackKey(rawId, title, artist)
-                  if (newKey.isEmpty()) return
-                  val prevNormTitle = currentTrackDisplayTitle.trim().lowercase(Locale.ROOT)
-                  val nextNormTitle = title.trim().lowercase(Locale.ROOT)
-                  val isDifferentSong = prevNormTitle.isNotEmpty() && nextNormTitle.isNotEmpty() && prevNormTitle != nextNormTitle
-                  if (newKey != currentTrackOffsetKey) {
-                      currentTrackOffsetKey = newKey
-                      if (title.isNotBlank()) currentTrackDisplayTitle = title.trim()
-                      if (isDifferentSong) {
-                      }
-                      synchronized(lyricOffsetsMap) {
-                          currentLyricOffsetMs = lyricOffsetsMap[newKey] ?: 0
-                      }
-                  } else if (currentTrackDisplayTitle.isEmpty() && title.isNotBlank()) {
-                      currentTrackDisplayTitle = title.trim()
-                  }
-              }
-
-              fun adjustCurrentLyricOffset(c: Context, deltaMs: Int) {
-                  ensureInit(c)
-                  var key = currentTrackOffsetKey
-                  if (key.isEmpty()) {
-                      val fallback = savedPlayerLyricLines.firstOrNull()?.trim()?.lowercase(Locale.ROOT)?.take(60).orEmpty()
-                      if (fallback.isNotEmpty()) {
-                          key = "fb:$fallback"
-                          currentTrackOffsetKey = key
-                      }
-                  }
-                  if (key.isEmpty()) {
-                      Toast.makeText(c, "Δεν εντοπίστηκε ενεργό τραγούδι", Toast.LENGTH_SHORT).show()
-                      return
-                  }
-                  val nextVal = (currentLyricOffsetMs + deltaMs).coerceIn(-15_000, 15_000)
-                  currentLyricOffsetMs = nextVal
-                  synchronized(lyricOffsetsMap) {
-                      lyricOffsetsMap.remove(key)
-                      if (nextVal != 0) {
-                          lyricOffsetsMap[key] = nextVal
-                          while (lyricOffsetsMap.size > MAX_SAVED_LYRIC_OFFSETS) {
-                              val oldest = lyricOffsetsMap.keys.firstOrNull() ?: break
-                              lyricOffsetsMap.remove(oldest)
-                          }
-                      }
-                      savedLyricOffsetsCount = lyricOffsetsMap.size
-                  }
-                  persistLyricOffsets(c)
-              }
-
-              fun resetCurrentLyricOffset(c: Context) {
-                  ensureInit(c)
-                  val key = currentTrackOffsetKey
-                  currentLyricOffsetMs = 0
-                  if (key.isNotEmpty()) {
-                      synchronized(lyricOffsetsMap) {
-                          lyricOffsetsMap.remove(key)
-                          savedLyricOffsetsCount = lyricOffsetsMap.size
-                      }
-                      persistLyricOffsets(c)
-                  }
-              }
-
-              fun clearAllSavedLyricOffsets(c: Context) {
-                  ensureInit(c)
-                  currentLyricOffsetMs = 0
-                  synchronized(lyricOffsetsMap) {
-                      lyricOffsetsMap.clear()
-                      savedLyricOffsetsCount = 0
-                  }
-                  prefs(c).edit().remove(KEY_LYRICS_OFFSETS_JSON).apply()
-                  Toast.makeText(c, "Διαγράφηκαν οι αποθηκευμένοι χρονισμοί στίχων", Toast.LENGTH_SHORT).show()
-              }
-
-              fun formatOffsetSeconds(offsetMs: Int): String {
-                  if (offsetMs == 0) return "0.0s"
-                  val sign = if (offsetMs > 0) "+" else "-"
-                  val tenths = (abs(offsetMs) / 100.0).roundToInt()
-                  return String.format(Locale.US, "%s%d.%ds", sign, tenths / 10, tenths % 10)
-              }
-
-              private fun loadFromPrefs(sp: SharedPreferences) {
-                  targetFps = sp.getInt(KEY_TARGET_FPS, 0)
-                  appFullscreenEnabled = sp.getBoolean(KEY_APP_FULLSCREEN, false)
-                  lyricsImmersiveEnabled = false
-                  lyricsOffsetControlsEnabled = sp.getBoolean(KEY_LYRICS_OFFSET_CONTROLS, true)
-                  customAccentColorArgb = sp.getLong(KEY_CUSTOM_COLOR, 0L)
-                  elementAnimEnabled = sp.getBoolean(KEY_ANIM_ENABLED, false)
-                  elementAnimMode = sp.getInt(KEY_ANIM_MODE, 1).coerceIn(1, 3)
-                  elementAnimPauseOnPause = sp.getBoolean(KEY_ANIM_PAUSE_ON_PAUSE, true)
-                  playbackAlertsEnabled = false
-                  playerVolumeHoldMuteEnabled = sp.getBoolean(KEY_PLAYER_VOLUME_HOLD_MUTE, false)
-                  playerFocusCanvas = sp.getBoolean(KEY_PLAYER_FOCUS_CANVAS, false)
-                  clipButtonFocusOnly = sp.getBoolean(KEY_CLIP_BUTTON_FOCUS_ONLY, false)
-                  playerFocusEnabled = sp.getBoolean(KEY_PLAYER_FOCUS_ENABLED, false)
-                  playerShowTotalDuration = sp.getBoolean(KEY_PLAYER_SHOW_TOTAL_DURATION, false)
-                  homeCustomBackground = sp.getBoolean(KEY_HOME_CUSTOM_BACKGROUND, false)
-                  homeBackgroundColor = sp.getLong(KEY_HOME_BACKGROUND_COLOR, 0L)
-                  homeBackgroundOpacity = sp.getFloat(KEY_HOME_BACKGROUND_OPACITY, 0.45f).coerceIn(0f, 1f)
-                  homeBackgroundArtwork = sp.getBoolean(KEY_HOME_BACKGROUND_ARTWORK, false)
-                  manualQueueBadge = sp.getBoolean(KEY_MANUAL_QUEUE_BADGE, false)
-                  queueProvidersVisible = sp.getBoolean(KEY_QUEUE_PROVIDERS_VISIBLE, true)
-                  queueMoodsVisible = sp.getBoolean(KEY_QUEUE_MOODS_VISIBLE, true)
-                  val keep = sp.getBoolean(KEY_KEEP_SHUFFLE, false)
-                  val locked = keep && sp.getBoolean(KEY_SHUFFLE_LOCKED_ON, false)
-                  keepShuffleEnabled = keep
-                  shuffleLockedOn = locked
-                  VnShuffleGuard.syncFromPrefs(locked)
-                  cachedExtensionsText = sp.getString(KEY_LAST_BACKUP_EXTENSIONS, "").orEmpty()
-                  lyricsCustomColorArgb = sp.getLong(KEY_LYRICS_COLOR, 0L)
-                  lyricsBeautifulEnabled = sp.getBoolean(KEY_LYRICS_BEAUTIFUL, false) || (lyricsCustomColorArgb != 0L)
-                  playerKaraokeBgColorArgb = sp.getLong(KEY_PLAYER_KARAOKE_BG_COLOR, 0L)
-                  lyricsFontScale = sp.getFloat(KEY_LYRICS_FONT_SCALE, 1.0f).coerceIn(0.70f, 1.70f)
-                  playerLyricsFontScale = sp.getFloat(KEY_PLAYER_LYRICS_FONT_SCALE, 1.0f).coerceIn(0.60f, 1.60f)
-                  parseLyricOffsetsJsonIntoMap(sp.getString(KEY_LYRICS_OFFSETS_JSON, "").orEmpty())
-              }
-
-              fun ensureInit(c: Context) {
-                  val sp = prefs(c)
-                  if (!initialized) {
-                      synchronized(this) {
-                          if (!initialized) {
-                              loadFromPrefs(sp)
-                              val listener = SharedPreferences.OnSharedPreferenceChangeListener { shared, _ ->
-                                  loadFromPrefs(shared)
-                              }
-                              prefListener = listener
-                              sp.registerOnSharedPreferenceChangeListener(listener)
-                              initialized = true
-                          }
-                      }
-                  }
-              }
-
-              fun init(c: Context) {
-                  ensureInit(c)
-              }
-
-              fun reportPlayerIsPlaying(playing: Boolean) {
-                  hasDirectPlayerIsPlaying = true
-                  if (isPlaybackPlaying != playing) {
-                      isPlaybackPlaying = playing
-                  }
-              }
-
-              fun update(c: Context, fps: Int) { targetFps = fps; prefs(c).edit().putInt(KEY_TARGET_FPS, fps).apply(); c.findActivity()?.let { applyWindowFrameRate(it, fps, true) } }
-              fun updateAppFullscreen(c: Context, enabled: Boolean) {
-                  ensureInit(c)
-                  appFullscreenEnabled = enabled
-                  prefs(c).edit().putBoolean(KEY_APP_FULLSCREEN, enabled).apply()
-                  val act = c.findActivity()
-                  val shouldHide = enabled || (lyricsFullscreenOpen && lyricsImmersiveEnabled)
-                  setSystemBarsHidden(act, shouldHide, act?.window?.decorView)
-              }
-              fun updateLyricsImmersive(c: Context, en: Boolean) { lyricsImmersiveEnabled = en; prefs(c).edit().putBoolean(KEY_LYRICS_IMMERSIVE, en).apply() }
-              fun updateLyricsOffsetControls(c: Context, en: Boolean) { lyricsOffsetControlsEnabled = en; prefs(c).edit().putBoolean(KEY_LYRICS_OFFSET_CONTROLS, en).apply() }
-              fun updateCustomColor(c: Context, argb: Long) { customAccentColorArgb = argb; prefs(c).edit().putLong(KEY_CUSTOM_COLOR, argb).apply() }
-              fun updateElementAnim(c: Context, en: Boolean, mode: Int = elementAnimMode) {
-                  val m = mode.coerceIn(1, 3); elementAnimEnabled = en; elementAnimMode = m
-                  prefs(c).edit().putBoolean(KEY_ANIM_ENABLED, en).putInt(KEY_ANIM_MODE, m).apply()
-              }
-              fun updateElementAnimPauseOnPause(c: Context, pause: Boolean) {
-                  elementAnimPauseOnPause = pause
-                  prefs(c).edit().putBoolean(KEY_ANIM_PAUSE_ON_PAUSE, pause).apply()
-              }
-              fun updatePlaybackAlerts(c: Context, en: Boolean) { playbackAlertsEnabled = en; prefs(c).edit().putBoolean(KEY_PLAYBACK_ALERTS, en).apply() }
-              fun updatePlayerVolumeHoldMute(c: Context, enabled: Boolean) {
-                  ensureInit(c)
-                  playerVolumeHoldMuteEnabled = enabled
-                  prefs(c).edit().putBoolean(KEY_PLAYER_VOLUME_HOLD_MUTE, enabled).apply()
-              }
-              fun updatePlayerFocusCanvas(c: Context, enabled: Boolean) {
-                  playerFocusCanvas = enabled
-                  prefs(c).edit().putBoolean(KEY_PLAYER_FOCUS_CANVAS, enabled).apply()
-              }
-              fun updateClipButtonFocusOnly(c: Context, enabled: Boolean) {
-                  clipButtonFocusOnly = enabled
-                  prefs(c).edit().putBoolean(KEY_CLIP_BUTTON_FOCUS_ONLY, enabled).apply()
-              }
-              fun updatePlayerFocusEnabled(c: Context, enabled: Boolean) {
-                  playerFocusEnabled = enabled
-                  prefs(c).edit().putBoolean(KEY_PLAYER_FOCUS_ENABLED, enabled).apply()
-              }
-              fun updatePlayerShowTotalDuration(c: Context, showTotal: Boolean) {
-                  ensureInit(c)
-                  playerShowTotalDuration = showTotal
-                  prefs(c).edit().putBoolean(KEY_PLAYER_SHOW_TOTAL_DURATION, showTotal).apply()
-              }
-              fun updateHomeCustomBackground(c: Context, value: Boolean) {
-                  homeCustomBackground = value
-                  prefs(c).edit().putBoolean(KEY_HOME_CUSTOM_BACKGROUND, homeCustomBackground).apply()
-              }
-              fun updateHomeBackgroundColor(c: Context, value: Long) {
-                  homeBackgroundColor = value
-                  prefs(c).edit().putLong(KEY_HOME_BACKGROUND_COLOR, homeBackgroundColor).apply()
-              }
-              fun updateHomeBackgroundOpacity(c: Context, value: Float) {
-                  homeBackgroundOpacity = value.coerceIn(0f, 1f)
-                  prefs(c).edit().putFloat(KEY_HOME_BACKGROUND_OPACITY, homeBackgroundOpacity).apply()
-              }
-              fun updateHomeBackgroundArtwork(c: Context, value: Boolean) {
-                  homeBackgroundArtwork = value
-                  prefs(c).edit().putBoolean(KEY_HOME_BACKGROUND_ARTWORK, homeBackgroundArtwork).apply()
-              }
-              fun updateManualQueueBadge(c: Context, value: Boolean) {
-                  manualQueueBadge = value
-                  prefs(c).edit().putBoolean(KEY_MANUAL_QUEUE_BADGE, manualQueueBadge).apply()
-              }
-              fun updateQueueProvidersVisible(c: Context, visible: Boolean) {
-                  queueProvidersVisible = visible
-                  prefs(c).edit().putBoolean(KEY_QUEUE_PROVIDERS_VISIBLE, visible).apply()
-              }
-              fun updateQueueMoodsVisible(c: Context, visible: Boolean) {
-                  queueMoodsVisible = visible
-                  prefs(c).edit().putBoolean(KEY_QUEUE_MOODS_VISIBLE, visible).apply()
-              }
-              fun updateKeepShuffle(c: Context, en: Boolean) {
-                  ensureInit(c)
-                  keepShuffleEnabled = en
-                  val locked = en && VnShuffleGuard.lastObservedShuffleOn
-                  shuffleLockedOn = locked
-                  prefs(c).edit()
-                      .putBoolean(KEY_KEEP_SHUFFLE, en)
-                      .putBoolean(KEY_SHUFFLE_LOCKED_ON, locked)
-                      .apply()
-                  VnShuffleGuard.syncFromPrefs(locked)
-              }
-              fun saveShuffleLock(c: Context?, locked: Boolean) {
-                  shuffleLockedOn = locked
-                  (c ?: resolveAppContext())?.let {
-                      prefs(it).edit().putBoolean(KEY_SHUFFLE_LOCKED_ON, locked).apply()
-                  }
-              }
-              fun updateLyricsBeautiful(c: Context, en: Boolean) {
-                  lyricsBeautifulEnabled = en
-                  prefs(c).edit().putBoolean(KEY_LYRICS_BEAUTIFUL, en).apply()
-              }
-              fun updateLyricsCustomColor(c: Context, argb: Long) {
-                  lyricsCustomColorArgb = argb
-                  if (argb != 0L) lyricsBeautifulEnabled = true
-                  prefs(c).edit()
-                      .putLong(KEY_LYRICS_COLOR, argb)
-                      .putBoolean(KEY_LYRICS_BEAUTIFUL, lyricsBeautifulEnabled)
-                      .apply()
-              }
-              fun updatePlayerKaraokeBgColor(c: Context, argb: Long) {
-                  playerKaraokeBgColorArgb = argb
-                  prefs(c).edit().putLong(KEY_PLAYER_KARAOKE_BG_COLOR, argb).apply()
-              }
-              fun updateLyricsFontScale(c: Context, scale: Float) {
-                  val s = ((scale * 20f).roundToInt() / 20f).coerceIn(0.70f, 1.70f)
-                  lyricsFontScale = s
-                  prefs(c).edit().putFloat(KEY_LYRICS_FONT_SCALE, s).apply()
-              }
-              fun updatePlayerLyricsFontScale(c: Context, scale: Float) {
-                  val s = ((scale * 20f).roundToInt() / 20f).coerceIn(0.60f, 1.60f)
-                  playerLyricsFontScale = s
-                  prefs(c).edit().putFloat(KEY_PLAYER_LYRICS_FONT_SCALE, s).apply()
-              }
-
-              fun resetLyricsCache() {
-                  savedPlayerLyricText = ""
-                  savedPlayerLyricLines = emptyList()
-                  savedPlayerActiveLineIndex = -1
-              }
-
-              private fun normalizeLyricLine(s: String): String =
-                  s.trim().replace(Regex("\\s+"), " ")
-
-              private fun isIgnoredUiToken(norm: String): Boolean {
-                  val low = norm.lowercase()
-                  if (low.length < 2) return true
-                  val generic = setOf(
-                      "στίχοι", "lyrics", "no lyrics", "δεν υπάρχουν στίχοι", "...",
-                      "εμφάνιση", "αναπαραγωγή", "εφαρμογή", "αυτόματο", "αυτόματη",
-                      "auto", "εντάξει", "-0.2s", "+0.2s"
-                  )
-                  if (low in generic) return true
-                  if (norm.matches(Regex("^[+-]?\\d+\\.\\ds$"))) return true
-                  if (norm.matches(Regex("^\\d{1,2}:\\d{2}(:\\d{2})?$"))) return true
-                  if (norm.matches(Regex("^\\d{1,3}%$"))) return true
-                  return false
-              }
-
-              fun captureLyricLine(rawText: String, isActive: Boolean = true) {
-                  val rawLines = rawText.lines()
-                      .map { normalizeLyricLine(it) }
-                      .filter { !isIgnoredUiToken(it) }
-                  if (rawLines.isEmpty()) return
-
-                  if (rawLines.size > 1) {
-                      if (savedPlayerLyricLines != rawLines) {
-                          savedPlayerLyricLines = rawLines
-                      }
-                      return
-                  }
-
-                  val single = rawLines.first()
-                  val current = savedPlayerLyricLines
-                  val next = current.toMutableList()
-                  if (next.lastOrNull()?.equals(single, ignoreCase = true) != true) {
-                      next.add(single)
-                      if (next.size > 500) next.removeAt(0)
-                      savedPlayerLyricLines = next
-                  }
-
-                  if (isActive) {
-                      savedPlayerActiveLineIndex = (savedPlayerLyricLines.size - 1).coerceAtLeast(0)
-                      if (!savedPlayerLyricText.equals(single, ignoreCase = true)) {
-                          savedPlayerLyricText = single
-                      }
-                  }
-              }
-
-              fun openLyricsFullscreen(act: Activity?, onExpand: (() -> Unit)? = null) {
-                  lyricsFullscreenOpen = true
-                  if (lyricsImmersiveEnabled || appFullscreenEnabled) setSystemBarsHidden(act, true)
-                  runCatching { onExpand?.invoke() }
-                  runCatching { onExternalOpenLyrics?.invoke() }
-              }
-
-              fun closeLyricsFullscreen(act: Activity?, onCollapse: (() -> Unit)? = null) {
-                  lyricsFullscreenOpen = false
-                  setSystemBarsHidden(act, appFullscreenEnabled)
-                  runCatching { onCollapse?.invoke() }
-                  runCatching { onExternalCloseLyrics?.invoke() }
-              }
-
-              fun isSwipeToExpandLyricsEnabled(c: Context): Boolean {
-                  runCatching {
-                      val sp = prefs(c)
-                      for ((k, v) in sp.all) {
-                          val kl = k.lowercase()
-                          if ((kl.contains("swipe") && kl.contains("lyric")) || (kl.contains("expand") && kl.contains("lyric"))) {
-                              if (v is Boolean) return v
-                          }
-                      }
-                  }
-                  return true
-              }
-
-              private tailrec fun findWindowFromParent(parent: ViewParent?): Window? = when (parent) {
-                  is DialogWindowProvider -> parent.window
-                  is View -> findWindowFromParent(parent.parent)
-                  else -> null
-              }
-
-              private fun applySystemBarsToWindow(w: Window?, targetView: View?, hidden: Boolean) {
-                  if (w == null) return
-                  val v = targetView ?: w.decorView
-                  if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
-                      w.attributes = w.attributes.apply {
-                          layoutInDisplayCutoutMode = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-                              WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS
-                          } else {
-                              WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
-                          }
-                      }
-                  }
-                  WindowCompat.setDecorFitsSystemWindows(w, false)
-                  val controller = WindowCompat.getInsetsController(w, v)
-                  if (hidden) {
-                      controller.systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
-                      controller.hide(WindowInsetsCompat.Type.systemBars())
-                  } else {
-                      controller.show(WindowInsetsCompat.Type.systemBars())
-                  }
-              }
-
-              fun setSystemBarsHidden(act: Activity?, hidden: Boolean, view: View? = null) {
-                  val effectiveHidden = hidden || appFullscreenEnabled
-                  lyricsBarsHidden = effectiveHidden
-                  val dialogWin = view?.let { findWindowFromParent(it.parent) }
-                  val actWin = act?.window
-                  if (dialogWin != null) {
-                      applySystemBarsToWindow(dialogWin, view, effectiveHidden)
-                  }
-                  if (actWin != null && actWin !== dialogWin) {
-                      applySystemBarsToWindow(actWin, actWin.decorView, effectiveHidden)
-                  }
-              }
-
-              fun toggleSystemBars(act: Activity?, view: View? = null) {
-                  if (appFullscreenEnabled) {
-                      setSystemBarsHidden(act, true, view)
-                      return
-                  }
-                  setSystemBarsHidden(act, !lyricsBarsHidden, view)
-              }
-
-              private val vneraBackupKeys = setOf(
-                  KEY_TARGET_FPS,
-                  KEY_APP_FULLSCREEN,
-                  KEY_LYRICS_IMMERSIVE,
-                  KEY_LYRICS_OFFSET_CONTROLS,
-                  KEY_CUSTOM_COLOR,
-                  KEY_ANIM_ENABLED,
-                  KEY_ANIM_MODE,
-                  KEY_ANIM_PAUSE_ON_PAUSE,
-                  KEY_PLAYBACK_ALERTS,
-                  KEY_PLAYER_VOLUME_HOLD_MUTE,
-                  KEY_PLAYER_FOCUS_CANVAS,
-                  KEY_CLIP_BUTTON_FOCUS_ONLY,
-                  KEY_PLAYER_FOCUS_ENABLED,
-                  KEY_PLAYER_SHOW_TOTAL_DURATION,
-                  KEY_HOME_CUSTOM_BACKGROUND,
-                  KEY_HOME_BACKGROUND_COLOR,
-                  KEY_HOME_BACKGROUND_OPACITY,
-                  KEY_HOME_BACKGROUND_ARTWORK,
-                  KEY_MANUAL_QUEUE_BADGE,
-                  KEY_QUEUE_PROVIDERS_VISIBLE,
-                  KEY_QUEUE_MOODS_VISIBLE,
-                  KEY_KEEP_SHUFFLE,
-                  KEY_SHUFFLE_LOCKED_ON,
-                  KEY_LYRICS_BEAUTIFUL,
-                  KEY_LYRICS_COLOR,
-                  KEY_PLAYER_KARAOKE_BG_COLOR,
-                  KEY_LYRICS_FONT_SCALE,
-                  KEY_PLAYER_LYRICS_FONT_SCALE,
-                  KEY_LYRICS_OFFSETS_JSON
-              )
-
-              private fun isVneraBackupKeyAllowed(key: String): Boolean =
-                  key in vneraBackupKeys &&
-                  key != KEY_LAST_BACKUP_JSON &&
-                  key != KEY_LAST_BACKUP_EXTENSIONS &&
-                  key != KEY_RESTORED_EXTENSIONS
-
-              private val junkBackupSubstrings = arrayOf(
-                  "vnera_display_prefs", "__vnera_",
-                  "androidx.", "com.google.", "firebase", "workmanager",
-                  "webview", "chromium", "coil", "okhttp", "exoplayer", "media3",
-                  "acra", "leakcanary", "extension", "repositor", "plugin", "addon",
-                  "history", "recent", "queue", "current_track", "current_song",
-                  "last_track", "last_song", "playback_state", "seek_pos", "resume_pos",
-                  "lyrics_cache", "image_cache", "crash_log", "telemetry", "analytics",
-                  "cookie", "token", "oauth", "credential", "password", "playlist_tracks",
-                  "cached_songs", "downloaded_songs"
-              )
-
-              fun isJunkBackupKey(key: String): Boolean {
-                  val kl = key.trim().lowercase()
-                  if (kl.isEmpty()) return true
-                  if (kl == KEY_LYRICS_OFFSETS_JSON) return false
-                  if (kl == "repo" || kl == "repos" || kl == "cache" || kl == "logs" || kl == "log" || kl == "session") return true
-                  for (sub in junkBackupSubstrings) {
-                      if (kl.contains(sub)) return true
-                  }
-                  return false
-              }
-
-              private fun pruneBackupJsonInPlace(obj: JSONObject, depth: Int = 0) {
-                  val keys = ArrayList<String>(obj.length())
-                  val it = obj.keys()
-                  while (it.hasNext()) keys.add(it.next())
-                  for (k in keys) {
-                      if (isJunkBackupKey(k)) {
-                          obj.remove(k)
-                          continue
-                      }
-                      val v = obj.opt(k)
-                      when {
-                          v == null || v === JSONObject.NULL -> obj.remove(k)
-                          v is String && v.length > 2048 -> obj.remove(k)
-                          v is JSONArray -> {
-                              if (v.length() > 120 || depth >= 3) {
-                                  obj.remove(k)
-                              } else {
-                                  for (i in 0 until v.length()) {
-                                      val el = v.opt(i)
-                                      if (el is JSONObject) pruneBackupJsonInPlace(el, depth + 1)
-                                  }
-                              }
-                          }
-                          v is JSONObject -> {
-                              if (depth >= 3) {
-                                  obj.remove(k)
-                              } else {
-                                  pruneBackupJsonInPlace(v, depth + 1)
-                                  if (v.length() == 0) obj.remove(k)
-                              }
-                          }
-                      }
-                  }
-              }
-
-              fun exportAllPrefsJson(c: Context): JSONObject = JSONObject().also { all ->
-                  ensureInit(c)
-                  val source = prefs(c).all
-                  val entries = JSONObject()
-                  vneraBackupKeys.forEach { key ->
-                      if (!isVneraBackupKeyAllowed(key)) return@forEach
-                      if (key == KEY_LYRICS_OFFSETS_JSON) {
-                          val compactOffsets = serializeLyricOffsetsCompact()
-                          if (compactOffsets.isNotEmpty()) {
-                              runCatching {
-                                  entries.put(key, JSONObject().put("t", "o").put("v", JSONObject(compactOffsets)))
-                              }
-                          }
-                          return@forEach
-                      }
-                      when (val v = source[key]) {
-                          is Boolean -> entries.put(key, JSONObject().put("t", "b").put("v", v))
-                          is Int -> entries.put(key, JSONObject().put("t", "i").put("v", v))
-                          is Long -> entries.put(key, JSONObject().put("t", "l").put("v", v))
-                          is Float -> entries.put(key, JSONObject().put("t", "f").put("v", v.toDouble()))
-                          is String -> entries.put(key, JSONObject().put("t", "s").put("v", v))
-                          is Set<*> -> entries.put(key, JSONObject().put("t", "set").put("v", JSONArray().apply {
-                              v.filterNotNull().forEach { put(it.toString()) }
-                          }))
-                      }
-                  }
-                  if (entries.length() > 0) all.put(PREFS_NAME, entries)
-              }
-
-              fun enrichBackupJson(c: Context, jsonStr: String): String = try {
-                  val baseObj = JSONObject(jsonStr)
-                  pruneBackupJsonInPlace(baseObj)
-                  baseObj.put("__vnera_all_prefs__", exportAllPrefsJson(c))
-                  baseObj.toString()
-              } catch (_: Exception) { jsonStr }
-
-              fun importAndParseBackupJson(c: Context, rawText: String): JSONObject {
-                  val root: JSONObject
-                  try {
-                      root = JSONObject(rawText)
-                      val allPrefs = root.optJSONObject("__vnera_all_prefs__")
-                      val entries = allPrefs?.optJSONObject(PREFS_NAME)
-                      val ed = prefs(c).edit()
-                      ed.remove(KEY_LAST_BACKUP_JSON)
-                      ed.remove(KEY_LAST_BACKUP_EXTENSIONS)
-                      ed.remove(KEY_RESTORED_EXTENSIONS)
-                      if (entries != null) {
-                          val it = entries.keys()
-                          while (it.hasNext()) {
-                              val k = it.next()
-                              if (!isVneraBackupKeyAllowed(k)) continue
-                              val item = entries.optJSONObject(k) ?: continue
-                              when (item.optString("t")) {
-                                  "b" -> ed.putBoolean(k, item.optBoolean("v"))
-                                  "i" -> ed.putInt(k, item.optInt("v"))
-                                  "l" -> ed.putLong(k, item.optLong("v"))
-                                  "f" -> ed.putFloat(k, item.optDouble("v").toFloat())
-                                  "s" -> ed.putString(k, item.optString("v"))
-                                  "o" -> item.optJSONObject("v")?.let { obj ->
-                                      val compactObj = JSONObject()
-                                      val kIt = obj.keys()
-                                      while (kIt.hasNext()) {
-                                          val tk = kIt.next().trim()
-                                          val off = obj.optInt(tk, 0).coerceIn(-15_000, 15_000)
-                                          if (tk.isNotEmpty() && off != 0) compactObj.put(tk, off)
-                                      }
-                                      if (compactObj.length() > 0) ed.putString(k, compactObj.toString())
-                                      else ed.remove(k)
-                                  }
-                                  "set" -> item.optJSONArray("v")?.let { arr ->
-                                      ed.putStringSet(k, (0 until arr.length()).mapTo(LinkedHashSet()) { arr.optString(it) })
-                                  }
-                              }
-                          }
-                      }
-                      ed.apply()
-                      loadFromPrefs(prefs(c))
-                      pruneBackupJsonInPlace(root)
-                  } catch (e: Exception) {
-                      throw IllegalArgumentException("Backup import failed: ${e.message ?: e.javaClass.simpleName}", e)
-                  }
-                  c.findActivity()?.let { act ->
-                      Handler(Looper.getMainLooper()).postDelayed({
-                          if (!act.isFinishing && !act.isDestroyed) act.recreate()
-                      }, 750L)
-                  }
-                  return root
-              }
-
-              fun onBackupImported(c: Context, rawText: String): String =
-                  importAndParseBackupJson(c, rawText).toString()
-
-              fun recordBackupAndExtractExtensions(c: Context, raw: String) {}
-
-              private val ignoredSettingTokens = setOf(
-                  "true", "false", "null", "[]", "{}", "auto", "default", "none", "high", "low", "medium",
-                  "lossless", "normal", "enabled", "disabled", "order", "priority", "quality", "shuffle",
-                  "repeat", "lyrics", "theme", "color", "fps", "anim", "backup", "cache", "timeout"
-              )
-
-              private fun isSystemSettingKey(key: String): Boolean {
-                  val kl = key.lowercase()
-                  return listOf(
-                      "order", "priority", "quality", "audio", "theme", "color", "fps", "anim",
-                      "shuffle", "repeat", "lyric", "player", "cache", "alert", "backup", "timeout",
-                      "immersive", "swipe", "expand", "scale", "font", "mode", "pause", "equalizer",
-                      "volume", "crossfade", "gapless", "normalize", "download", "wifi", "notification"
-                  ).any { kl.contains(it) }
-              }
-
-              private fun formatExtEntry(name: String, url: String): String {
-                  val cleanName = name.trim().trim('"', '\'', '-', ':', '|')
-                  val cleanUrl = url.trim().trim('"', '\'')
-                  if (cleanName.lowercase() in ignoredSettingTokens && cleanUrl.isEmpty()) return ""
-                  if (cleanName.all { it.isDigit() || it == '.' } && cleanUrl.isEmpty()) return ""
-                  return when {
-                      cleanName.isNotEmpty() && cleanUrl.isNotEmpty() && !cleanName.equals(cleanUrl, true) -> "$cleanName - $cleanUrl"
-                      cleanName.isNotEmpty() -> cleanName
-                      cleanUrl.isNotEmpty() -> cleanUrl
-                      else -> ""
-                  }
-              }
-
-              private fun isRelevantExtUrl(u: String): Boolean {
-                  val ul = u.lowercase()
-                  if (!ul.startsWith("http://") && !ul.startsWith("https://")) return false
-                  if (ul.contains("vnsec2/vnera") || ul.contains("revera.caruno.wtf")) return false
-                  return true
-              }
-
-              fun extractExtensionsFromBackup(raw: String): String {
-                  val trimmed = raw.trim()
-                  if (trimmed.isEmpty()) return ""
-                  val entries = LinkedHashMap<String, String>()
-                  val urlRegex = Regex("""https?://[^\s"'<>\]\)]+""")
-
-                  fun addEntry(name: String, url: String) {
-                      val validUrl = if (isRelevantExtUrl(url)) url else ""
-                      val formatted = formatExtEntry(name, validUrl)
-                      if (formatted.isBlank()) return
-                      val key = (validUrl.ifBlank { name.trim() }).lowercase()
-                      val existing = entries[key]
-                      if (existing == null || formatted.length > existing.length) {
-                          entries[key] = formatted
-                      }
-                  }
-
-                  fun extractObjectEntry(obj: JSONObject): Boolean {
-                      if (obj.has("t") && obj.has("v") && obj.length() <= 3) return false
-                      val nameKeys = listOf("extensionName", "pluginName", "addonName", "repoName", "displayName", "name", "title", "label")
-                      val urlKeys = listOf("repoUrl", "repositoryUrl", "sourceUrl", "manifestUrl", "jsonUrl", "apkUrl", "downloadUrl", "url", "link", "uri", "href", "homepage", "repo")
-                      var foundName = nameKeys.firstNotNullOfOrNull { k ->
-                          obj.optString(k, "").trim().takeIf { it.isNotEmpty() && it.lowercase() !in ignoredSettingTokens }
-                      }.orEmpty()
-                      if (foundName.isEmpty()) {
-                          val pkg = obj.optString("packageName", "").ifBlank { obj.optString("pkg", "") }.trim()
-                          if (pkg.isNotEmpty() && pkg != "null") foundName = pkg
-                      }
-                      var foundUrl = urlKeys.firstNotNullOfOrNull { k ->
-                          obj.optString(k, "").trim().takeIf { isRelevantExtUrl(it) }
-                      }.orEmpty()
-                      if (foundUrl.isEmpty()) {
-                          foundUrl = urlRegex.find(obj.toString())?.value?.takeIf(::isRelevantExtUrl).orEmpty()
-                      }
-                      if (foundName.isNotEmpty() || foundUrl.isNotEmpty()) {
-                          addEntry(foundName, foundUrl)
-                          return true
-                      }
-                      return false
-                  }
-
-                  fun scan(node: Any?, hint: String = "") {
-                      val hl = hint.lowercase()
-                      if (hl == "__vnera_all_prefs__" || isSystemSettingKey(hl)) return
-                      when (node) {
-                          is JSONObject -> {
-                              val isExtContext = listOf("extension", "addon", "plugin", "repositor", "repo", "installed").any { hl.contains(it) }
-                              if (isExtContext && !node.has("t")) extractObjectEntry(node)
-                              node.keys().forEach { k ->
-                                  val kl = k.lowercase()
-                                  if (kl == "__vnera_all_prefs__" || isSystemSettingKey(kl)) return@forEach
-                                  val v = node.opt(k)
-                                  val childIsExt = isExtContext || listOf("extension", "addon", "plugin", "repositor", "repo").any { kl.contains(it) }
-                                  if (childIsExt) {
-                                      when (v) {
-                                          is JSONArray -> {
-                                              for (i in 0 until v.length()) {
-                                                  val el = v.opt(i)
-                                                  if (el is JSONObject) extractObjectEntry(el)
-                                                  else scan(el, k)
-                                              }
-                                          }
-                                          is JSONObject -> {
-                                              if (v.has("t") && v.has("v")) {
-                                                  if (v.optString("t") in setOf("s", "set")) scan(v.opt("v"), k)
-                                              } else if (!extractObjectEntry(v)) {
-                                                  scan(v, k)
-                                              }
-                                          }
-                                          is String -> scan(v, k)
-                                      }
-                                  } else {
-                                      scan(v, k)
-                                  }
-                              }
-                          }
-                          is JSONArray -> {
-                              for (i in 0 until node.length()) {
-                                  val el = node.opt(i)
-                                  if (el is JSONObject && listOf("extension", "addon", "plugin", "repositor", "repo").any { hl.contains(it) }) {
-                                      extractObjectEntry(el)
-                                  }
-                                  scan(el, hint)
-                              }
-                          }
-                          is String -> {
-                              val s = node.trim()
-                              if ((s.startsWith("{") || s.startsWith("[")) && s.length > 2) {
-                                  runCatching {
-                                      if (s.startsWith("{")) scan(JSONObject(s), hint)
-                                      else scan(JSONArray(s), hint)
-                                  }
-                              } else if (listOf("extension", "addon", "plugin", "repositor", "repo").any { hl.contains(it) } && s.isNotEmpty() && s.lowercase() !in ignoredSettingTokens) {
-                                  val u = urlRegex.find(s)?.value.orEmpty()
-                                  val n = if (u.isNotEmpty()) s.replace(u, "").trim(' ', '-', ':', '|', '"', '\'') else s
-                                  addEntry(n, u)
-                              }
-                          }
-                      }
-                  }
-
-                  runCatching {
-                      if (trimmed.startsWith("{")) scan(JSONObject(trimmed))
-                      else if (trimmed.startsWith("[")) scan(JSONArray(trimmed))
-                  }
-                  if (entries.isEmpty()) {
-                      trimmed.lines().forEach { line ->
-                          val l = line.trim()
-                          if (l.isEmpty() || l.startsWith("{") || l.startsWith("}")) return@forEach
-                          val u = urlRegex.find(l)?.value?.takeIf(::isRelevantExtUrl).orEmpty()
-                          val n = if (u.isNotEmpty()) l.replace(u, "").trim(' ', '-', ':', '|', '"', '\'') else l
-                          if (u.isNotEmpty() || (!l.contains(":") && l.lowercase() !in ignoredSettingTokens)) {
-                              addEntry(n, u)
-                          }
-                      }
-                  }
-                  return entries.values.joinToString("\n")
-              }
-
-              private fun collectInstalledExtensionsOnly(c: Context): LinkedHashSet<String> {
-                  val collected = LinkedHashSet<String>()
-                  prefs(c).getString(KEY_RESTORED_EXTENSIONS, "").orEmpty().lines().filter { it.isNotBlank() }.forEach(collected::add)
-                  cachedExtensionsText.lines().filter { it.isNotBlank() }.forEach(collected::add)
-                  return collected
-              }
-
-              fun copyExtensionsToClipboard(c: Context) {
-                  init(c)
-                  val collected = collectInstalledExtensionsOnly(c)
-                  val text = collected.joinToString("\n")
-                  if (text.isBlank()) {
-                      Toast.makeText(c, "Δεν βρέθηκαν extensions για αντιγραφή", Toast.LENGTH_SHORT).show()
-                      return
-                  }
-                  (c.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager).setPrimaryClip(ClipData.newPlainText("VNEra Extensions", text))
-                  Toast.makeText(c, "Αντιγράφηκαν ${collected.size} extensions στο πρόχειρο", Toast.LENGTH_SHORT).show()
-              }
-
-              fun getClipboardText(c: Context): String = runCatching {
-                  val cm = c.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-                  cm.primaryClip?.getItemAt(0)?.coerceToText(c)?.toString().orEmpty()
-              }.getOrDefault("")
-
-              fun restoreExtensionsOnly(c: Context, rawInput: String): Int {
-                  init(c)
-                  val trimmed = rawInput.trim()
-                  if (trimmed.isEmpty()) return 0
-                  val parsedLines = if (trimmed.startsWith("{") || trimmed.startsWith("[")) {
-                      extractExtensionsFromBackup(trimmed).lines().filter { it.isNotBlank() }
-                  } else {
-                      trimmed.lines().map { it.trim() }.filter { it.isNotEmpty() && it.lowercase() !in ignoredSettingTokens }
-                  }
-                  if (parsedLines.isEmpty()) return 0
-
-                  val existing = collectInstalledExtensionsOnly(c)
-                  existing.addAll(parsedLines)
-                  val mergedText = existing.joinToString("\n")
-                  cachedExtensionsText = mergedText
-                  prefs(c).edit()
-                      .putString(KEY_RESTORED_EXTENSIONS, mergedText)
-                      .putString(KEY_LAST_BACKUP_EXTENSIONS, mergedText)
-                      .apply()
-
-                  return parsedLines.size
-              }
-          }
-
-          fun vnApplyLyricOffset(posMs: Long): Long =
-              if (posMs <= 0L) posMs else (posMs + com.music.spotui.ui.screens.VnFpsPref.currentLyricOffsetMs).coerceAtLeast(0L)
-
-          fun vnApplyLyricOffset(posMs: Int): Int =
-              if (posMs <= 0) posMs else (posMs + com.music.spotui.ui.screens.VnFpsPref.currentLyricOffsetMs).coerceAtLeast(0)
-
-          fun vnApplyLyricOffset(provider: () -> Long): () -> Long = {
-              val raw = provider()
-              if (raw <= 0L) raw else (raw + com.music.spotui.ui.screens.VnFpsPref.currentLyricOffsetMs).coerceAtLeast(0L)
-          }
-
-          fun vnCaptureLyricText(rawText: String, isActive: Boolean = true): String {
-              VnFpsPref.captureLyricLine(rawText, isActive = isActive)
-              return rawText
-          }
-
-          fun vnCaptureLyricTextWithColor(rawText: String, color: Color): String {
-              val active = !color.isSpecified || color.alpha >= 0.65f
-              VnFpsPref.captureLyricLine(rawText, isActive = active)
-              return rawText
-          }
-
-          fun vnCaptureLyricText(rawText: AnnotatedString, isActive: Boolean = true): AnnotatedString {
-              val hasColorSpans = rawText.spanStyles.any { it.item.color.isSpecified }
-              val detectedActive = if (hasColorSpans) {
-                  rawText.spanStyles.any { it.item.color.isSpecified && it.item.color.alpha >= 0.65f }
-              } else {
-                  isActive
-              }
-              VnFpsPref.captureLyricLine(rawText.text, isActive = detectedActive)
-              return rawText
-          }
-
-          fun vnCaptureAndStyleLyric(
-              rawText: String,
-              isPlayer: Boolean = true,
-              isActiveLine: Boolean = true
-          ): String {
-              VnFpsPref.captureLyricLine(rawText, isActive = isActiveLine)
-              return rawText
-          }
-
-          @Composable
-          fun vnCaptureAndStyleLyric(
-              rawText: AnnotatedString,
-              isPlayer: Boolean = true,
-              isActiveLine: Boolean = true
-          ): AnnotatedString {
-              return vnStyleLyricAnnotatedString(
-                  raw = rawText,
-                  isPlayer = isPlayer,
-                  isActiveLine = isActiveLine
-              )
-          }
-
-          fun vnResolveSelectedLyricColor(): Color {
-              val customArgb = VnFpsPref.lyricsCustomColorArgb
-              val accentArgb = VnFpsPref.customAccentColorArgb
-              val argb = when {
-                  customArgb != 0L -> customArgb
-                  accentArgb != 0L -> accentArgb
-                  VnFpsPref.staticAppPrimaryArgb != 0L -> VnFpsPref.staticAppPrimaryArgb
-                  else -> 0xFF7C4DFFL
-              }
-              return Color(argb)
-          }
-
-          fun vnHasCustomLyricColorEnabled(): Boolean =
-              VnFpsPref.lyricsBeautifulEnabled || VnFpsPref.lyricsCustomColorArgb != 0L
-
-          private fun vnIsDimOrInactiveColor(c: Color): Boolean {
-              if (!c.isSpecified || c.alpha <= 0.01f) return false
-              if (c.alpha < 0.72f) return true
-              val maxCh = maxOf(c.red, c.green, c.blue)
-              val minCh = minOf(c.red, c.green, c.blue)
-              return maxCh <= 0.55f && (maxCh - minCh) < 0.08f
-          }
-
-          @Composable
-          fun vnLyricSecondaryColor(original: Color, isPlayer: Boolean = true): Color {
-              val effectivePlayer = isPlayer || LocalVnIsPlayerInlineLyric.current
-              val hasCustomBg = effectivePlayer && VnFpsPref.playerKaraokeBgColorArgb != 0L
-              if (hasCustomBg) {
-                  return Color(VnFpsPref.playerKaraokeBgColorArgb).copy(alpha = 0.85f)
-              }
-              if (!original.isSpecified) return original
-              return if (original.alpha >= 0.75f) {
-                  original.copy(alpha = 0.85f)
-              } else {
-                  original.copy(alpha = maxOf(original.alpha, 0.78f))
-              }
-          }
-
-          @Composable
-          fun vnPlayerInlineLyricColor(
-              original: Color,
-              isPlayer: Boolean = true,
-              isActiveLine: Boolean = true
-          ): Color {
-              val effectivePlayer = isPlayer || LocalVnIsPlayerInlineLyric.current
-              val hasCustomBg = effectivePlayer && VnFpsPref.playerKaraokeBgColorArgb != 0L
-              val hasCustomActive = vnHasCustomLyricColorEnabled()
-              if (!hasCustomBg && !hasCustomActive) {
-                  return if (original.isSpecified && original.alpha < 0.75f) original.copy(alpha = 0.85f) else original
-              }
-
-              if (!isActiveLine || vnIsDimOrInactiveColor(original)) {
-                  return vnLyricSecondaryColor(original, effectivePlayer)
-              }
-              if (!hasCustomActive) {
-                  return if (original.isSpecified && original.alpha < 0.85f) original.copy(alpha = 0.92f) else original
-              }
-              val chosen = vnResolveSelectedLyricColor()
-              val animatedActiveColor by animateColorAsState(
-                  targetValue = chosen.copy(alpha = 1.0f),
-                  animationSpec = tween(durationMillis = 260, easing = FastOutSlowInEasing),
-                  label = "vn_karaoke_active_color"
-              )
-              return animatedActiveColor
-          }
-
-          @Composable
-          fun vnPlayerInlineLyricStyle(
-              style: TextStyle,
-              isPlayer: Boolean = true,
-              isActiveLine: Boolean = true
-          ): TextStyle {
-              val effectivePlayer = isPlayer || LocalVnIsPlayerInlineLyric.current
-              val hasCustomBg = effectivePlayer && VnFpsPref.playerKaraokeBgColorArgb != 0L
-              val hasCustomActive = vnHasCustomLyricColorEnabled()
-              if (!hasCustomBg && !hasCustomActive) return style
-
-              var updated = style
-              if (style.color.isSpecified) {
-                  updated = updated.copy(
-                      color = vnPlayerInlineLyricColor(
-                          style.color,
-                          isPlayer = effectivePlayer,
-                          isActiveLine = isActiveLine
-                      )
-                  )
-              }
-              if (style.brush != null && hasCustomActive && isActiveLine) {
-                  val activeChosen = vnResolveSelectedLyricColor().copy(alpha = 1.0f)
-                  val dimChosen = if (hasCustomBg) {
-                      Color(VnFpsPref.playerKaraokeBgColorArgb).copy(alpha = 0.85f)
-                  } else {
-                      activeChosen.copy(alpha = 0.82f)
-                  }
-                  updated = updated.copy(brush = Brush.horizontalGradient(listOf(activeChosen, dimChosen)))
-              }
-              return updated
-          }
-
-          @Composable
-          fun vnStyleLyricAnnotatedString(
-              raw: AnnotatedString,
-              isPlayer: Boolean = true,
-              isActiveLine: Boolean = true
-          ): AnnotatedString {
-              val effectivePlayer = isPlayer || LocalVnIsPlayerInlineLyric.current
-              val hasColorSpans = raw.spanStyles.any { it.item.color.isSpecified }
-              val isLineActive = isActiveLine && (
-                  !hasColorSpans || raw.spanStyles.any { it.item.color.isSpecified && !vnIsDimOrInactiveColor(it.item.color) }
-              )
-              VnFpsPref.captureLyricLine(raw.text, isActive = isLineActive)
-
-              val hasCustomBg = effectivePlayer && VnFpsPref.playerKaraokeBgColorArgb != 0L
-              val hasCustomActive = vnHasCustomLyricColorEnabled()
-              if (!hasCustomBg && !hasCustomActive) return raw
-              if (raw.spanStyles.isEmpty()) return raw
-
-              val activeChosen = vnResolveSelectedLyricColor().copy(alpha = 1.0f)
-              val inactiveChosen = if (hasCustomBg) {
-                  Color(VnFpsPref.playerKaraokeBgColorArgb).copy(alpha = 0.85f)
-              } else {
-                  Color.Unspecified
-              }
-
-              return buildAnnotatedString {
-                  append(raw.text)
-                  raw.paragraphStyles.forEach { addStyle(it.item, it.start, it.end) }
-                  raw.spanStyles.forEach { range ->
-                      val span = range.item
-                      val c = span.color
-                      var styledSpan = span
-                      if (span.brush != null && hasCustomActive && isLineActive) {
-                          val stopTint = if (hasCustomBg) {
-                              Color(VnFpsPref.playerKaraokeBgColorArgb).copy(alpha = 0.85f)
-                          } else {
-                              activeChosen.copy(alpha = 0.82f)
-                          }
-                          styledSpan = styledSpan.copy(
-                              brush = Brush.horizontalGradient(listOf(activeChosen, stopTint))
-                          )
-                      } else if (c.isSpecified && c.alpha > 0.01f) {
-                          if (!isActiveLine || vnIsDimOrInactiveColor(c)) {
-                              styledSpan = if (inactiveChosen.isSpecified) {
-                                  styledSpan.copy(color = inactiveChosen)
-                              } else {
-                                  styledSpan.copy(color = c.copy(alpha = maxOf(c.alpha, 0.82f)))
-                              }
-                          } else if (hasCustomActive) {
-                              styledSpan = styledSpan.copy(color = activeChosen)
-                          }
-                      }
-                      addStyle(styledSpan, range.start, range.end)
-                  }
-              }
-          }
-
-          @Composable
-          fun VnPlayerOnlyLyricScope(
-              content: @Composable () -> Unit
-          ) {
-              val c = LocalContext.current
-              VnFpsPref.ensureInit(c)
-              val baseDensity = LocalDensity.current
-              val scale = VnFpsPref.playerLyricsFontScale.coerceIn(0.60f, 1.60f)
-              val scaledDensity = remember(baseDensity, scale) {
-                  Density(density = baseDensity.density, fontScale = baseDensity.fontScale * scale)
-              }
-              CompositionLocalProvider(
-                  LocalVnIsPlayerInlineLyric provides true,
-                  LocalDensity provides scaledDensity
-              ) {
-                  content()
-              }
-          }
-
-          @Composable
-          fun VnLyricsPanelScaleScope(content: @Composable () -> Unit) {
-              val c = LocalContext.current
-              VnFpsPref.ensureInit(c)
-              val baseDensity = LocalDensity.current
-              val scale = VnFpsPref.lyricsFontScale.coerceIn(0.70f, 1.70f)
-              val scaledDensity = remember(baseDensity, scale) {
-                  Density(density = baseDensity.density, fontScale = baseDensity.fontScale * scale)
-              }
-              CompositionLocalProvider(
-                  LocalVnIsPlayerInlineLyric provides false,
-                  LocalDensity provides scaledDensity
-              ) {
-                  content()
-              }
-          }
-
-          @Composable
-          fun VnKeepSystemBarsHidden(hidden: Boolean) {
-              val c = LocalContext.current
-              val act = remember(c) { c.findActivity() }
-              val view = LocalView.current
-              val effectiveHidden = hidden || VnFpsPref.appFullscreenEnabled
-              LaunchedEffect(act, view, effectiveHidden) {
-                  if (effectiveHidden) {
-                      VnFpsPref.setSystemBarsHidden(act, true, view)
-                      view.post { VnFpsPref.setSystemBarsHidden(act, true, view) }
-                      delay(120L)
-                      VnFpsPref.setSystemBarsHidden(act, true, view)
-                  } else {
-                      VnFpsPref.setSystemBarsHidden(act, false, view)
-                  }
-              }
-              DisposableEffect(act, view, effectiveHidden) {
-                  val observer = ViewTreeObserver.OnWindowFocusChangeListener { hasFocus ->
-                      if (hasFocus && (effectiveHidden || VnFpsPref.appFullscreenEnabled)) {
-                          VnFpsPref.setSystemBarsHidden(act, true, view)
-                      }
-                  }
-                  view.viewTreeObserver.addOnWindowFocusChangeListener(observer)
-                  onDispose {
-                      view.viewTreeObserver.removeOnWindowFocusChangeListener(observer)
-                      if (!VnFpsPref.appFullscreenEnabled) {
-                          VnFpsPref.setSystemBarsHidden(act, false, view)
-                      }
-                  }
-              }
-          }
-
-          @Composable
-          fun VnVideoclipButton(modifier: Modifier = Modifier, inFocusView: Boolean = false) {
-              if (VnFpsPref.clipButtonFocusOnly && !inFocusView) return
-              val controller = MusicVideoController
-              val playingItem = SongPlayer.nowPlaying.value
-              val trackId = SongPlayer.currentTrackId
-              val title = Graph.currentSongState.title.value
-              val artist = Graph.currentSongState.singer.value
-              val buffering = SongPlayer.isBuffering
-              val allowed = trackId.isNotBlank() && MusicVideoPref.on &&
-                  SongPlayer.activeDevice.value == null && !DataSaver.active
-              DisposableEffect(controller) {
-                  controller.attachPlayerScreen()
-                  onDispose { controller.detachPlayerScreen() }
-              }
-              LaunchedEffect(playingItem.uri, trackId, title, artist, buffering, allowed) {
-                  if (allowed && !buffering && title.isNotBlank()) {
-                      controller.prepare(trackId, title, artist, SongPlayer.getDuration())
-                  }
-              }
-
-              val ready = controller.state.value as? MusicVideoController.State.Ready
-              val available = allowed && ready?.trackId == trackId
-              val videoOn = controller.on.value
-              var showClip by remember(trackId) { mutableStateOf(false) }
-              var startedHere by remember(trackId) { mutableStateOf(false) }
-              LaunchedEffect(available, videoOn) {
-                  if (!available || !videoOn) showClip = false
-              }
-              if (showClip && available && videoOn) {
-                  DisposableEffect(Unit) {
-                      val stopOnClose = startedHere
-                      onDispose {
-                          if (stopOnClose && controller.on.value) controller.setOn(false)
-                      }
-                  }
-                  val closeClip = { showClip = false }
-                  Dialog(
-                      onDismissRequest = closeClip,
-                      properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)
-                  ) {
-                      VnKeepSystemBarsHidden(true)
-                      Box(Modifier.fillMaxSize().background(Color.Black), contentAlignment = Alignment.Center) {
-                          VideoSurface(fitHeight = true)
-                          Box(Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding()) {
-                              VideoFullscreenOverlay(onClose = closeClip)
-                          }
-                      }
-                  }
-              }
-              if (!available || buffering) return
-              val primary = vnResolveSelectedLyricColor()
-              Surface(
-                  onClick = {
-                      startedHere = !controller.on.value
-                      if (startedHere) controller.setOn(true)
-                      showClip = controller.on.value
-                  },
-                  modifier = modifier.zIndex(99f),
-                  shape = RoundedCornerShape(13.dp),
-                  color = Color(0xE6161820),
-                  border = BorderStroke(1.dp, primary.copy(alpha = 0.72f)),
-                  shadowElevation = 10.dp
-              ) {
-                  Row(
-                      modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp),
-                      verticalAlignment = Alignment.CenterVertically,
-                      horizontalArrangement = Arrangement.spacedBy(5.dp)
-                  ) {
-                      Icon(
-                          imageVector = Icons.Rounded.PlayArrow,
-                          contentDescription = "Άνοιγμα videoclip",
-                          tint = primary,
-                          modifier = Modifier.size(16.dp)
-                      )
-                      Text(
-                          text = "Videoclip",
-                          fontSize = 11.sp,
-                          style = MaterialTheme.typography.labelSmall,
-                          fontWeight = FontWeight.Bold,
-                          color = Color.White,
-                          maxLines = 1
-                      )
-                  }
-              }
-          }
-
-          @Composable
-          fun VnLyricsOffsetControlPill(modifier: Modifier = Modifier) {
-              val c = LocalContext.current
-              VnFpsPref.ensureInit(c)
-              if (!VnFpsPref.lyricsOffsetControlsEnabled) return
-              val offsetMs = com.music.spotui.ui.screens.VnFpsPref.currentLyricOffsetMs
-              val activeTint = vnResolveSelectedLyricColor()
-              Surface(
-                  modifier = modifier
-                      .zIndex(99f)
-                      .width(46.dp),
-                  shape = RoundedCornerShape(13.dp),
-                  color = Color(0xE6161820),
-                  border = BorderStroke(1.dp, Color.White.copy(alpha = 0.20f)),
-                  shadowElevation = 10.dp
-              ) {
-                  Column(
-                      modifier = Modifier.padding(horizontal = 3.dp, vertical = 3.dp),
-                      horizontalAlignment = Alignment.CenterHorizontally,
-                      verticalArrangement = Arrangement.spacedBy(2.dp)
-                  ) {
-                      Box(
-                          modifier = Modifier
-                              .fillMaxWidth()
-                              .clip(RoundedCornerShape(9.dp))
-                              .clickable { VnFpsPref.adjustCurrentLyricOffset(c, +200) }
-                              .padding(vertical = 5.dp),
-                          contentAlignment = Alignment.Center
-                      ) {
-                          Text(
-                              text = "+0.2s",
-                              fontSize = 10.sp,
-                              lineHeight = 12.sp,
-                              style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
-                              fontWeight = FontWeight.Bold,
-                              color = Color.White.copy(alpha = 0.92f),
-                              maxLines = 1
-                          )
-                      }
-                      Box(
-                          modifier = Modifier
-                              .fillMaxWidth()
-                              .clip(RoundedCornerShape(8.dp))
-                              .background(if (offsetMs != 0) activeTint.copy(alpha = 0.24f) else Color.White.copy(alpha = 0.07f))
-                              .clickable(enabled = offsetMs != 0) {
-                                  VnFpsPref.resetCurrentLyricOffset(c)
-                              }
-                              .padding(vertical = 4.dp),
-                          contentAlignment = Alignment.Center
-                      ) {
-                          Text(
-                              text = VnFpsPref.formatOffsetSeconds(offsetMs),
-                              fontSize = 10.sp,
-                              lineHeight = 12.sp,
-                              style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
-                              fontWeight = FontWeight.ExtraBold,
-                              color = if (offsetMs != 0) activeTint else Color.White.copy(alpha = 0.72f),
-                              maxLines = 1
-                          )
-                      }
-                      Box(
-                          modifier = Modifier
-                              .fillMaxWidth()
-                              .clip(RoundedCornerShape(9.dp))
-                              .clickable { VnFpsPref.adjustCurrentLyricOffset(c, -200) }
-                              .padding(vertical = 5.dp),
-                          contentAlignment = Alignment.Center
-                      ) {
-                          Text(
-                              text = "-0.2s",
-                              fontSize = 10.sp,
-                              lineHeight = 12.sp,
-                              style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
-                              fontWeight = FontWeight.Bold,
-                              color = Color.White.copy(alpha = 0.92f),
-                              maxLines = 1
-                          )
-                      }
-                  }
-              }
-          }
-
-          @Composable
-          fun VnLyricsFullscreenButton(
-              isFullscreen: Boolean,
-              ownerId: String = "default",
-              onClick: () -> Unit
-          ) {
-              val iconScale by animateFloatAsState(
-                  targetValue = if (isFullscreen) 1f else 1.04f,
-                  animationSpec = spring(dampingRatio = 0.78f, stiffness = 360f),
-                  label = "vn_fullscreen_icon_scale"
-              )
-              Surface(
-                  onClick = onClick,
-                  modifier = Modifier
-                      .zIndex(99f)
-                      .size(46.dp),
-                  shape = RoundedCornerShape(15.dp),
-                  color = Color(0xE6161820),
-                  border = BorderStroke(1.dp, Color.White.copy(alpha = 0.20f)),
-                  shadowElevation = 12.dp
-              ) {
-                  Box(contentAlignment = Alignment.Center) {
-                      Icon(
-                          imageVector = if (isFullscreen) Icons.Rounded.Close else Icons.Rounded.Fullscreen,
-                          contentDescription = if (isFullscreen) "Κλείσιμο πλήρους οθόνης" else "Άνοιγμα πλήρους οθόνης",
-                          tint = Color.White,
-                          modifier = Modifier
-                              .graphicsLayer {
-                                  scaleX = iconScale
-                                  scaleY = iconScale
-                              }
-                              .size(if (isFullscreen) 22.dp else 24.dp)
-                      )
-                  }
-              }
-          }
-
-          @Composable
-          fun VnLyricsTopRightControls(
-              isFullscreen: Boolean,
-              ownerId: String = "default",
-              onClick: () -> Unit,
-              modifier: Modifier = Modifier
-          ) {
-              Box(modifier = modifier.zIndex(99f)) {
-                  Column(
-                      modifier = Modifier.align(Alignment.TopEnd),
-                      horizontalAlignment = Alignment.End,
-                      verticalArrangement = Arrangement.spacedBy(8.dp)
-                  ) {
-                      VnLyricsOffsetControlPill()
-                  }
-              }
-          }
-
-          @Composable
-          fun VnFullscreenLyricsOverlay(fromImmersivePanel: Boolean = false) {
-              val c = LocalContext.current
-              val act = remember(c) { c.findActivity() }
-              VnFpsPref.ensureInit(c)
-
-              if (!VnFpsPref.lyricsFullscreenOpen) return
-              if (!fromImmersivePanel && VnFpsPref.immersivePanelActive) return
-
-              var isClosing by remember { mutableStateOf(false) }
-              val scope = rememberCoroutineScope()
-              val closeOverlay: () -> Unit = {
-                  if (!isClosing) {
-                      isClosing = true
-                      scope.launch {
-                          delay(260L)
-                          VnFpsPref.closeLyricsFullscreen(act)
-                          isClosing = false
-                      }
-                  }
-              }
-
-              Dialog(
-                  onDismissRequest = closeOverlay,
-                  properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)
-              ) {
-                  VnKeepSystemBarsHidden(VnFpsPref.lyricsImmersiveEnabled || VnFpsPref.appFullscreenEnabled)
-                  CompositionLocalProvider(LocalVnIsPlayerInlineLyric provides false, LocalVnFullscreenOverlayContent provides true) {
-                      BackHandler(onBack = closeOverlay)
-                      Box(
-                          modifier = Modifier
-                              .fillMaxSize()
-                              .vnFullscreenSlideContainer(isClosing = isClosing, matchPlayerBackground = false)
-                              .background(Brush.verticalGradient(listOf(Color(0xFF080A10), Color(0xFF171B28), Color(0xFF0B0D14))))
-                              .vnSmartLyricsSwipe(act = act, isExpanded = true, onCollapseToPlayer = closeOverlay)
-                              .statusBarsPadding()
-                              .navigationBarsPadding()
-                      ) {
-                          com.music.spotui.ui.immersive.lyrics.ImmersiveLyricsPanel(
-                              modifier = Modifier.fillMaxSize(),
-                              contentPadding = PaddingValues(top = 56.dp, bottom = 76.dp)
-                          )
-                      }
-                  }
-              }
-          }
-
-          @Composable
-          fun VnRegisterLyricsScrollState(state: Any?) {
-              val s = state as? ScrollableState ?: return
-              DisposableEffect(s) {
-                  VnFpsPref.activeLyricsScrollState = s
-                  onDispose { if (VnFpsPref.activeLyricsScrollState === s) VnFpsPref.activeLyricsScrollState = null }
-              }
-          }
-
-          @Composable
-          fun VnRememberPlayerPreviewListState(state: Any?) {
-              VnRegisterLyricsScrollState(state)
-              val listState = state as? LazyListState ?: return
-              LaunchedEffect(listState.firstVisibleItemIndex, listState.firstVisibleItemScrollOffset) {
-                  VnFpsPref.savedPlayerPreviewScrollIndex = listState.firstVisibleItemIndex
-                  VnFpsPref.savedPlayerPreviewScrollOffset = listState.firstVisibleItemScrollOffset
-              }
-          }
-
-          fun Modifier.vnFullscreenSlideContainer(isClosing: Boolean, matchPlayerBackground: Boolean = false): Modifier = composed {
-              val screenHeightPx = with(LocalDensity.current) { LocalConfiguration.current.screenHeightDp.dp.toPx() }
-              var isEntered by remember { mutableStateOf(false) }
-              LaunchedEffect(Unit) { isEntered = true }
-
-              val progress by animateFloatAsState(
-                  targetValue = if (isEntered && !isClosing) 1f else 0f,
-                  animationSpec = if (isClosing) {
-                      tween(durationMillis = 360, easing = FastOutSlowInEasing)
-                  } else {
-                      spring(dampingRatio = 0.88f, stiffness = 260f)
-                  },
-                  label = "vn_fullscreen_smooth_transition"
-              )
-              val baseBg = if (matchPlayerBackground && VnFpsPref.playerBackgroundColorArgb != 0L) {
-                  Color(VnFpsPref.playerBackgroundColorArgb)
-              } else {
-                  Color.Black
-              }
-              this
-                  .graphicsLayer {
-                      translationY = (1f - progress) * (screenHeightPx * 0.22f)
-                      val s = 0.95f + (0.05f * progress)
-                      scaleX = s
-                      scaleY = s
-                      alpha = progress.coerceIn(0f, 1f)
-                  }
-                  .background(baseBg.copy(alpha = progress.coerceIn(0f, 1f)))
-          }
-
-          fun Modifier.vnSmartLyricsSwipe(
-              act: Activity?,
-              isExpanded: Boolean,
-              onExpandToFullscreen: (() -> Unit)? = null,
-              onCollapseToPlayer: (() -> Unit)? = null
-          ): Modifier = composed {
-              val c = LocalContext.current
-              val density = LocalDensity.current
-              val thresholdPx = with(density) { 48.dp.toPx() }
-              var accumDown by remember { mutableFloatStateOf(0f) }
-              var accumUp by remember { mutableFloatStateOf(0f) }
-
-              val nested = remember(act, isExpanded, thresholdPx) {
-                  object : NestedScrollConnection {
-                      override fun onPreScroll(available: Offset, source: NestedScrollSource): Offset {
-                          if (source != NestedScrollSource.UserInput) return Offset.Zero
-                          if (!VnFpsPref.isSwipeToExpandLyricsEnabled(c)) return Offset.Zero
-                          if (available.y < 0f && accumDown > 0f) accumDown = (accumDown + available.y).coerceAtLeast(0f)
-                          if (available.y > 0f && accumUp > 0f) accumUp = (accumUp - available.y).coerceAtLeast(0f)
-                          return Offset.Zero
-                      }
-
-                      override fun onPostScroll(consumed: Offset, available: Offset, source: NestedScrollSource): Offset {
-                          if (source != NestedScrollSource.UserInput) return Offset.Zero
-                          if (!VnFpsPref.isSwipeToExpandLyricsEnabled(c)) return Offset.Zero
-                          val listState = VnFpsPref.activeLyricsScrollState as? LazyListState
-                          val atTop = listState == null || !listState.canScrollBackward
-                          val atBottom = listState == null || !listState.canScrollForward
-
-                          if (!isExpanded && available.y > 0f && atTop) {
-                              accumDown += available.y
-                              if (accumDown >= thresholdPx) {
-                                  accumDown = 0f
-                                  VnFpsPref.openLyricsFullscreen(act, onExpandToFullscreen)
-                              }
-                              return Offset(0f, available.y)
-                          }
-
-                          if (!isExpanded && available.y < 0f && atBottom) {
-                              accumUp += -available.y
-                              if (accumUp >= thresholdPx) {
-                                  accumUp = 0f
-                                  VnFpsPref.openLyricsFullscreen(act, onExpandToFullscreen)
-                              }
-                              return Offset(0f, available.y)
-                          }
-                          accumDown = 0f
-                          accumUp = 0f
-                          return Offset.Zero
-                      }
-                  }
-              }
-
-              this.nestedScroll(nested)
-          }
-
-          object VnShuffleGuard {
-              var activeBannerMessage by mutableStateOf<String?>(null)
-              var lockedOn by mutableStateOf(false)
-              @Volatile var lastObservedShuffleOn = false
-              @Volatile private var userTogglePending = false
-              @Volatile private var userTargetState: Boolean? = null
-              @Volatile private var manualOffHold = false
-              @Volatile private var autoRestoreInFlight = false
-
-              fun dismissBanner() { activeBannerMessage = null }
-
-              fun onUserToggleShuffle(currentlyOn: Boolean = lastObservedShuffleOn) {
-                  activeBannerMessage = null
-                  autoRestoreInFlight = false
-                  if (!userTogglePending) {
-                      userTogglePending = true
-                      val target = !currentlyOn
-                      userTargetState = target
-                      if (!target) {
-                          lockedOn = false
-                          manualOffHold = true
-                          VnFpsPref.saveShuffleLock(null, false)
-                      } else {
-                          manualOffHold = false
-                          val shouldLock = VnFpsPref.keepShuffleEnabled
-                          lockedOn = shouldLock
-                          VnFpsPref.saveShuffleLock(null, shouldLock)
-                      }
-                  }
-              }
-
-              fun syncFromPrefs(savedLockedOn: Boolean) {
-                  if (!userTogglePending && !manualOffHold) {
-                      lockedOn = savedLockedOn
-                  }
-              }
-
-              fun onShuffleStateChanged(
-                  c: Context,
-                  isShuffleOn: Boolean,
-                  reEnable: () -> Unit
-              ) {
-                  VnFpsPref.ensureInit(c)
-                  val prevObserved = lastObservedShuffleOn
-                  lastObservedShuffleOn = isShuffleOn
-
-                  if (!VnFpsPref.keepShuffleEnabled) {
-                      userTogglePending = false
-                      userTargetState = null
-                      manualOffHold = false
-                      autoRestoreInFlight = false
-                      if (lockedOn) {
-                          lockedOn = false
-                          VnFpsPref.saveShuffleLock(c, false)
-                      }
-                      return
-                  }
-
-                  if (userTogglePending) {
-                      if (isShuffleOn != prevObserved || isShuffleOn == userTargetState) {
-                          userTogglePending = false
-                          userTargetState = null
-                          if (isShuffleOn) {
-                              manualOffHold = false
-                              lockedOn = true
-                              VnFpsPref.saveShuffleLock(c, true)
-                          } else {
-                              lockedOn = false
-                              manualOffHold = true
-                              VnFpsPref.saveShuffleLock(c, false)
-                          }
-                      }
-                      return
-                  }
-
-                  if (isShuffleOn) {
-                      manualOffHold = false
-                      autoRestoreInFlight = false
-                      if (!lockedOn) {
-                          lockedOn = true
-                          VnFpsPref.saveShuffleLock(c, true)
-                      }
-                      return
-                  }
-
-                  if (manualOffHold) {
-                      if (lockedOn) {
-                          lockedOn = false
-                          VnFpsPref.saveShuffleLock(c, false)
-                      }
-                      return
-                  }
-
-                  if (lockedOn && !autoRestoreInFlight) {
-                      autoRestoreInFlight = true
-                      reEnable()
-                      activeBannerMessage = "Επαναφέρθηκε η Τυχαία Σειρά (έκλεισε αυτόματα)"
-                  }
-              }
-          }
-
-          @Composable
-          fun VnShuffleNotificationBanner() {
-              val msg = VnShuffleGuard.activeBannerMessage
-              LaunchedEffect(msg) {
-                  if (msg != null) {
-                      delay(3800L)
-                      VnShuffleGuard.dismissBanner()
-                  }
-              }
-              if (msg != null) {
-                  Popup(
-                      alignment = Alignment.TopCenter,
-                      offset = IntOffset(0, 108),
-                      properties = PopupProperties(
-                          focusable = false,
-                          dismissOnBackPress = false,
-                          dismissOnClickOutside = false,
-                          clippingEnabled = false
-                      )
-                  ) {
-                      AnimatedVisibility(
-                          visible = true,
-                          enter = fadeIn() + slideInVertically { -it },
-                          exit = fadeOut() + slideOutVertically { -it }
-                      ) {
-                          Surface(
-                              onClick = VnShuffleGuard::dismissBanner,
-                              modifier = Modifier
-                                  .padding(horizontal = 20.dp)
-                                  .widthIn(max = 420.dp),
-                              shape = RoundedCornerShape(18.dp),
-                              color = MaterialTheme.colorScheme.inverseSurface,
-                              shadowElevation = 6.dp
-                          ) {
-                              Column(Modifier.padding(horizontal = 16.dp, vertical = 11.dp)) {
-                                  Text(
-                                      text = "VNEra · Τυχαία Σειρά",
-                                      style = MaterialTheme.typography.labelMedium,
-                                      fontWeight = FontWeight.Bold,
-                                      color = MaterialTheme.colorScheme.inversePrimary
-                                  )
-                                  Spacer(Modifier.height(2.dp))
-                                  Text(
-                                      text = msg,
-                                      style = MaterialTheme.typography.bodySmall,
-                                      color = MaterialTheme.colorScheme.inverseOnSurface
-                                  )
-                              }
-                          }
-                      }
-                  }
-              }
-          }
-
-          object VnPlaybackMonitor {
-              var activeAlertTitle by mutableStateOf<String?>(null)
-              var activeAlertBody by mutableStateOf<String?>(null)
-              private var lastKey = ""
-              private var prevTitle = ""
-              private var prevScore = -1
-              private var prevLabel = ""
-              private var lastOrderSig = ""
-
-              fun dismissAlert() {
-                  activeAlertTitle = null
-                  activeAlertBody = null
-              }
-
-              fun qualityScore(label: String, kbps: Int = 0): Int {
-                  val l = label.lowercase()
-                  val tier = when {
-                      listOf("hi-res", "hires", "24-bit", "24bit", "192", "96khz", "master", "mqa", "dsd").any { l.contains(it) } -> 500
-                      listOf("lossless", "flac", "alac", "wav", "16-bit", "16bit", "44.1", "48khz").any { l.contains(it) } -> 400
-                      listOf("high", "320", "256", "opus", "aac").any { l.contains(it) } -> 300
-                      listOf("medium", "normal", "160", "128").any { l.contains(it) } -> 200
-                      listOf("low", "96", "64", "48").any { l.contains(it) } || kbps > 0 ->
-                          if (kbps >= 900) 450 else if (kbps >= 256) 300 else if (kbps >= 128) 200 else 100
-                      else -> 0
-                  }
-                  return if (tier > 0) tier + (kbps.coerceIn(0, 999) / 10) else 0
-              }
-
-              private fun parseList(raw: Any?): List<String> {
-                  val s = raw?.toString()?.trim().orEmpty()
-                  if (s.isEmpty() || s == "[]" || s == "{}") return emptyList()
-                  if (s.startsWith("[")) {
-                      return runCatching {
-                          val a = JSONArray(s)
-                          (0 until a.length()).mapNotNull {
-                              (a.opt(it) as? JSONObject)?.run {
-                                  optString("id").ifBlank { optString("name").ifBlank { optString("title") } }
-                              } ?: a.opt(it)?.toString()
-                          }.map { it.trim() }.filter { it.isNotEmpty() }
-                      }.getOrDefault(emptyList())
-                  }
-                  return s.split(",", ";", "|", "\n").map { it.trim() }.filter { it.isNotEmpty() }
-              }
-
-              private fun readOrders(c: Context): Pair<List<String>, List<String>> {
-                  var src = emptyList<String>()
-                  var ext = emptyList<String>()
-                  runCatching {
-                      File(c.applicationInfo.dataDir, "shared_prefs").listFiles()?.filter { it.name.endsWith(".xml") }?.forEach { f ->
-                          if (f.name == "${VnFpsPref.PREFS_NAME}.xml") return@forEach
-                          c.applicationContext.getSharedPreferences(f.name.removeSuffix(".xml"), Context.MODE_PRIVATE).all.forEach { (k, v) ->
-                              val kl = k.lowercase()
-                              val hasTag = listOf("order", "priority", "list", "enabled", "providers", "sources").any(kl::contains)
-                              if (src.isEmpty() && (kl.contains("source") || kl.contains("provider")) && hasTag) {
-                                  parseList(v).takeIf { it.size >= 2 }?.let { src = it }
-                              }
-                              if (ext.isEmpty() && kl.contains("extension") && hasTag) {
-                                  parseList(v).takeIf { it.size >= 2 }?.let { ext = it }
-                              }
-                          }
-                      }
-                  }
-                  return src to ext
-              }
-
-              private fun readProp(obj: Any?, vararg names: String): String {
-                  if (obj == null) return ""
-                  if (obj is Bundle) {
-                      for (n in names) {
-                          @Suppress("DEPRECATION")
-                          val v = obj.get(n)?.toString()?.trim().orEmpty()
-                          if (v.isNotEmpty() && v != "null") return v
-                      }
-                      return ""
-                  }
-                  if (obj is Map<*, *>) {
-                      for (n in names) {
-                          val v = obj[n]?.toString()?.trim().orEmpty()
-                          if (v.isNotEmpty() && v != "null") return v
-                      }
-                      return ""
-                  }
-                  val cls = obj.javaClass
-                  for (n in names) {
-                      val cap = n.replaceFirstChar { it.uppercaseChar() }
-                      val getter = runCatching { cls.methods.firstOrNull { it.parameterCount == 0 && (it.name == "get$cap" || it.name == n) } }.getOrNull()
-                      if (getter != null) {
-                          val v = runCatching { getter.invoke(obj)?.toString()?.trim().orEmpty() }.getOrDefault("")
-                          if (v.isNotEmpty() && v != "null") return v
-                      }
-                      val field = runCatching {
-                          generateSequence<Class<*>>(cls) { it.superclass }.mapNotNull { c ->
-                              runCatching { c.getDeclaredField(n).apply { isAccessible = true } }.getOrNull()
-                          }.firstOrNull()
-                      }.getOrNull()
-                      if (field != null) {
-                          val v = runCatching { field.get(obj)?.toString()?.trim().orEmpty() }.getOrDefault("")
-                          if (v.isNotEmpty() && v != "null") return v
-                      }
-                  }
-                  return ""
-              }
-
-              private fun readExtrasBundle(obj: Any?): Bundle? {
-                  if (obj == null) return null
-                  if (obj is Bundle) return obj
-                  val cls = obj.javaClass
-                  val getter = runCatching { cls.methods.firstOrNull { it.parameterCount == 0 && (it.name == "getExtras" || it.name == "extras") } }.getOrNull()
-                  if (getter != null) {
-                      val res = runCatching { getter.invoke(obj) as? Bundle }.getOrNull()
-                      if (res != null) return res
-                  }
-                  val field = runCatching {
-                      generateSequence<Class<*>>(cls) { it.superclass }.mapNotNull { c ->
-                          runCatching { c.getDeclaredField("extras").apply { isAccessible = true } }.getOrNull()
-                      }.firstOrNull()
-                  }.getOrNull()
-                  return runCatching { field?.get(obj) as? Bundle }.getOrNull()
-              }
-
-              fun inspectAndReportAuto(vararg candidates: Any?) {
-                  val c = VnFpsPref.resolveAppContext() ?: return
-                  inspectAndReport(c, *candidates)
-              }
-
-              fun inspectAndReport(c: Context, vararg candidates: Any?) {
-                  VnFpsPref.ensureInit(c)
-                  var id = ""
-                  var title = ""
-                  var artist = ""
-                  var source = ""
-                  var quality = ""
-                  var kbps = 0
-                  val expanded = mutableListOf<Any?>()
-                  for (cand in candidates) {
-                      if (cand != null) {
-                          expanded.add(cand)
-                          readExtrasBundle(cand)?.let { expanded.add(it) }
-                      }
-                  }
-                  for (cand in expanded) {
-                      if (cand == null) continue
-                      if (cand is String) {
-                          if (qualityScore(cand) > 0 && quality.isEmpty()) quality = cand
-                          else if (title.isEmpty() && cand.length in 2..120) title = cand
-                          continue
-                      }
-                      if (id.isEmpty()) id = readProp(cand, "id", "mediaId", "trackId", "songId", "uri", "url")
-                      if (title.isEmpty()) title = readProp(cand, "title", "name", "trackTitle", "songTitle")
-                      if (artist.isEmpty()) artist = readProp(cand, "artist", "artistName", "artists", "subtitle", "author")
-                      if (source.isEmpty()) source = readProp(cand, "source", "provider", "extension", "extensionId", "extensionName", "sourceName", "providerName", "plugin")
-                      if (quality.isEmpty()) quality = readProp(cand, "quality", "audioQuality", "qualityLabel", "format", "codec", "mimeType", "streamQuality")
-                      if (kbps == 0) {
-                          val bStr = readProp(cand, "bitrate", "kbps", "audioBitrate", "bitRate")
-                          val num = bStr.filter { it.isDigit() }.toIntOrNull() ?: 0
-                          if (num > 0) kbps = if (num > 10_000) num / 1000 else num
-                      }
-                  }
-                  if (title.isNotEmpty() || id.isNotEmpty()) {
-                      VnFpsPref.onActiveTrackChanged(c, id, title, artist)
-                  }
-                  val key = (id.ifBlank { title }).trim()
-                  if (key.isNotEmpty() || quality.isNotEmpty() || kbps > 0) {
-                      onTrackPlaybackObserved(c, key.ifBlank { "track_${title.hashCode()}" }, title, source, quality, kbps, artist)
-                  } else {
-                      checkOrderMismatchOnly(c)
-                  }
-              }
-
-              fun checkOrderMismatchOnly(c: Context) {
-                  VnFpsPref.ensureInit(c)
-                  if (!VnFpsPref.playbackAlertsEnabled) return
-                  val (srcOrder, extOrder) = readOrders(c)
-                  if (srcOrder.size < 2 || extOrder.size < 2) return
-                  val commonExt = extOrder.filter { e -> srcOrder.any { s -> s.equals(e, true) || s.contains(e, true) || e.contains(s, true) } }
-                  val expSrc = srcOrder.filter { s -> commonExt.any { e -> s.equals(e, true) || s.contains(e, true) || e.contains(s, true) } }
-                  if (commonExt.size >= 2 && expSrc.size == commonExt.size && commonExt.zip(expSrc).any { (e, s) -> !e.equals(s, true) && !e.contains(s, true) && !s.contains(e, true) }) {
-                      val sig = "${commonExt.joinToString()}|${expSrc.joinToString()}"
-                      if (sig != lastOrderSig) {
-                          lastOrderSig = sig
-                          activeAlertTitle = "Ειδοποίηση Αναπαραγωγής VNEra"
-                          activeAlertBody = "• Λάθος σειρά επεκτάσεων: Η σειρά των επεκτάσεων (${commonExt.joinToString(" → ")}) δεν συμφωνεί με τις Πηγές Ήχου (${expSrc.joinToString(" → ")})."
-                      }
-                  }
-              }
-
-              fun onTrackPlaybackObserved(c: Context, key: String, title: String, source: String, quality: String, kbps: Int = 0, artist: String = "") {
-                  VnFpsPref.ensureInit(c)
-                  VnFpsPref.onActiveTrackChanged(c, key, title, artist)
-                  val ck = key.trim()
-                  val cs = source.trim()
-                  val cq = quality.trim()
-                  val score = qualityScore(cq, kbps)
-                  val effectiveKey = "$ck|$cs|$score"
-                  if (ck.isEmpty() || effectiveKey == lastKey) return
-                  if (lastKey.substringBefore("|") != ck && lastKey.isNotEmpty()) {
-                      VnFpsPref.resetLyricsCache()
-                  }
-                  lastKey = effectiveKey
-
-                  val warnings = mutableListOf<String>()
-                  val (srcOrder, extOrder) = readOrders(c)
-                  if (srcOrder.isNotEmpty()) {
-                      if (extOrder.isNotEmpty()) {
-                          val commonExt = extOrder.filter { e -> srcOrder.any { s -> s.equals(e, true) || s.contains(e, true) || e.contains(s, true) } }
-                          val expSrc = srcOrder.filter { s -> commonExt.any { e -> s.equals(e, true) || s.contains(e, true) || e.contains(s, true) } }
-                          if (commonExt.size >= 2 && expSrc.size == commonExt.size && commonExt.zip(expSrc).any { (e, s) -> !e.equals(s, true) && !e.contains(s, true) && !s.contains(e, true) }) {
-                              warnings.add("• Λάθος σειρά επεκτάσεων: Η σειρά των επεκτάσεων (${commonExt.joinToString(" → ")}) δεν συμφωνεί με τις Πηγές Ήχου (${expSrc.joinToString(" → ")}).")
-                          }
-                      }
-                      if (cs.isNotEmpty()) {
-                          val idx = srcOrder.indexOfFirst { it.equals(cs, true) || it.contains(cs, true) || cs.contains(it, true) }
-                          if (idx > 0) {
-                              warnings.add("• Εκτός σειράς πηγής ήχου: Το «${title.ifBlank { "Τρέχον" }}» μπήκε από «$cs» (θέση #${idx + 1}), ενώ προηγείται το «${srcOrder.first()}».")
-                          }
-                      }
-                  }
-                  if (prevScore > 0 && score > 0 && score < prevScore) {
-                      warnings.add("• Χαμηλότερη ποιότητα ήχου: Το «${title.ifBlank { "Τρέχον τραγούδι" }}» παίζει σε «${cq.ifBlank { "${kbps}kbps" }}», χαμηλότερη από το προηγούμενο «${prevTitle.ifBlank { "Προηγούμενο" }}» («${prevLabel.ifBlank { "Υψηλότερη" }}»).")
-                  }
-                  if (score > 0) {
-                      prevScore = score
-                      prevLabel = cq.ifBlank { "${kbps}kbps" }
-                      prevTitle = title
-                  }
-                  if (warnings.isNotEmpty() && VnFpsPref.playbackAlertsEnabled) {
-                      activeAlertTitle = "Ειδοποίηση Αναπαραγωγής VNEra"
-                      activeAlertBody = warnings.joinToString("\n\n")
-                  }
-              }
-          }
-
-          @Composable
-          fun VnPlaybackMonitorDialog() {
-              val t = VnPlaybackMonitor.activeAlertTitle
-              val b = VnPlaybackMonitor.activeAlertBody
-              if (t != null && b != null) {
-                  Dialog(
-                      onDismissRequest = VnPlaybackMonitor::dismissAlert,
-                      properties = DialogProperties(usePlatformDefaultWidth = true)
-                  ) {
-                      Surface(
-                          shape = RoundedCornerShape(24.dp),
-                          color = MaterialTheme.colorScheme.surfaceContainerHigh,
-                          tonalElevation = 8.dp,
-                          shadowElevation = 12.dp,
-                          modifier = Modifier
-                              .fillMaxWidth()
-                              .padding(horizontal = 20.dp)
-                      ) {
-                          Column(
-                              modifier = Modifier.padding(22.dp),
-                              verticalArrangement = Arrangement.spacedBy(12.dp)
-                          ) {
-                              Text(
-                                  text = t,
-                                  style = MaterialTheme.typography.titleMedium,
-                                  fontWeight = FontWeight.Bold,
-                                  color = MaterialTheme.colorScheme.onSurface
-                              )
-                              Text(
-                                  text = b,
-                                  style = MaterialTheme.typography.bodyMedium,
-                                  color = MaterialTheme.colorScheme.onSurfaceVariant
-                              )
-                              Row(
-                                  modifier = Modifier.fillMaxWidth(),
-                                  horizontalArrangement = Arrangement.End
-                              ) {
-                                  TextButton(onClick = VnPlaybackMonitor::dismissAlert) {
-                                      Text("Εντάξει", fontWeight = FontWeight.SemiBold)
-                                  }
-                              }
-                          }
-                      }
-                  }
-              }
-          }
-
-          tailrec fun Context.findActivity(): Activity? = when (this) { is Activity -> this; is ContextWrapper -> baseContext.findActivity(); else -> null }
-          @Suppress("DEPRECATION") private fun Activity.currentDisplay(): Display? = if (Build.VERSION.SDK_INT >= 30) display ?: windowManager?.defaultDisplay else windowManager?.defaultDisplay
-
-          fun getSupportedRefreshRates(act: Activity): List<Int> {
-              val d = act.currentDisplay() ?: return listOf(60, 120); val m = d.mode
-              return d.supportedModes.filter { it.physicalWidth == m.physicalWidth && it.physicalHeight == m.physicalHeight }.map { it.refreshRate.roundToInt() }.distinct().sorted()
-          }
-
-          fun applyWindowFrameRate(act: Activity, targetFps: Int, forceReset: Boolean = false) {
-              val w = act.window ?: return; val d = act.currentDisplay() ?: return; val m = d.mode
-              val modes = d.supportedModes.filter { it.physicalWidth == m.physicalWidth && it.physicalHeight == m.physicalHeight }
-              val requestedHz = if (targetFps <= 0) modes.maxOfOrNull { it.refreshRate } ?: m.refreshRate else targetFps.toFloat()
-              val best = modes.minByOrNull { abs(it.refreshRate - requestedHz) }
-              val hz = best?.refreshRate ?: m.refreshRate
-              if (forceReset) w.attributes = w.attributes.apply { preferredDisplayModeId = 0; preferredRefreshRate = 0f }
-              w.attributes = w.attributes.apply {
-                  preferredDisplayModeId = if (best != null && abs(best.refreshRate - hz) <= 2f) best.modeId else 0
-                  preferredRefreshRate = hz
-              }
-              if (Build.VERSION.SDK_INT >= 35) {
-                  runCatching {
-                      View::class.java.getMethod("setRequestedFrameRate", Float::class.javaPrimitiveType)
-                          .invoke(w.decorView, hz)
-                  }
-              }
-              w.decorView.postInvalidateOnAnimation()
-          }
-
-          @Composable
-          fun VnLyricsFullscreenEffect() {
-              val c = LocalContext.current
-              VnFpsPref.ensureInit(c)
-              val imm = VnFpsPref.lyricsImmersiveEnabled || VnFpsPref.appFullscreenEnabled
-              VnKeepSystemBarsHidden(imm)
-              DisposableEffect(Unit) {
-                  VnFpsPref.nativeLyricsScreenActive = true
-                  onDispose {
-                      VnFpsPref.nativeLyricsScreenActive = false
-                  }
-              }
-          }
-
-          fun Modifier.vnAnimatedElement(phaseIndex: Int = 0): Modifier = composed {
-              val c = LocalContext.current
-              VnFpsPref.ensureInit(c)
-              if (!VnFpsPref.elementAnimEnabled) return@composed this
-              val mode = VnFpsPref.elementAnimMode
-              val shouldPause = VnFpsPref.elementAnimPauseOnPause && !VnFpsPref.isPlaybackPlaying
-              var elapsedSec by remember { mutableFloatStateOf((phaseIndex % 6) * 0.65f) }
-
-              LaunchedEffect(VnFpsPref.elementAnimEnabled, shouldPause, mode) {
-                  if (shouldPause) return@LaunchedEffect
-                  var lastNanos = 0L
-                  while (true) {
-                      withFrameNanos { now ->
-                          if (!VnFpsPref.elementAnimPauseOnPause || VnFpsPref.isPlaybackPlaying) {
-                              if (lastNanos != 0L) {
-                                  val dt = ((now - lastNanos) / 1_000_000_000f).coerceIn(0f, 0.05f)
-                                  elapsedSec += dt
-                              }
-                          }
-                          lastNanos = now
-                      }
-                  }
-              }
-
-              val period = when (mode) { 1 -> 8.5f; 2 -> 7.0f; else -> 9.5f }
-              val angle = (elapsedSec / period) * (2f * PI.toFloat())
-              val wave = sin(angle)
-              val wave2 = cos(angle * 0.85f)
-              val scale = 0.985f + 0.008f * wave2
-
-              graphicsLayer {
-                  val maxTx = 2.0.dp.toPx()
-                  val maxTy = 2.0.dp.toPx()
-                  scaleX = scale
-                  scaleY = scale
-                  when (mode) {
-                      1 -> translationY = wave * maxTy
-                      2 -> {
-                          translationX = wave * maxTx
-                          translationY = -wave2 * maxTy
-                          rotationZ = wave * 0.45f
-                      }
-                      else -> {
-                          translationY = wave * maxTy
-                          rotationY = wave * 1.4f
-                          rotationX = -wave2 * 0.9f
-                          cameraDistance = 18f * density
-                      }
-                  }
-              }
-          }
-
-          @Composable
-          fun VnFrameRateGuard() {
-              val c = LocalContext.current; val act = remember(c) { c.findActivity() }
-              VnFpsPref.ensureInit(c)
-              val fps = VnFpsPref.targetFps
-              val appFs = VnFpsPref.appFullscreenEnabled
-              val pArgb = MaterialTheme.colorScheme.primary.toArgb().toLong()
-              val bgArgb = MaterialTheme.colorScheme.background.toArgb().toLong()
-              LaunchedEffect(c) {
-                  VnFpsPref.init(c)
-                  if (VnFpsPref.staticAppPrimaryArgb == 0L && pArgb != 0L) VnFpsPref.staticAppPrimaryArgb = pArgb
-                  if (VnFpsPref.playerBackgroundColorArgb == 0L && bgArgb != 0L) VnFpsPref.playerBackgroundColorArgb = bgArgb
-                  act?.let { applyWindowFrameRate(it, VnFpsPref.targetFps, true) }
-                  VnPlaybackMonitor.checkOrderMismatchOnly(c)
-              }
-              LaunchedEffect(act, appFs) {
-                  VnFpsPref.setSystemBarsHidden(act, appFs, act?.window?.decorView)
-              }
-              LaunchedEffect(act, fps) { act?.let { applyWindowFrameRate(it, fps, true) } }
-              LaunchedEffect(c) {
-                  val am = c.getSystemService(Context.AUDIO_SERVICE) as? AudioManager
-                  while (true) {
-                      if (!VnFpsPref.hasDirectPlayerIsPlaying && am != null) {
-                          val playingNow = if (Build.VERSION.SDK_INT >= 26) {
-                              val states = am.activePlaybackConfigurations.mapNotNull { cfg ->
-                                  runCatching {
-                                      cfg.javaClass.getMethod("getPlayerState").invoke(cfg) as? Int
-                                  }.getOrNull()
-                              }
-                              if (states.isNotEmpty()) {
-                                  states.any { it == 2 }
-                              } else {
-                                  am.isMusicActive
-                              }
-                          } else {
-                              am.isMusicActive
-                          }
-                          if (VnFpsPref.isPlaybackPlaying != playingNow) {
-                              VnFpsPref.isPlaybackPlaying = playingNow
-                          }
-                      }
-                      delay(150L)
-                  }
-              }
-              DisposableEffect(act) {
-                  val a = act ?: return@DisposableEffect onDispose {}
-                  val cb = object : Application.ActivityLifecycleCallbacks {
-                      override fun onActivityCreated(x: Activity, b: Bundle?) {}
-                      override fun onActivityStarted(x: Activity) { if (x === a) applyWindowFrameRate(a, VnFpsPref.targetFps, true) }
-                      override fun onActivityResumed(x: Activity) {
-                          if (x === a) {
-                              applyWindowFrameRate(a, VnFpsPref.targetFps, true)
-                              VnFpsPref.setSystemBarsHidden(a, VnFpsPref.appFullscreenEnabled, a.window?.decorView)
-                          }
-                      }
-                      override fun onActivityPaused(x: Activity) {}
-                      override fun onActivityStopped(x: Activity) {}
-                      override fun onActivitySaveInstanceState(x: Activity, o: Bundle) {}
-                      override fun onActivityDestroyed(x: Activity) {}
-                  }
-                  val fl = ViewTreeObserver.OnWindowFocusChangeListener { hasFocus ->
-                      if (hasFocus) {
-                          applyWindowFrameRate(a, VnFpsPref.targetFps, true)
-                          if (VnFpsPref.appFullscreenEnabled || VnFpsPref.lyricsBarsHidden) {
-                              VnFpsPref.setSystemBarsHidden(a, true, a.window?.decorView)
-                          }
-                      }
-                  }
-                  a.application.registerActivityLifecycleCallbacks(cb); a.window?.decorView?.viewTreeObserver?.addOnWindowFocusChangeListener(fl)
-                  onDispose { a.application.unregisterActivityLifecycleCallbacks(cb); a.window?.decorView?.viewTreeObserver?.removeOnWindowFocusChangeListener(fl) }
-              }
-              LaunchedEffect(act, fps) {
-                  val a = act ?: return@LaunchedEffect
-                  while (true) {
-                      delay(2500L)
-                      if ((fps != 0 && fps < 60) || (getSupportedRefreshRates(a).maxOrNull() ?: 60) < 55) continue
-                      var last = 0L; var slow = 0; var n = 0; val ch = Choreographer.getInstance()
-                      ch.postFrameCallback(object : Choreographer.FrameCallback {
-                          override fun doFrame(t: Long) { if (last != 0L) { if ((t - last) / 1_000_000f in 29f..41f) slow++; n++ }; last = t; if (n < 4) ch.postFrameCallback(this) }
-                      })
-                      delay(250L)
-                      if (n >= 3 && slow >= 3) applyWindowFrameRate(a, fps, true)
-                  }
-              }
-              VnFullscreenLyricsOverlay(fromImmersivePanel = false)
-              VnPlaybackMonitorDialog()
-              VnShuffleNotificationBanner()
-          }
-
-          @Composable
-          private fun VnSectionBlock(
-              sectionTitle: String,
-              modifier: Modifier = Modifier,
-              content: @Composable ColumnScope.() -> Unit
-          ) {
-              Column(
-                  modifier = modifier
-                      .fillMaxWidth()
-                      .padding(vertical = 8.dp)
-              ) {
-                  Text(
-                      text = sectionTitle,
-                      style = MaterialTheme.typography.labelMedium,
-                      fontWeight = FontWeight.SemiBold,
-                      letterSpacing = 0.8.sp,
-                      color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.78f),
-                      modifier = Modifier.padding(start = 6.dp, bottom = 8.dp)
-                  )
-                  Surface(
-                      modifier = Modifier.fillMaxWidth(),
-                      shape = RoundedCornerShape(22.dp),
-                      color = MaterialTheme.colorScheme.surfaceContainerHigh
-                  ) {
-                      Column(
-                          modifier = Modifier.fillMaxWidth(),
-                          content = content
-                      )
-                  }
-              }
-          }
-
-          @Composable
-          private fun VnCardDivider() {
-              HorizontalDivider(
-                  thickness = 0.5.dp,
-                  color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.16f),
-                  modifier = Modifier.padding(horizontal = 16.dp)
-              )
-          }
-
-          @Composable
-          private fun VnNativeSwitchRow(
-              title: String,
-              subtitle: String,
-              checked: Boolean,
-              onCheckedChange: (Boolean) -> Unit
-          ) {
-              Row(
-                  modifier = Modifier
-                      .fillMaxWidth()
-                      .clickable { onCheckedChange(!checked) }
-                      .padding(horizontal = 16.dp, vertical = 14.dp),
-                  verticalAlignment = Alignment.CenterVertically,
-                  horizontalArrangement = Arrangement.spacedBy(14.dp)
-              ) {
-                  Column(Modifier.weight(1f)) {
-                      Text(
-                          text = title,
-                          style = MaterialTheme.typography.bodyLarge,
-                          fontWeight = FontWeight.Medium,
-                          color = MaterialTheme.colorScheme.onSurface
-                      )
-                      Spacer(Modifier.height(3.dp))
-                      Text(
-                          text = subtitle,
-                          style = MaterialTheme.typography.bodySmall,
-                          lineHeight = 16.sp,
-                          color = MaterialTheme.colorScheme.onSurfaceVariant
-                      )
-                  }
-                  Switch(
-                      checked = checked,
-                      onCheckedChange = onCheckedChange
-                  )
-              }
-          }
-
-          @Composable
-          private fun VnOptionPill(
-              label: String,
-              selected: Boolean,
-              onClick: () -> Unit
-          ) {
-              val primary = MaterialTheme.colorScheme.primary
-              Surface(
-                  onClick = onClick,
-                  shape = RoundedCornerShape(12.dp),
-                  color = if (selected) primary.copy(alpha = 0.20f) else MaterialTheme.colorScheme.surfaceContainerHighest.copy(alpha = 0.65f)
-              ) {
-                  Text(
-                      text = label,
-                      style = MaterialTheme.typography.labelLarge,
-                      fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
-                      color = if (selected) primary else MaterialTheme.colorScheme.onSurfaceVariant,
-                      modifier = Modifier.padding(horizontal = 13.dp, vertical = 7.dp)
-                  )
-              }
-          }
-
-          @Composable
-          private fun VnColorSwatchRow(
-              selectedArgb: Long,
-              onSelect: (Long) -> Unit
-          ) {
-              Row(
-                  modifier = Modifier
-                      .fillMaxWidth()
-                      .horizontalScroll(rememberScrollState()),
-                  verticalAlignment = Alignment.CenterVertically,
-                  horizontalArrangement = Arrangement.spacedBy(10.dp)
-              ) {
-                  VnFpsPref.extraColorPalette.forEach { (_, argb) ->
-                      val sel = selectedArgb == argb
-                      if (argb == 0L) {
-                          VnOptionPill(
-                              label = "Αυτόματο",
-                              selected = sel,
-                              onClick = { onSelect(0L) }
-                          )
-                      } else {
-                          Box(
-                              modifier = Modifier
-                                  .size(34.dp)
-                                  .clip(CircleShape)
-                                  .background(Color(argb))
-                                  .border(
-                                      width = if (sel) 2.5.dp else 0.dp,
-                                      color = if (sel) Color.White else Color.Transparent,
-                                      shape = CircleShape
-                                  )
-                                  .clickable { onSelect(argb) },
-                              contentAlignment = Alignment.Center
-                          ) {
-                              if (sel) {
-                                  Icon(
-                                      imageVector = Icons.Rounded.Check,
-                                      contentDescription = null,
-                                      tint = Color.White,
-                                      modifier = Modifier.size(16.dp)
-                                  )
-                              }
-                          }
-                      }
-                  }
-              }
-          }
-
-          @Composable
-          fun VnAppearanceSettingsCard(modifier: Modifier = Modifier) {
-              val c = LocalContext.current
-              VnFpsPref.ensureInit(c)
-              val rates = remember(c) { c.findActivity()?.let(::getSupportedRefreshRates).orEmpty() }
-
-              VnSectionBlock(sectionTitle = "VNERA · ΕΜΦΑΝΙΣΗ", modifier = modifier) {
-                  if (VnFpsPref.PLAYER_FOCUS_AVAILABLE) {
-                      VnNativeSwitchRow(
-                          title = "Καθαρή προβολή player",
-                          subtitle = "Πάτησε το εξώφυλλο για να δεις μόνο το εξώφυλλο, τον τίτλο, την πρόοδο και τον τρέχοντα στίχο",
-                          checked = VnFpsPref.playerFocusEnabled,
-                          onCheckedChange = { VnFpsPref.updatePlayerFocusEnabled(c, it) }
-                      )
-                      if (VnFpsPref.playerFocusEnabled) {
-                          VnCardDivider()
-                          VnNativeSwitchRow(
-                              title = "Εμφάνιση Canvas",
-                              subtitle = "Παίζει το Canvas στο εξώφυλλο της καθαρής προβολής όταν είναι διαθέσιμο.",
-                              checked = VnFpsPref.playerFocusCanvas,
-                              onCheckedChange = { VnFpsPref.updatePlayerFocusCanvas(c, it) }
-                          )
-                      }
-                      VnCardDivider()
-                      VnNativeSwitchRow(
-                          title = "Εμφάνισε το κουμπί Videoclip μόνο στην Καθαρή προβολή",
-                          subtitle = "Το κουμπί εμφανίζεται αφού ανοίξεις την Καθαρή προβολή, όταν υπάρχει διαθέσιμο βίντεο.",
-                          checked = VnFpsPref.clipButtonFocusOnly,
-                          onCheckedChange = { VnFpsPref.updateClipButtonFocusOnly(c, it) }
-                      )
-                      VnCardDivider()
-                  }
-
-                  if (VnFpsPref.HOME_APPEARANCE_AVAILABLE) {
-                      VnNativeSwitchRow(
-                          title = "Χρώμα φόντου Αρχικής",
-                          subtitle = "Δείχνει το χρώμα σου όταν το Canvas ή το εξώφυλλο δεν είναι ενεργό ή διαθέσιμο.",
-                          checked = VnFpsPref.homeCustomBackground,
-                          onCheckedChange = { VnFpsPref.updateHomeCustomBackground(c, it) }
-                      )
-                      VnCardDivider()
-                      VnNativeSwitchRow(
-                          title = "Canvas ή εξώφυλλο στην Αρχική",
-                          subtitle = "Δείχνει το Canvas του τραγουδιού στο φόντο της Αρχικής και το παγώνει στην παύση. Αν δεν υπάρχει Canvas, δείχνει το εξώφυλλο.",
-                          checked = VnFpsPref.homeBackgroundArtwork,
-                          onCheckedChange = { VnFpsPref.updateHomeBackgroundArtwork(c, it) }
-                      )
-                      if (VnFpsPref.homeCustomBackground || VnFpsPref.homeBackgroundArtwork) {
-                          Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp)) {
-                              if (VnFpsPref.homeCustomBackground) {
-                                  VnColorSwatchRow(
-                                      selectedArgb = VnFpsPref.homeBackgroundColor,
-                                      onSelect = { VnFpsPref.updateHomeBackgroundColor(c, it) }
-                                  )
-                                  Spacer(Modifier.height(12.dp))
-                              }
-                              var opacity by remember(VnFpsPref.homeBackgroundOpacity) {
-                                  mutableFloatStateOf(VnFpsPref.homeBackgroundOpacity)
-                              }
-                              Text(
-                                  text = "Αδιαφάνεια φόντου · ${(opacity * 100).roundToInt()}%",
-                                  style = MaterialTheme.typography.bodyMedium
-                              )
-                              Slider(
-                                  value = opacity,
-                                  onValueChange = { opacity = it },
-                                  onValueChangeFinished = { VnFpsPref.updateHomeBackgroundOpacity(c, opacity) },
-                                  modifier = Modifier.fillMaxWidth()
-                              )
-                          }
-                      }
-                      VnCardDivider()
-                      VnNativeSwitchRow(
-                          title = "Εικονίδιο χειροκίνητης προσθήκης",
-                          subtitle = "Σημάδι πριν από τον τίτλο στα τραγούδια που πρόσθεσες στην ουρά",
-                          checked = VnFpsPref.manualQueueBadge,
-                          onCheckedChange = { VnFpsPref.updateManualQueueBadge(c, it) }
-                      )
-                      VnCardDivider()
-                  }
-
-                  if (VnFpsPref.PLAYER_DURATION_SETTING_AVAILABLE) {
-                      VnNativeSwitchRow(
-                          title = "Συνολική διάρκεια τραγουδιού",
-                          subtitle = "Δείχνει τη συνολική διάρκεια δεξιά στη μπάρα. Πάτησε τον χρόνο για εναλλαγή.",
-                          checked = VnFpsPref.playerShowTotalDuration,
-                          onCheckedChange = { VnFpsPref.updatePlayerShowTotalDuration(c, it) }
-                      )
-                      VnCardDivider()
-                  }
-
-                  if (VnFpsPref.QUEUE_VISIBILITY_SETTINGS_AVAILABLE) {
-                      VnNativeSwitchRow(
-                          title = "Απόκρυψη πηγών προτάσεων",
-                          subtitle = "Κρύβει από την ουρά τη σειρά Spotify, YT Music και Both",
-                          checked = !VnFpsPref.queueProvidersVisible,
-                          onCheckedChange = { hide -> VnFpsPref.updateQueueProvidersVisible(c, !hide) }
-                      )
-                      VnCardDivider()
-                      VnNativeSwitchRow(
-                          title = "Απόκρυψη φίλτρων διάθεσης",
-                          subtitle = "Κρύβει από την ουρά τη σειρά Similar, Familiar, Chill και τα υπόλοιπα φίλτρα",
-                          checked = !VnFpsPref.queueMoodsVisible,
-                          onCheckedChange = { hide -> VnFpsPref.updateQueueMoodsVisible(c, !hide) }
-                      )
-                      VnCardDivider()
-                  }
-
-                  VnNativeSwitchRow(
-                      title = "Κρατά σε πλήρη οθόνη",
-                      subtitle = "Κρατά την οθόνη Σε fullscreen για καλύτερη αναδιάταξη εφαρμογής",
-                      checked = VnFpsPref.appFullscreenEnabled,
-                      onCheckedChange = { VnFpsPref.updateAppFullscreen(c, it) }
-                  )
-
-                  VnCardDivider()
-
-                  Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 14.dp)) {
-                      Text(
-                          text = "Χρώμα Εμφάνισης",
-                          style = MaterialTheme.typography.bodyLarge,
-                          fontWeight = FontWeight.Medium,
-                          color = MaterialTheme.colorScheme.onSurface
-                      )
-                      Spacer(Modifier.height(3.dp))
-                      Text(
-                          text = "Επιλογή βασικού χρώματος έμφασης της εφαρμογής",
-                          style = MaterialTheme.typography.bodySmall,
-                          color = MaterialTheme.colorScheme.onSurfaceVariant
-                      )
-                      Spacer(Modifier.height(10.dp))
-                      VnColorSwatchRow(
-                          selectedArgb = VnFpsPref.customAccentColorArgb,
-                          onSelect = { VnFpsPref.updateCustomColor(c, it) }
-                      )
-                  }
-
-                  VnCardDivider()
-
-                  Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 14.dp)) {
-                      Text(
-                          text = "Ρυθμός Ανανέωσης Οθόνης",
-                          style = MaterialTheme.typography.bodyLarge,
-                          fontWeight = FontWeight.Medium,
-                          color = MaterialTheme.colorScheme.onSurface
-                      )
-                      Spacer(Modifier.height(3.dp))
-                      Text(
-                          text = if (rates.isNotEmpty()) "Υποστηριζόμενα: ${rates.joinToString(" / ")} Hz · εμφανίζονται μόνο διαθέσιμες επιλογές" else "Προεπιλογή μέγιστου ρυθμού ανανέωσης",
-                          style = MaterialTheme.typography.bodySmall,
-                          color = MaterialTheme.colorScheme.onSurfaceVariant
-                      )
-                      Spacer(Modifier.height(10.dp))
-                      Row(
-                          modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
-                          horizontalArrangement = Arrangement.spacedBy(8.dp)
-                      ) {
-                          (listOf(0) + rates.filter { it in listOf(30, 60, 90, 120) }.distinct()).forEach { f ->
-                              VnOptionPill(
-                                  label = if (f == 0) "Auto" else "$f FPS",
-                                  selected = VnFpsPref.targetFps == f,
-                                  onClick = { VnFpsPref.update(c, f) }
-                              )
-                          }
-                      }
-                  }
-
-                  VnCardDivider()
-
-                  VnNativeSwitchRow(
-                      title = "Κίνηση Στοιχείων",
-                      subtitle = "Απαλή δυναμική κίνηση στα στοιχεία του Player και της διεπαφής",
-                      checked = VnFpsPref.elementAnimEnabled,
-                      onCheckedChange = { VnFpsPref.updateElementAnim(c, it) }
-                  )
-
-                  if (VnFpsPref.elementAnimEnabled) {
-                      Row(
-                          modifier = Modifier
-                              .fillMaxWidth()
-                              .horizontalScroll(rememberScrollState())
-                              .padding(start = 16.dp, end = 16.dp, bottom = 14.dp),
-                          horizontalArrangement = Arrangement.spacedBy(8.dp)
-                      ) {
-                          listOf(1 to "Αιώρηση", 2 to "Κύμα", 3 to "3D Κλίση").forEach { (m, lbl) ->
-                              VnOptionPill(
-                                  label = lbl,
-                                  selected = VnFpsPref.elementAnimMode == m,
-                                  onClick = { VnFpsPref.updateElementAnim(c, true, m) }
-                              )
-                          }
-                      }
-
-                      VnCardDivider()
-
-                      VnNativeSwitchRow(
-                          title = "Παύση κίνησης στην παύση μουσικής",
-                          subtitle = "Σταματάει την κίνηση όταν η μουσική είναι σε παύση και συνεχίζει στο resume",
-                          checked = VnFpsPref.elementAnimPauseOnPause,
-                          onCheckedChange = { VnFpsPref.updateElementAnimPauseOnPause(c, it) }
-                      )
-                  }
-              }
-          }
-
-          @Composable
-          fun VnPlaybackSettingsCard(modifier: Modifier = Modifier) {
-              val c = LocalContext.current
-              VnFpsPref.ensureInit(c)
-              VnSectionBlock(sectionTitle = "VNERA · ΑΝΑΠΑΡΑΓΩΓΗ", modifier = modifier) {
-                  if (VnFpsPref.PLAYER_VOLUME_HOLD_MUTE_AVAILABLE) VnNativeSwitchRow(
-                      title = "Σίγαση με παρατεταμένο πάτημα",
-                      subtitle = "Κράτα πατημένο το − στον Immersive player για σίγαση. Κράτησέ το ξανά ή πάτησε + για επαναφορά της έντασης.",
-                      checked = VnFpsPref.playerVolumeHoldMuteEnabled,
-                      onCheckedChange = { VnFpsPref.updatePlayerVolumeHoldMute(c, it) }
-                  )
-                  VnNativeSwitchRow(
-                      title = "Διατήρηση Τυχαίας Σειράς",
-                      subtitle = "Επαναφέρει αυτόματα τη Τυχαία Σειρά αν την κλείσει μόνος του ο player, χωρίς να επεμβαίνει όταν την κλείνεις εσύ",
-                      checked = VnFpsPref.keepShuffleEnabled,
-                      onCheckedChange = { VnFpsPref.updateKeepShuffle(c, it) }
-                  )
-              }
-          }
-
-          @Composable
-          fun VnLyricsSettingsCard(modifier: Modifier = Modifier) {
-              val c = LocalContext.current
-              VnFpsPref.ensureInit(c)
-              val playerScalePresets = listOf(0.60f, 0.70f, 0.80f, 0.90f, 1.00f, 1.10f, 1.20f, 1.30f, 1.40f, 1.50f, 1.60f)
-              val panelScalePresets = listOf(0.70f, 0.85f, 1.00f, 1.20f, 1.40f, 1.70f)
-              val savedOffsetsCount = VnFpsPref.savedLyricOffsetsCount
-
-              VnSectionBlock(sectionTitle = "VNERA · ΣΤΙΧΟΙ", modifier = modifier) {
-                  VnNativeSwitchRow(
-                      title = "Κουμπιά Χρονισμού Στίχων (-0.2s / +0.2s)",
-                      subtitle = "Εμφάνιση των κουμπιών ρύθμισης χρονισμού κάτω από το κουμπί πλήρους οθόνης",
-                      checked = VnFpsPref.lyricsOffsetControlsEnabled,
-                      onCheckedChange = { VnFpsPref.updateLyricsOffsetControls(c, it) }
-                  )
-
-                  VnCardDivider()
-
-                  VnNativeSwitchRow(
-                      title = "Προσαρμοσμένο Χρώμα Στίχων & Καραόκε",
-                      subtitle = "Οι ενεργοί στίχοι του Player και το καραόκε παίρνουν το χρώμα που επέλεξες",
-                      checked = VnFpsPref.lyricsBeautifulEnabled,
-                      onCheckedChange = { VnFpsPref.updateLyricsBeautiful(c, it) }
-                  )
-
-                  Column(Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, bottom = 14.dp)) {
-                      VnColorSwatchRow(
-                          selectedArgb = VnFpsPref.lyricsCustomColorArgb,
-                          onSelect = { VnFpsPref.updateLyricsCustomColor(c, it) }
-                      )
-                  }
-
-                  VnCardDivider()
-
-                  Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 14.dp)) {
-                      Text(
-                          text = "Χρώμα Background Καραόκε (Player)",
-                          style = MaterialTheme.typography.bodyLarge,
-                          fontWeight = FontWeight.Medium,
-                          color = MaterialTheme.colorScheme.onSurface
-                      )
-                      Spacer(Modifier.height(3.dp))
-                      Text(
-                          text = "Το χρώμα του κειμένου πριν φτάσει η λέξη στο καραόκε του προγράμματος αναπαραγωγής",
-                          style = MaterialTheme.typography.bodySmall,
-                          color = MaterialTheme.colorScheme.onSurfaceVariant
-                      )
-                      Spacer(Modifier.height(10.dp))
-                      VnColorSwatchRow(
-                          selectedArgb = VnFpsPref.playerKaraokeBgColorArgb,
-                          onSelect = { VnFpsPref.updatePlayerKaraokeBgColor(c, it) }
-                      )
-                  }
-
-                  VnCardDivider()
-
-                  Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 14.dp)) {
-                      Row(
-                          modifier = Modifier.fillMaxWidth(),
-                          verticalAlignment = Alignment.CenterVertically,
-                          horizontalArrangement = Arrangement.SpaceBetween
-                      ) {
-                          Text(
-                              text = "Μέγεθος Στίχων Player (60% - 160%)",
-                              style = MaterialTheme.typography.bodyLarge,
-                              fontWeight = FontWeight.Medium,
-                              color = MaterialTheme.colorScheme.onSurface
-                          )
-                          Text(
-                              text = "${(VnFpsPref.playerLyricsFontScale * 100).roundToInt()}%",
-                              style = MaterialTheme.typography.labelLarge,
-                              fontWeight = FontWeight.Bold,
-                              color = MaterialTheme.colorScheme.primary
-                          )
-                      }
-                      Spacer(Modifier.height(3.dp))
-                      Text(
-                          text = "Αλλάζει το μέγεθος ΜΟΝΟ στους στίχους μέσα στο πρόγραμμα αναπαραγωγής (δεν επηρεάζει το Fullscreen ούτε το Lyrics Panel)",
-                          style = MaterialTheme.typography.bodySmall,
-                          color = MaterialTheme.colorScheme.onSurfaceVariant
-                      )
-                      Spacer(Modifier.height(6.dp))
-                      Slider(
-                          value = VnFpsPref.playerLyricsFontScale,
-                          onValueChange = { VnFpsPref.updatePlayerLyricsFontScale(c, it) },
-                          valueRange = 0.60f..1.60f,
-                          steps = 19,
-                          modifier = Modifier.fillMaxWidth()
-                      )
-                      Spacer(Modifier.height(4.dp))
-                      Row(
-                          modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
-                          horizontalArrangement = Arrangement.spacedBy(8.dp),
-                          verticalAlignment = Alignment.CenterVertically
-                      ) {
-                          playerScalePresets.forEach { preset ->
-                              val isSelected = abs(VnFpsPref.playerLyricsFontScale - preset) < 0.025f
-                              VnOptionPill(
-                                  label = "${(preset * 100).roundToInt()}%",
-                                  selected = isSelected,
-                                  onClick = { VnFpsPref.updatePlayerLyricsFontScale(c, preset) }
-                              )
-                          }
-                      }
-                  }
-
-                  VnCardDivider()
-
-                  Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 14.dp)) {
-                      Text(
-                          text = "Μέγεθος Στίχων Πάνελ & Πλήρους Οθόνης",
-                          style = MaterialTheme.typography.bodyLarge,
-                          fontWeight = FontWeight.Medium,
-                          color = MaterialTheme.colorScheme.onSurface
-                      )
-                      Spacer(Modifier.height(3.dp))
-                      Text(
-                          text = "Κλίμακα γραμματοσειράς για την προβολή στίχων και την πλήρη οθόνη",
-                          style = MaterialTheme.typography.bodySmall,
-                          color = MaterialTheme.colorScheme.onSurfaceVariant
-                      )
-                      Spacer(Modifier.height(10.dp))
-                      Row(
-                          modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
-                          horizontalArrangement = Arrangement.spacedBy(8.dp),
-                          verticalAlignment = Alignment.CenterVertically
-                      ) {
-                          panelScalePresets.forEach { preset ->
-                              val isSelected = abs(VnFpsPref.lyricsFontScale - preset) < 0.03f
-                              VnOptionPill(
-                                  label = "${(preset * 100).roundToInt()}%",
-                                  selected = isSelected,
-                                  onClick = { VnFpsPref.updateLyricsFontScale(c, preset) }
-                              )
-                          }
-                      }
-                  }
-
-                  VnCardDivider()
-
-                  Row(
-                      modifier = Modifier
-                          .fillMaxWidth()
-                          .padding(horizontal = 16.dp, vertical = 14.dp),
-                      verticalAlignment = Alignment.CenterVertically,
-                      horizontalArrangement = Arrangement.spacedBy(12.dp)
-                  ) {
-                      Column(Modifier.weight(1f)) {
-                          Text(
-                              text = "Χρονισμός Στίχων ανά Τραγούδι",
-                              style = MaterialTheme.typography.bodyLarge,
-                              fontWeight = FontWeight.Medium,
-                              color = MaterialTheme.colorScheme.onSurface
-                          )
-                          Spacer(Modifier.height(3.dp))
-                          Text(
-                              text = if (savedOffsetsCount > 0) "Αποθηκευμένα: $savedOffsetsCount τραγούδια · περιλαμβάνονται οικονομικά στο Import/Export" else "Ρύθμισε -0.2s / +0.2s πάνω στους στίχους · αποθηκεύεται αυτόματα ανά τραγούδι",
-                              style = MaterialTheme.typography.bodySmall,
-                              color = MaterialTheme.colorScheme.onSurfaceVariant
-                          )
-                      }
-                      if (savedOffsetsCount > 0) {
-                          VnOptionPill(
-                              label = "Επαναφορά",
-                              selected = false,
-                              onClick = { VnFpsPref.clearAllSavedLyricOffsets(c) }
-                          )
-                      }
-                  }
-              }
-          }
-
-          @Composable
-          fun VnFpsSelectorCard(
-              modifier: Modifier = Modifier,
-              includeLyrics: Boolean = true,
-              includeAppearance: Boolean = true,
-              includePlayback: Boolean = true
-          ) {
-              Column(modifier = modifier.fillMaxWidth()) {
-                  if (includeAppearance) VnAppearanceSettingsCard()
-                  if (includePlayback) VnPlaybackSettingsCard()
-                  if (includeLyrics) VnLyricsSettingsCard()
-              }
-          }
-
-          @Composable
-          fun VnCopyBackupExtensionsButton(modifier: Modifier = Modifier) {
-              val c = LocalContext.current
-              VnFpsPref.ensureInit(c)
-              var showRestoreDialog by remember { mutableStateOf(false) }
-              var restoreText by remember { mutableStateOf("") }
-
-              Surface(
-                  modifier = modifier
-                      .fillMaxWidth()
-                      .padding(vertical = 8.dp),
-                  shape = RoundedCornerShape(22.dp),
-                  color = MaterialTheme.colorScheme.surfaceContainerHigh
-              ) {
-                  Column(Modifier.fillMaxWidth()) {
-                      Row(
-                          modifier = Modifier
-                              .fillMaxWidth()
-                              .clickable { VnFpsPref.copyExtensionsToClipboard(c) }
-                              .padding(horizontal = 16.dp, vertical = 14.dp),
-                          verticalAlignment = Alignment.CenterVertically
-                      ) {
-                          Column(Modifier.weight(1f)) {
-                              Text(
-                                  text = "Αντιγραφή Extensions",
-                                  style = MaterialTheme.typography.bodyLarge,
-                                  fontWeight = FontWeight.Medium,
-                                  color = MaterialTheme.colorScheme.onSurface
-                              )
-                              Spacer(Modifier.height(3.dp))
-                              Text(
-                                  text = "Αντιγράφει μόνο τα ονόματα και τα links των extensions",
-                                  style = MaterialTheme.typography.bodySmall,
-                                  color = MaterialTheme.colorScheme.onSurfaceVariant
-                              )
-                          }
-                      }
-
-                      VnCardDivider()
-
-                      Row(
-                          modifier = Modifier
-                              .fillMaxWidth()
-                              .clickable {
-                                  restoreText = VnFpsPref.getClipboardText(c)
-                                  showRestoreDialog = true
-                              }
-                              .padding(horizontal = 16.dp, vertical = 14.dp),
-                          verticalAlignment = Alignment.CenterVertically
-                      ) {
-                          Column(Modifier.weight(1f)) {
-                              Text(
-                                  text = "Επαναφορά Extensions",
-                                  style = MaterialTheme.typography.bodyLarge,
-                                  fontWeight = FontWeight.Medium,
-                                  color = MaterialTheme.colorScheme.primary
-                              )
-                              Spacer(Modifier.height(3.dp))
-                              Text(
-                                  text = "Επαναφέρει μόνο τις επεκτάσεις από το πρόχειρο χωρίς να αλλάζει τις ρυθμίσεις",
-                                  style = MaterialTheme.typography.bodySmall,
-                                  color = MaterialTheme.colorScheme.onSurfaceVariant
-                              )
-                          }
-                      }
-                  }
-              }
-
-              if (showRestoreDialog) {
-                  AlertDialog(
-                      onDismissRequest = { showRestoreDialog = false },
-                      title = {
-                          Text(
-                              text = "Επαναφορά Extensions",
-                              style = MaterialTheme.typography.titleMedium,
-                              fontWeight = FontWeight.Bold
-                          )
-                      },
-                      text = {
-                          Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                              Text(
-                                  text = "Επικόλλησε τα extensions (όνομα ή link ανά γραμμή). Οι ρυθμίσεις της εφαρμογής δεν θα τροποποιηθούν.",
-                                  style = MaterialTheme.typography.bodySmall,
-                                  color = MaterialTheme.colorScheme.onSurfaceVariant
-                              )
-                              OutlinedTextField(
-                                  value = restoreText,
-                                  onValueChange = { restoreText = it },
-                                  modifier = Modifier
-                                      .fillMaxWidth()
-                                      .heightIn(min = 120.dp, max = 220.dp),
-                                  placeholder = { Text("π.χ. Spotify - https://...") }
-                              )
-                          }
-                      },
-                      confirmButton = {
-                          TextButton(
-                              onClick = {
-                                  val count = VnFpsPref.restoreExtensionsOnly(c, restoreText)
-                                  showRestoreDialog = false
-                                  if (count > 0) {
-                                      Toast.makeText(c, "Επαναφέρθηκαν $count extensions (οι ρυθμίσεις διατηρήθηκαν)", Toast.LENGTH_SHORT).show()
-                                  } else {
-                                      Toast.makeText(c, "Δεν βρέθηκαν έγκυρα extensions για επαναφορά", Toast.LENGTH_SHORT).show()
-                                  }
-                              }
-                          ) {
-                              Text("Επαναφορά")
-                          }
-                      },
-                      dismissButton = {
-                          TextButton(onClick = { showRestoreDialog = false }) {
-                              Text("Ακύρωση")
-                          }
-                      }
-                  )
-              }
-          }
-          EOF
+          # This inline Kotlin source is compressed to fit GitHub's workflow size limit.
+          base64 --decode <<'VNERA_FRAME_RATE_GZIP' | gzip --decompress > app/src/main/java/com/music/spotui/ui/screens/VnFrameRateManager.kt
+          H4sIAAAAAAACA+29f3Mcx5Eg+j8+RXOevJ4Rhy0A/CGSEknjp4gVQMAYEFqf5UM0ZnqAFma6x9M9ACEKEbIl2ecIeSN8bx0Xu28v
+          dvfZ721cPMkKrpYny5LMiP0Ag++wn+RlZlV1V1VXdfcMIa3tNUPCzHRXZVVlZWVlZmVlDrz2kXfgO+2o7/ZHcdB240GUjAIX/ovb
+          Q98P45mZoD+IhonjhZ1hFHRcbzBwX9QftqMw8cMk/6LvdwLPXRh1gmjDC6GtoV4iivO1jgP/JP/0JOgc+Im7E3lxor175HrtJDgO
+          klPoCryJfXcRxnYfXvdyTT5Ky3hh0PeSIArdBfrmd3aDONgPegCoQiX2zV+KetFwIW4l8L1CrXY09HODMxXseh1/LaxYcHOUVCgZ
+          9wKEuesPk6Dt9XqnVesA+AqVutEo7LBaL1YpdODHyWjox9VK97zTaJRULfv2qbsOf9aDOCmeGalWfOgNiuYGZ3sYeD03AIKP3TX8
+          W7XwEJvxO+7Sod8+mrhSD15OWml11OuxVTxpzS1A9cJwGJ2UVrxagK3hKEyCfhE+gc0UvuwMvRO33QsGRYUO/KjvJ8NTd7Pbjf2k
+          sOjQGxwG7bi41SAcAJmFQJt+B/AX9XpVyg+iAHjgsLjooOcl3WjYd9cjWElLUdgNDkZDIr6JqiX+o6R6hWXg40UcLVdhF/hvUWls
+          HlhmGOHC6rSSYRAelJbfgT+t5LTnl5bcHwW9zqTgu4AVdxX+vOEHB4eF2BmFQVI8TydB2IlO3GWg8OigcsGtYTRAJunHlau8QT+g
+          4jEw2WGFalvRYDSoWq6wQ7ALqftsTgoArui5y/Cn5R1nnTMXGwz9rj/0wzZw8w18uwsDirbgqb1e4L6GC7KoQCsKD5AbFTQP/9Hw
+          QxBAYpeazTjfJnQcqk9SuTUadr22b62CMxVJY8TliEwi6+JRlPSCkHAMG1YAnMTt+FIvDO973ihsp5iIhgfuW7G8i77lHXtuELmr
+          QbZ+6BnU77FF66vgkUUfAoCZY6/nsFUdrsUMl2shFPDXT4dB27njMOIJkAlRuc2u89jper3Yd87k2jmsLjGprwzETLT/lt9OHIAw
+          iJEinMczDvzDLSdxsIGt7ZXV1t6DhY0VgFU7Dv2ht9cJYmBKp3tIWHFNq/D6yvf2dha2X1vZ2VvdamGlxBuCcLjXHRjLLmxt7a0+
+          XF9vLW2vrDzA8iDG7nXTAe35obff8zumuuvf215bau2tbWysbLfWdqmLPURdvBf0+/4wDo59CVQBiM3V1Rb0eGnzwc725npLAhTR
+          1rXXZqQUF3Vn6WFrZ3MDgKxvbiOE9ihOov6e127DVAAEkEX3ABf7RjQ8WNvYW3mwsLi+sox1/Z7fx1qpsFfUMFXe2FxeMdfsRx3f
+          Wm1r4WFrZW/zAftiBjDwRrG/h19g2vdBemdPTDC31he+t7iw9PrewvrK9g4hMq30w5GH4vteNASGugfLYpjkSALrr2zv7W6uP9xY
+          2bu/ub68t/FwZ2VvYXdhbR2xAxCJeqneYBgcw0Zk6IMBhugLtH0c9UZ9f+8w6nX2+qPEtyH3/iYAAApdWdheeLA0WS+oLicJxMhr
+          25sPH9DcHoJUtMeJAxFzQMJdrQxWBiQjMQKVwWBENgmkza2FpbWd75lgRQOvDdM1CbSF7Z03NrdfN0HrR0hKRcA2Fh48XFjf++7D
+          lYcIdPk1mrG+FwLZAO34I4QHeqaFZFY3AdnT0AmruLTwYHehJdFIN4Ip2mt74bEXF3V7aX1ta2/x4c4OrCEGavPBOiEUxeO9/VGS
+          wMph0KKwV4hPpUcSN1C6ZKFVXnf54fbCzhr0BfjZztqD16bBSOv+5ht7O5s7MBsCnNSL+DA62UtAAuztdbiErPeFzeHuWmttcW0d
+          yEt0ZrL5YVC2tjd315aBwTN4VLPGyGHAhbN47xiNAz2/VgptY3Nz2QCpH0UdDYpa+/WVlS3Ay8PVVVbtyPcHgIlRt9vzi1gzr7K3
+          vrn0+gosN0KkqNeL2kc+LDTzzrTQ2qG19XBr7y9brGLPixOo5YEmSGtrNNhDYaSs+spf7aw8aMEstixAQEpHRQQAmEBtrwAT24be
+          q3CGoIaBqNqRau/1QKcv2GYXVxYe7qzBdi9tsPu+B5IS7NIVdvqU7/G6nIkWb62cqF8HHr75OnCW1zIwnKKPvKEXHQF7OSgBxbux
+          CmLCXmtpYV2WOFDL2YtR2ivohBEA70UlOIq80soIg9VNhrjPMpEllkgjvyI2Fv5qr7WwC5NKEAVAgHVtdnaGKn1nNwLVE6TatPqx
+          N3QC0NBAPwre9jvKEs5KYymQ4ZaSR7cdrhDfg6IhyGFKZ7AcipBoB/JBsLzttA49oKctSV/ZDPVnS4deeOCLOilggowQmbQJ4qyz
+          f+rA3o4ktRYyQ9Nmtz7beCXtAJokRDXocCZErzBClCCI6jReCwg2B2tC8HweIMxewtWX2A4pGY6KAS16w/h+0On4obUfWg1JlRhU
+          qRXCpB8zhSVuUb0FtPf65TVTEX3LC/1e1VpRuALsZhiCJgP9Y+3edur1hnPlrvMQiLOhEJtahYx1hXUygmgr4wItkjoEREo/0h7m
+          WotBI+8wZY5qo3HFMKxarWGtso6KZ77Oq0j1rzKjy927db8/SMiIWm8YQTGMIqy1sOM/Mq+HK3PGurDe0ALBxlpQfba8NqPl0uqM
+          CS6mAiMz3QMflmquR+FBWnW9kU0W2wcWSNGqUNG8Yrjeg+cN061dCcAGqFzmIc+VV95C5WozpI/JFn1AVgTc1PETyKR4Pak8+9CL
+          l4Oh3064JSIWMGQ2L6YK21ggDW46XLHp3iU97D6oYRughT0PpFUUjZdIWC8es7wDyWBQWF8kWZ1AbYKkPh0gqT9lA6oApwXC9g7K
+          2stc1J4QO6iGLdHqyJbWdP1BSNryLFia1SFtMjVTgrUKwmnGItxr17uTwFsYJifR8Gi6QTJt87uoEyyirjkdFNIphOU43mVaxWQr
+          mUBsoFYyVXVUT1pMy5huVXEVZZ00lM1Jqa7ttQ/9zkqqF9j3wELhRWgGzyNKMeKfelNgq/B1piAsHkwNhwtXING1ULS3UfucO9st
+          7Mn6c8OJoUjQXhgMtoZB3xueVtljM5G9x0bCNvV4wxvA7gAiBhDJfS8+hN9cPmk6sOfdrWviwbpUdwkWazKZkN4eDUEHSHZQy2FQ
+          XvdPJ6ErGcAys2LvBIlxcZXBkIayUVHX4CB6DqyGoUektAVzmMDrOw5qzlAn5Su18S/OPzh///zD8ZfjJ+fvj5/VnCRyZtebTm0J
+          Jg5VO3rwaHV15frVW1ev05to6PXS56ur11+en8fnC/19fyg9v3VzFiBlbb0GO7D0emlu9mWsth70/fTxwsrKwiy1vwJyuydVmJ1d
+          unn9Kr7ZCMJEery4unBdbmbp1Avl10vL17BW6+g0fTp/a/HG6g18uh2dSmOZv/XyrdVVfA7SaHAQpS+url6fW1Ra2Q0iQGpa4OWl
+          a8us5jqQIIiyGSIWr968yV5teAcwp16G0tlrs6uLrBuxL6Hm2uzNObmxLR9YnfR+YfHWHI0p6B1LLS2tLt9cXlqnenxNdUehM/Tj
+          CMrBYuSKcr0h6cyP02aYOn3PhXE5j6FWMhqGTpA4Z2kJ/mw4Cpe8pH2IYltWXdAdgAFKW+p5cex2o+EDr+/Xa7L30AJ31dk5HPpe
+          p9ZQIOA/F3TrDT85jDr1Gl8I0Ple0GZmQEOFIDwGzllHFanhePE9Mbx85/DACzpxD3siIJoKB12nDoUvMb2rwZGDldtKOennGfZ7
+          c/gAynOWdKYyNpwMOs6qt9MJaBgMEhJS0z63DR127t12suapx7yXRb3mk+i1sbu5tuvZWVxT9NHFU5+9re213YWdFfvIvCFXeznv
+          /UtgH8CoIuDX9aF3AgMlpt2Qhhefhu3DYRSioaeu8fyGRlvaa7fd871hvZGbYmgEdH60G6H3CP7SCiGieCEX9inQLt4IksN67XGt
+          obdJ+LJSu9xqtP8WtIiWsk067RQtNKw1Ajw4hWrukX8a183lTg5Rb6oHiQt60wNaug1LJwTYI4AaoPsKFjYNX69wzLsRDRKYrfpR
+          05ltuO3IH7ZhmwHV/fre7Oxs02GfdlCI1SM3iB9EyQraDOoN5y/+AoDDCpot6rNhar9/9APo07G1ytlMtafqE/UXx6xOVDFQonPX
+          Zrg0jQNR2A2GMUkJd3JUipPr0nvBGXDV7gPnO5opQYM79PvRsV8X0BsFw7EIPvn+4ABzq8Eo8ihzaRq5UUbJtfh9I/AfIBZmLQM6
+          s7GYmHzOYATqSPug3NGmxhjMlPwFEaFjK4jT8XO2WavNlC79RiHfgj1xBbZz2GJxrR2jeXCmYDEt9rzwSF1MuFoHo4RVLyAKsYUD
+          MKzS88MD4HMN3B4ASq3m+Oigga+SiKFO6rp1EgZoT43laVf2M23zarPZAQQVT55Sibg33ykbrt8J5AJEsKyaPD/AzPl6sZxgZBBo
+          2FAecMiHbanSFN2X6pIM0zu17/DkvcbHRUQP5I7731pHEGjTSVAfyH7CHgQYTTdIAyETKmHDC5kmcYdB4OwdBg5KRtuvb/sH/qN6
+          7c0348u1BsiHTq3h9qITYOVe7NeZl5C7vbm508gDXqA+oKhAXy4ANCe/k0M/1JZaNpLchiH1RX135a5TeyGr+M4LUsmam3gg/s3N
+          afuTrR2AJb0y16UZU5cgVGNPOW7MFYm6sLc181pCGon4+QXRBzts6kiL6F7TmYRg8GyuJi+8ehvZq0Hubwjp3g/j0RD2d1hZAazZ
+          M4UeQv+EbWZ2UuY9Ej1RVyern2eeSiOwvI8fRMO+IGib1iyQXYGOUeaRQSYT1g/i5aBLgnCCfoeMB2WdzNGq0l7urTpAVCTk4gaE
+          YRnjZqnvVGYLxR0+b3lZN+sep+SG3UahYi0HS0OR3jNNKJlg951AoGDDLJYg2CrUZRuFrlLyxMky4ciO9CoYy615r/PWKE6WcmOU
+          1n3T6fi9xNuIb6NhS+6BtF7bMtGiEfbUsdCNQmNH6orM6+1dr9fDAxfcqk1HhaoUe4+P955lYd1j3PEG6BIg77BWc9QkmiwVNdkg
+          a9392y+IOjUb+eSWxZG2JnRBsxKG6NaR24cxoZm53oYtcPw346fjrxz8g6az83fHn5y/B98+G/9u/JQej5+e/2j86fmHzvn78OXJ
+          +FMo9fPxv44/rzU5wPWVB6/t3EdfqO2dhotOTxqaNM55lmN4u/B5JyVzde1cFvRURaGzrD7exoWo7FxAO9J1GcYD2Vhs+mJOR0QW
+          kO/ehet3qZTf6/hx8pwaXgFSGPzGRErsdFpfBsMoyjd0xgVyhF/Mt6pwql4lTmUhwlnDQrVzjEn3napk+nyKtjp1Bag37h5k7Vro
+          9Vp6+xNNQyl6L9ogZ0XXrIkcVY2vTJ9TFDE7j/4cGS+w34/Of0Ks+Qny7Gfjz53xE2DZz8a/ZQz7/IPxl+OPgWfjq/OfQoVn8OPz
+          8/fg8bPxJw6x9k/gxc/GX5Wzb2nm8FqVl7Dht/x2FHbiesRxz/Z5g75HOns6QcQShQFi1p2Na8rCioODEK1+cp27pOJf5jp+7Ypa
+          A69tHOLM1739rDcN5yVnbhbgN9hNwJ0IDYI5hY511mXjEpv+wxZg+1vxtzrutzox4Af71BTtINj0x7ccoTEZlGf0GF0dRv0tIoV4
+          YLCOy2SY+eGB0DJAgzb2WL0dgvZM+Ywj74En6i5GEWqF9fyNkaajHchb3PBkJ5asmNnRztSq+aIIoA4P4aVVbHJEEvDwbLWu3xQB
+          JKzLBpCcE5IRB9J1kRwGdD8kfQLS6yIgaUjix1zTuWoEovgjWXujXiTREWP2GdInpcgryNSw5aZHDiN5H6ECaPJ9gBwkk5uQCZb5
+          VkBRxyqMU7kXYIGVdxgqAGhw9M+BNXoQmWCaL7wY4el+RLkFYrzwoq4UsxeRgETeEPWCGy8AjDyLMvqf7cJ66NoaEG5F1pHnr8Hk
+          hp7zLjIBy1+DycEx+xeZgFmuUOirM+9tZAem3KDQATFh0h8Y68t3KHJjItcS8jYivRBAgO6fh5G7T5EDZHB9YgAzSUrzbbrDG04L
+          7IYcwGsjb9hxUfLKdj5WVuIIJl8nMXzZiG28kNFE+6BBDzc7L+XWiXwvQl0eFheqgq0tvZwhUOq88w5X03IdQVVwXWc9Bi+pXIct
+          lzFMfc+cnPKLOnePApYuujxJq9l9mRY0fugdXS+Fb7uuYWjmBmvmhtJM0YF7njJMxxsKWeQkV1mHsB7wxAPprEaRXy9JtzgKVbTk
+          MIhNelkZkHQmNaHRfube4zc6oMuTXwNxHsOixgJNZ890aGfpDlVpVDyyFmrQetZR0Wdj2Ri11QMsMSzrfl0AMvdFvXKDDLeyKSKn
+          rAZ2ksnrpYqlAS+wa57h9QH7vO1wdiKDK3AnV4bAbNe63zowGA48dxicK5sWtQ97NOiAHqPYc7uD1JarKCvw/JWcvjsYGdUXKJvq
+          uq84bbcbgKDAfajq6YkOFWDhJFaHXt/fxq4ErAt8A3XOeJ+zzi7I+pDSc35Pzoh1s3HBoltxQFYtH0ZdpHjx6nltn7lGUfQBDSUq
+          fzqMRr3O/YBUFA5M2nO0m0ggDphVuwwoqvGnsJL62bWnOvSjKbXUxI7d46E47rkd0PqHGFNFELw6B+tqg9osyBNgVzv98JUyxOpx
+          DBB4ilVLp1TNtbxnNk23evdyqm9RJyWBQekb3qy87ayzAyqruoyljN2yaNBY3t6XlUyVteGp6WCQBOIHiBNVgdb31T4UweKa6vyK
+          WXlHBOc18n7lRado+ohyiRdJmny/oXk/WHEgq/MKPiiog5mrWI0BVGeiseh2AoJQ3PktxXhQROs2M0MFKtciVxST95bBUPGcPLrY
+          9jEhq7YaRow82zw6yVxSeWgmQ8t0XVetMJW6vZS3zVTuuNmuM2HXbUafSZHOp30arD8vxWgmpgl6njM8Kd2PxduJV4TRoCWeTTg6
+          o70rBVY8yvsGO5gyRNgaRmb2aTGhUYWqI7BZ10ywyweiGeBM41jXnEjMdrvSMZSZ9AxgJ+k+t/uZBkDavH0EmcWQytvtgIZBVbAu
+          GhubZGTc4DgBiZmMlZPTmMmOaYRePJgNzdZZcRwGE+lEQzBZT3WYxR3/rsm4qvaePTP232aa5XWqDsNqt+VwKgxBNudO1n3NEDxV
+          1zUrcaVuv55ZbgtkvJJNw2j+9UOznZmplZq5F+PjbO7H/vDY7/AXm2F147HNOZpuQ2m4Ui3iIHAWljbYvnVjNFXT1fHK5uxsQtA5
+          oJWNVHWAZVWMc1KKnVL/1xnd3hajG6yF1uwYySHhrEDBT63kVcjOaliXiKyaQi0Z3CVdo6CflZTq0iMELK1eTcss+vbRKTa7Mhq3
+          nE+Qml5I4nnMmDtUQPFm6VQ9m6iAvYIjDQWBRSKP9bBDsVcUTHh6RKHK0vjEIN+QTQ09R+pUwnnRmcezCtlhxHmJPSs5JjEcwFQT
+          hwwHJnEV5eGbG67xuMZ2KlRt0PbDotzYVc89vqrxALGucFFTCKE78rUFc8Qg4EFZTCBTWT0k0B3nypzN3ydEJ6L0UhDWqcf5ezB3
+          smYq3EvJtxLEawchRpF7GOzAQgvr2KzUDGcO2rT3ohN0MMWo2JmPs3rEBc/5tSrnVWc+9dFS2BiCOsBzFwq2CxMiX8Cn693CtQxd
+          z2pNEWcNv4WRk/0Y/yv5G59/cP7u+KPzH2H58w/wgVbddd1aU20BKn55/pPxR9yj7TMC9wR+oQvcE+abfP6z8afj39Cbp1AWn6Ln
+          m3j2RAsUkH/2md4qcNOIwSMP6Y/Gv4dv1MUrs+48jekyfUmr5bDrBKFAnhm75DqMU9THO7p+LAjiv37/8pUf3Hvzzc7lN9904SN+
+          odZoTAgCqj2ea86f3cYv82d1/tm4NzWsq2ffstflzzJnJdn90xtgpoRslQy9E1yw2ZWgIGbrLqPmO/zUR6VqqCjWMYfhYjBo/QYy
+          DGDgPDatT/W+EJXtBr2Ezkcv5VaaWhrRIzpguB9kLsd9tudMFzbNLOrSnXSYpjNjG18TdUqvVErynuaIGR4QT0/7Tn7h2okUd8K1
+          3bPIefhnTtNuEm3wACoq9xUO9EytSK9o+BgMOa6zbgGJ0NQseWRTZ7RxKU8k+I9geZ0Or2r21hcTc312tsFqMIfdhaQ+a/ACNiA8
+          lKMunM1op7WMnnOeA0UbjZkeWEevZH6IC8m6D4jSu0n+BqZtsRyRVchM+OwQkKpH6VEaf1A6p/XasPDFeSfoShh7cOCFHXO4wby4
+          rh16Gs7KLQeN77xjPOVt2A9FVc8tJZZC2u17In6HzCryRfWAjLlqirt8GoOxEG9LGGVxgAdSU2JOdS21osGINetYRa8mQowUdrII
+          M0HcOgkG/k7EcM8q5M8CjFJRceAXsycQtRsNAb/stjts6PHA9VTkKp59eJ/pyChyyRRaP+pR2ikvCON6LcYx1egqn/KcZg3jeuCJ
+          v/LGp+EXVLF5G2Hjx4DGTG3nG/fxhA4z0p6frj9NRIYu9YZ+m90jCMKO8O+I+lsebgj1AX3cdtC7gD26BzPHiiEV0+VrXkoeEHTf
+          lIAEVwArzJ0X5ArYBhYo6IjLW5rRL0OnwUsNOgApL9my2YkY8PpJOpAm953BHrCxwqNDWl5G6wlO0UkWBcdw+xiDnmQw0Vp0krlp
+          KHAW8Q60u4s+E5sP3Nby63trD3acu3cc5QXo3MsrLXdLJ5oT10tAQNsfJbThyT+Z0ma6jkR5rtZCfst0CaToUcJP9Cfu0baNjBlq
+          eVI2d53ahLn0+rELmubmwx2Aure81kK9c2/p4Q4+oThAC+tvLHyvlad1NtcX3BjdrNlbWX5tpTXF6mLN0gV2kFb8ZBlneDVIYkZt
+          7HVcPzH6CbfTvC6AdwUS3XJgl5lEEYRxrMpjjD5z14jTKm6ckvyif+gdB1HWkA6eN7y4cn9hd21THDFuLzxora08QIff7dbe4vf2
+          Wm+sba3YmoP++HUVPAHdOR34Ul+EH6h1TuUR4IWnCUHq+5Fly1T2aW2po6U/ZQSGrZpCiHS7PomHPDD1HQ7EJsLoltcspPUdHZbS
+          TkdwUTrDgP5wdzwjkwxSBqld5IUBMxCS35hCTFkzl/Lj5c53RiaaVmRIa+qDaVguQ/Me8dZwk0yf3MkGXbUXrG6Tw8g4bWl3JEJJ
+          ogOQmzPgOSopJgoeHs0gu2r6RZEkyxqpeEPbCumSTmMy2LN8MExKiLRISRRe90/jvBVJ8xhVnmv+lMq7nEug6a3ukaeUUTzk1HZl
+          l7L8G/Inyz/W/LaUArrvVO6lyRfJVEjx+lGHY/atsQMxDrDAD0QpZ/G2yJfJOTQUFhHeAYWFxKm7Ushwrq28tx0YGwqpR7NKAeU8
+          UnmTP2kzEWR2bmN6a0CQ7YTEVF0yrJtglJQyXLKQo3GqNuldZVkv9FDj6eCtc4Nl+s6MHAoD2LDOE/7iL5QSwLeN6V3Ki0npV8yF
+          DYla8izrrVF4xHrXGu3HNJqYDrWG3qkSgNaU7K3p1Pb22AvJpFxLcxdiAUzLdxBFsCPQz24w9PdBWcTv6DbSZ6KmXP3E30cuS5UP
+          YU8ORn0GKOjhZ3R0mCQD/OY/ithZDf6gBMZXlW60hx5Z6X3vqA3NDE9ZJX41C3/gPYY4SCKCMOiNDgJ67HU6+D4DdRhgcptTVgXd
+          k/EbeUdQz5jRj+VbkR/EUXggg6FcO2kp+sWKSGnRMCAzQY19/2gPuscajTFDGf2SwPG0N3hihKWCPqAy+wnDjw/3YP/HHwk57SZs
+          DICM3mlCpxUZtHYUHQVUMUGDMKHaGyWHDJQPux9eO6G+enEMc9cR/cb7KmxYKkC6CkcjpEGAfBHyREPsmR7/Noj/MqVGDGBlXmGq
+          +MiMEP5pPnqUKuQf9QwxAnPWNIR2x8YgGnnDv1qPyKmGgqv0O5YfsLmRHsDsxNpv+Wfsx0Sq5h6TtSYe7SObMa1jkx1etqBAVQsu
+          zkrPOtRQuaPQZ42zm21bdOIX7b91W4q2iDGTBsmh8Kqf1RWBIyYxLSDnkVObKCERtThglsisxmisFP4FTeVp0NWGiskjxCOWMuEt
+          R5tGsxP2RQQlyVvDEPFBOCqKNqLFedWhGEL0US1hQkHSwR9ylEv3AQiVaNop7hxZyvgxLoawFMeld5352Ws3K9bHVmkCsXyBVS4L
+          cXnXmZufxW4TcaBx5GpRENriPpSaN9K5DnCuZx1MfN1zsu6Uxb8lhRU5zjHNTtAoLI1D9XsCL2w2GrbV4vf4AnEuO3ONCw6pq0wQ
+          60jxDH1js2HBxnElZGi0dCcNulrSqekvTPqP8OIjiIDkLoc9Vk3xEn7VSLMuMNAIb//BIpWupNqDMMXRaNj25fCqXq+nWk5CWK1k
+          rTSGtNUETymcLcqI2rVYdoPXLumm+8R3OJj8xoJBowr2TvMZAg/byu9FVw8+a4gxy8uWhqirFiqcTQ4hmIXw9U+b6oTi0xoJglGN
+          /zquKWXUjjUajanXbgHuz/IbRF3sIoyGKAKb8dp2ejSCzKDqaPfl0R4bBgVgcYufAGRQASS60U0Cs1cBJjltTQK0qwB1k2g5GqFD
+          dcMMn2+nEzQQV+h1y09effHuRFD9RCdR2qXrDevZBi1Q7i8C64k5Kkg8BIEFiRSPumEi5EajUkBHMQ5JKgBGDvyO+iwnOuAlDREQ
+          gFscZvuI4jKImS+hmwZ3NZB6TzUxFJXTTT1QOIcg3wIxblu8claOP2C4F7oyDIwp0HugNhu3lEYeghb5+8xpIwNz6nu3nZVHbdgr
+          QU/AO4+8q8pJMqWbXwg7WxiIwoIkzU9J3cs0z6QoSuTXWZSvoU5KWFRFJW8nnw7C4xhArxyohQKWVM2IvDyQbE8U4O5pgDJqMtQu
+          CmfOg4rLse40o03Vspk9pqiGwXyT94IR47UcNiiKklhlljQWE6SwyKWvsMqRdpkCYxub9CG1235f6rg6kUcUvrMQBtsNEQrW5esH
+          WGKhnA8bHPHWjuyNftR0BBjxCFhpwy6awp6WQeHpOgQE/FlSuyfVJgdyqTr9Lqnfleoz12QJAN+0EASwFfa6CFgsAeNIlKAJtBZ3
+          KCIYoo68sKGeOIvDBA0F8Vp0obE4nYORaNcq5HLRFgTUqZbURYnbiMsDa1ZL76LEr+121UQvybSZXpTY4vmUL9gQC+KbIZQ2KmwQ
+          XhYDPitVfSWo6sauU5JUUJInCuGLzBDFil5xP0ks0qmSyUUyUXrDYRlRygMC6QzHVBfGBaiemRfQWXcnqmcp8rA0EhUVyxYTOeM2
+          vta8Olp+DHNMJLEXNmYq6Oy4a8suCVxA8VUBRYGUHA6jE2et1/MPvN7C8GCEcSXS0vUaa4QLME7XC+jO+wuPfbfvx7F34OMW4Ltv
+          eccey2MWQ9Gej6nMzlC0Mh2aW+PykE1E6d59L+ygz8h6FA38IWU784KQ/cLZHERxsuzjEUSnbomKxZKfrAZhEB9y0xp/tuzHyTA6
+          xYNtfDD020MfQwFpInPTefm6HA0tn+QN0J5PW8Ewt0aI02IH5CW93O0Nu8SYVm/IEql0kaUdDTusAlRfwdSG7SQLh6d3RMo1ZjhP
+          Z+67HVgksMcfkJ+64VC9hqZr0s7QSE23MUAUws/v/wD/Pj6jMw9+x6Hjd71RL2GXNkIqfhgc0CkHSCbiJAmPnKSDliiOe0BwrBI6
+          2tNJEvNLIKBBnH6H8bMTKRhJNAQSY2dFXo9/5ZciZfhDfwBTr94oSQ79PjvGwbtmNLxBzA5vAjoP2yckUwlx4pMEfT8aJTX7USbz
+          c+AInfiMxXS4wqlQT1jJNv0SVHijThBVGKwKNUVgDnHiQIo1mqLFw/AvKsoEpjTQaRJ6mihyVaUjQ/JAxUd4FYy6F7EzQAz8w47E
+          Roz0yAE9eFs50WTnpxTKhR2mATl1PVbxwBuolAV15cMyOicNugErkMA3nlwxu4rjeuEpWvWkk53sMofhuIbFg4Y1uQJy9Wk9BGaZ
+          3U4ZDXuV0hshi0XnHfhIs+zgx7dr3246337z2/j3Cv65jX/e+bYhkdHDIdIVNGgGoCWSEo3KRIhGfCOPEPmJoIni1GAqaDTOPkat
+          BrOnHKD2hycTqDzdcb7tfhv2tMqAS3IqUXPGlEoMsvriUlaHX3AQRUXAuCzpEk3MFecFUaJWpXGRZwnf5MvnuiSKw4uJMiqpvGjb
+          7/nHHu73CQCqj0r50IjoxXrEe2nUU9JEopvA7ZdeYp7jppcxvS041h3J7ubHYey3518iK0SNCEN5PfSP4YXb9kA4ityTpGuFbHEl
+          Z8cL2n6JohjbTZXMnJaVWZhRU86mWUi6qh3FnM5ZnM2qyxrWMl2jg2r8Ol2NIfoeYPr7//XNuPbtV++++YM3Gz+4DG8a2T0ilnan
+          U8aQDHcZ4P+gwzgJO6bVqWrYg0HCXx5fP58VkLHDhMUfz7PGZtqEIS2OqAoITbMRaW6G0vE23nsSwNygSzXw6l7GQ0Hot96nYKmi
+          YZtllks+Q2Tcz5uF0nLZuXDW2fRkVxTjT0zKrdxMiqBEcsPV7brKnHJ6Zvo5w6nmFWBc7GIYqASD6k0mG9JYxe/j7HeqWr5Kh5XG
+          FZde0gNMc8dMLq9k7kDI+jIvIPGLPIHED3TnEN+5I5T4GfJPyjDFnHv2/Z7BQAmUqPUAoSKflt2RTvkDdoDDf/RBGOqC0sB/oqGX
+          f/UGR/ybEBv4zxH76MEaZj9JjjgErY4+o74/ACVKNJ3r7hDmexR2pL3+9TSHDj8U2OyyW4wogJjUZG7HyJR9jGQspeVb64odV93y
+          4JG80V+y7fSailuUw0oMxZ47SkzS4OggM8EI+9YA2DAgS8w4DCNbwnrRowNWBDpksfxgj6BYPhndEUW7ZSpMQ8E/vCr0HOGzlYpV
+          X9Nc6Rw2f824dBY06Sk/CepAaC8hrb2u5kAF3Z3CQd3j3avfvq13z5bV7KyQPqQ5Ic6Z9rn4aDndwlJYzbRyw3Kom4/gbMwNqzI0
+          jc2CWoKhEjBk6ULI7mGE9qSTgsoPe3TZIkysWw7djmGeaKbjFxKO8yrlYc+8CzJrfKiFUJUONqs4p7D0jzC3IrW6gZVLLpyyV6fi
+          7En8Do+eQ5AKe6i6Cz3q0KhHmdav0g+UMXFs6YbVMO1+NHojQKrLrNKyq0aR6bHiJUyDo+IEs3nUK/b9MHmv0VgM7ms5Q/5h0Ous
+          IRZRfJOxCX2ZflqLNWKruTrtTJmRnztZVDkLqOYTd5EuatO7q5W7rhkI2u9VB0oSOPEqdHY7qlbxbOb5S1TkLWb3MlkAPU7Fz0mm
+          gcFRTyDpejXZMWtx6qLRYNhhs4WtVMdSlkf1kmGWjifqL+vENz1DmbNMxfbtUEu9DiuOcnpny2rrPr/OiXNWWerp0k55bVDM+fXV
+          TBH0n5vF5jbLMjqbkIXY5zjlIyjBNJ5nojLCs4scscB0wUEuBTuIFSvTY2YoUh9+Hxc6pjOSXKyL0FbNWVH0INcBzlSkc/K4UYS1
+          PLfOzkXLa57NlLCnr4HmGDJ1TSqupECWrbFRTgWJhdZh0SxyRgdumhpp6kOchkYbSZrWtx3dcg5/UpM4nxRre5kNremMnt/5uUI8
+          EdmqWEp4vKB2nJyShgnO9xU4jArzYMzuhFYVUzTE42lJ8jY+MYncFGaOdI3QL1LpJb2WZFgTN1AfntXK5WszIfaeQ/0tI87e1MTZ
+          M+JllFOq65dk6/ltJl/1qq1Z26ItIf/KUV4EARF2Y/etKAh3hNGh9mZYs2ZFbWO4hTYGnWBKZWbI19IPNG47ihOIuOykH7UxeGSb
+          NpavGwKTq+nEDG6EWjqxbBmI6HDCHsdt2s6ZWCH1tEO3bwOyi9PeXQRcPiHp61z4qGhwKrUaYdKH/cgbdixZrQLDTQsZyWUT2NCy
+          87KgbwKAjVJSRolYkY4KKmeu/5fzH40/5gmQMS1yunnGzvhTTJzs4OPz9+ErZlB+cv4TCgb5vKnr620iJm4SGB4HwA84Ul28gb+4
+          ubC9vNda2d5dW1ppOF7spPjnIWQaGM1lC3iHNzzFd3X8s+wlnhv6J1s9WPw01trug5Wh52TYrjUJuY3inNG/kMYsZ41+4XE2JRhS
+          7kxGGEXhfOacv3v+o/MPz3+KkS4xh/REqaIBK+lIWXfklZ3a3czbJtFcn9JhPSd2s+XXdwcZku9R4BuASgH+7nHPwZ2I9RQeZBZU
+          bXs4w5qbw2XmI1NPz+h4jFqQxnwrSyN/nrVwMJI9i/AiSPHqU84sqfpkB5ezCjRKtdgRYQsLhBPcgqzyhrouiw5lhShSgdcVB+vR
+          RRIW1TNI0oPBPOTnOi1RJSYJbUYUz1gOIauzy/SoEdj7Qq8nt6jSQ98fHvgdHoIxrVXAWC0ZVzM4leOUl+2aGcjCurbUrtbqwg9T
+          3/XkWUE2xrkQ8CFcj8fhAtaT7snVQWPCVPUUvJx9cJ8+mmN8iaekGNid/SA65C8uoxuu2x/FQduNB1EyClz4j0Xgid3dcHUQo0+o
+          y2MbSM1uxLlwneuNsj5iqkV+FdzQw6+9gwX94xH2bjvM0YUjM/sBtMWWLg/SS1dGWB1OUzworsA1fmUDwW8XjeeUGpakyMPE6atH
+          HtbcSaROWKIZZ7DIcM8DwM7IXqmsoL17yG5Z9P1cP8kJEPcVzP6j9Y0H4WItX6KSwLFaA78ddAMW+JQ99HqDQw9vMM+6N653pxmX
+          N8WossEshGGEoTw6FbCvlZWGeujFhIbWwAvlSNAx/G4lpz2MTkhGEdwU0I09j5GzFFjHT0gmymYOz/fkFuStb4qm2E4kvVQnQTiD
+          6fufwIyUEaB8qtxEny91eJXmbSHs0NAIOnNe1amRreiYhQfW5068zQIc6yVmLmhxYQHbkL6D96Mj8kCuPjydPi9gnGYyFkFXw6wr
+          WsG6THMZkTclAmHdInywr80c9WCvNIRxP+h01rdZopmWz3QD6gvjQQ3ObqSlx7ORsiQf2awZ86hIrAmjA+UqGTObZpVYcc1XVGqf
+          srGQ12X6LEvmm7WYFsueSVl/RF8wwBBMwWDA1TK1anG5XLjY2Uerqy8vXVteXV2XVi+fcoZaluYlnYP7Hkdehn0R1DgXRkvHei4R
+          DXD7kplhI5uZka00x+FavBz0N4drIePxUhYYtuWoLml0qtbObTOcu+Eu787OdQ2+Z3SsLIpBqZfnu/l4OyT0eo+WDlFo9R5tdqEK
+          5S4H9RCFAvyy3xPBual0ELLSQVhSmrfFwFNHrwMbBjZdZ4+uMFgN6t3sza6Zm9BMtfx2FHZQwyRkRcPgIAgxgSP9blpZh2FlpaEk
+          c6sa8boetb3ebrjGH62FqBJRF4RMpOyOLNnhgRz9k8OiXF6COKwJfBh9pN4uGURlL5QJuhwoymmD0zqbeMT6zetdOd8NEZTAoExX
+          KXWIl/IskkekqCTtrC8DcKmvaRFrH/T911yD0aLaYBObu9ltNDJVJE8uuXljaJuRmxJkcwG7zh8JdSkQ0+29mB9mxCL3BT2NNEgG
+          WlWoRRPSNCp6VRBREekwolHokhvE+D1vaRfGKFRmHivqNww9LmY0TX0GcgvqwnFyswgnt+YtOMmcm6KYohIXyh2ZEBDCLptKr4yo
+          90/FY0ZRcQulpkxc4oHR8ZQCjTHUoNrPOXe228hkJQYtiEIcOq6hE8y20OGpdDeCXi9ALWP+xiyg24uZkWcVU5WMklYPg0ev0FMJ
+          JDk6o4/hcbh3xBbAHpvxPXaZiwth0jQYhlqRk5AIycYf49fbDgqK9PQiWEkK7D89O+EzRUiemRH+xSxHG9pq2YvU5wB/5fVBeQVm
+          Vfk3RqdawHKeRbhwC1GcQLKGmwbXjnTKNGybyhYrEellOy0D1pmGg/3hKD6Ug3Hrc4QqsqzSaecCnFdWYh2Gla5FPO+ngApkG/z3
+          /IKN1bAtjyhXe75rOsO30ArD7R1nET/dQ2C7b+P5ce+1odcJMGo7dy2RW2xmWGg0GnkVhTdgZj8lCitdyPrG1OgL50WaWWk6k1IQ
+          4yiM1gpSM9I5vaQ2Cd2dsE1kUxahQqkkTloaFawteRuSPJ7GzB8174bxydZoGdf5Ix4sPHORTIiII9QgFXChC1CtdO5DddyHYSxo
+          SBZa+bj3MROLecER8xoM/LCTkkpDNlRhhgjvYOgNDjlWMy8ir8PsboIyMVgOO2WkbwBSyROlTk4GZuiFBzlvJJbAiRgGvacGciUo
+          gyWUYmsid1GINqtOi4HBcvl8fVi52m4mrRjLfSqoMdgJKOxvyUZ0sRtSJX/gyhuU3YNORWf6wyDipFHdptrLBB4NwXG0202ZU11b
+          56LCIHVXmK0skUsqanRtqzeWghW6L6PwA5ukaAfD8CmkRBXalOFnbcDbJltIOzOCIGFUj+eZzUaBjlqZoEQfi4dfFPsn5U8Z6Cbn
+          JpxLsR/IqHI3+Q2i0i4X2PHQn+lp0FGup6GPH2U+kyo5WQq/mYZsckc3N5RihBuMLLdkzCAfNFcEblxGH4DkVIDhP3PiT8wzOuv8
+          Rcv5XJQoOgXTydoc+n2/v+8P61JXeMJqeaL5m3onrSiVdzuiXldKPS0XyJ6/yGFLYi3DcYDaPGFA5IvLuJBdShTH2LEkq6Y1xCjT
+          MsrgmcQlH16wWa83ioiGoXvLC/0eDYhRTQnB/GHQS89OKXoG9T9pSqGzjm+AVF73/UEuR5MlsWApZXAZV56HNsZg0yODSXoOJiQR
+          IDFxVQ5eURqzjGysCc3WvVFIbkwEhmWfMqcB0zJlFbzWjv0mTZeFTyjCGWBmMjDabtPBCGn1uXk5itlz9M24p1eAxUhVByatCEzj
+          yIhuolmgmI37sT88Jo0cqWMHpneTP3I3Q55eLmqP4qVD3FgxvQXmSsfLLF5ML0wB2dN3qEnrBFZKV0a57DnoweQ7SDRyrI8YxIuC
+          QdcFsjLwUchwr8+qGTyL+ThZC6lUW4Kz6VBmJC0TzizcbRfYZNTuBYPFUZJEYb0fdVAsHt52Nvg3ICzxFVTIkAbNkqxm9iOWGlM6
+          s5aMHylsqolyGtkOJEjKlf1cWs0N9Fejbma5LtOSKDyB3rzGovW2ovCA7RhuGKGPN75jVylmMqdfr3201lFLc5a6w95lZTGkCpR8
+          DVVtUQir0WGIS6818CDCAinY6+ARBjSoVtofwQrjjttSr4J4UbzI4LMgxmSzo86qrr6A2QxfhP8olHN0SdCZDL/so/M3608asgfn
+          Bz3lW95xWtDMp7KZ0vdVnv7TSxKvfciabLEM28bFJ9fp+Pk6CrvUtiyJCNzRMGgK1DTZBDb5pDQzPDcFHnPZHzl6EQPZrMAvNtcy
+          rguytg6GPubwrNv6Ic3CgZ8s8zMwawpU8vb0vc4puT1nmVWJoNjMefE940JxGdVtY+2Mho69oEey7R1HGjA1cc9NF0hKYpIoAsA3
+          Q7UbUahQ89DBewt4FwDPEFMph4NCWac/SrBx6hmotpx3nGX1UQ/0O/f9oT8NCF2eEYNtiu7rc34pwwfsbJfSUuk47ig5qFIzlXiN
+          eU9TCHhTP99Mbt3I6oRurtoMKU07qd8pJpSStk0rOxDKoKDZJT9ZDYWQ/GQzrGvpja37LsVQBMgcNY9zeJIKs/zh9Xzn+0Ecb/s/
+          HPnEK1N4TS3YL0a7TVgwOAZqK31UH8VoBE8wLBi/NPJG0EkORS8wi48pk3O6W2XHaTmBzijyk0eRUnAxelQXWyPekehteI9awdt+
+          veFiuM+DIcbfqTNbMDCN9lGjKVSOhV5wEGLEYUw7Jr67S/BH5aRpn5CmWqNhF+9FdoPkvh8cHCbCzylXvKBnyDVGlFd2C4QldhMn
+          9I6DA+JBynObiYg6kwkwm7BJoJgdpXSbzmdj4nRH5kWZsuKcqMDvHlXydRD4k/Yf6GT7KHWrz2xgGQciV28zs1OXXFrFsLbysyQt
+          miLwZ9mK6GfymPjqvr0WdvxH9Vu3ZE+L+NAbYL+3kfz8zlI0BMG0hQ/rc1fdzkAqKux5DEuzj1ZuzN2Yuzk/KxXZp0i6aC+mLy3o
+          6hEAAjhNgXzddI2+hmp/YOGt4N1gJDE8q5mF6jltfDs6UTlFPy+BugNOnJndWsAD/o6coU1PXlbHSdTC3xYtvV1epneq1s1aw2vg
+          IMGJ+tkvPEdp+53F0/p1bNvKXdZguvOGecqfuQtkS9OBZWKXz5+LkgI0FJ00jWn9oO1lH1ZiMODYrY1/Mv5q/AwvJ46/HD9h+xGK
+          4bU8gIQdjfCJzL83TQHeB6rP3VBGmT8HoCsJ+fbYDanabkGfyHYEbeDEzgFam+ZDD+wSbP+Ys2sHYzi7yekgokOxU5c8g1p9mEgz
+          +DcE+1xNf7iLUa9jwrC0Qtw3DoPEN2DJeyTu/c1ZUHJWbo1kV2247LYFTLtYGbsQa6SmmPbyHYlT/VTjvBG/GUQcbNprRdrBLz+p
+          m4KVG7ijetNNYpXqixOUGurXbqgc45tjohJl6Yx0fnYqRrqE8b7DKXnpVZ2VXs2zUokdFjDT+2kpnZ2mrLicmc4XMlOUc6rwLKMY
+          IwQjEhstkVTIfFE3EMEt7Je9TvuIRBfZfOl13hrFyVJuEeB98svzs7O2IHHpNElzcj0/J9J2UDQpKnsyCHhmvi3z7stAmLGBb+u8
+          e9bIu8lxE5hlKsHOzVvLTcDn2dLB5ld9D71t+O1jZE+1JBz1aw17j6tvB5YtweSha65s3SoMJ+l/IKR+s4DUJT2HPJzFnsCS+2RM
+          PcfZrgkX5gIszr7cLV1idZ4KA4Pmqo3bT96zNTn0caMzLMmq5+u2BXrtP3CBZsNjIbPZmJhve5xOUeNPfQFTApjyVVxItqUk+vKf
+          0kK/2D3tyh/Tnnblz3vaN7ynVVCIMhMTP5ziPszZ8/QMinUsOgFaXuvI4afTnEszksHnts0LKABqY24L2f0XSlJYcv+FhWTO+tVw
+          5rqMd8y5s9e69lsw8YCcujtefwCf2/iK8ZWbXfS5C7pdwCsi9uoN5TaNfPWlmza7h/3fY5mCJE/kArsX/2a0Mm1MpkeRWWASNer6
+          H44aNW9So5ART2GurWLgydOLavJhhlQiIPVFVqWiMSjfUm38d+Mvxk/Hn5y/N/58/CXFo4IHv8FIVOcfnP/YGT8b//b8w/FX48/O
+          f1zjuUs0k1JRDauRqdiEUnWDIy4JzGGd/N8fFwVp7fl/hRgQa7q46PdKi1q2MqL7PJrnkaYY9uavFdjKKvDBnWiwjfxbWGS+Fj7I
+          XhRanFJWiSujxBw9jT3Cw5VVz9YXjHsl7Exoe4AaUxsbbhYaG+x2uoqzmc0XB8QPTrrDqL8m0r+RT6LVt+KiHcxstkG7cVA69xkg
+          nUtWQSqfH4x6SSVQ3qkXR7LrfkGMLBBpVzoBLj07Rm/HiPYbUQU2nGgE/Ic7eGZukXRExSdAXgbKWRB3Rudd0ekh6+OdfCYN6gjI
+          cngWbeBSzDFt/obumKZdHMJO6rIQ+v0YIsBKnclnIDozOxbox7O2o1mOp+bMN3gyK2PbciKrk2ZKdsYYHUanK4lHWXxSq7uiCq/V
+          3MnoEtuYVSfnnCnTax+JpK8sh6qG/cbFa4nsSNhc5FgaR6sH3V5iEXOhezKtpd+boAYkwmtnMTUL5Y/bbfYjdh9FcGv9NoqQCldX
+          Z2/OLsyBVOhkj+Zenlucv6k8ml2cXZ671rDdlIDhgYo1ZDpr3MJ0m3XGNsmrDhOCYOJN7miFXomwZUa9njeI/Z0ovQNpn59MPMif
+          t5sLWg7hS5Vb0+FLymT5ynDTpSE5vps1YtPGrJCLTYEkGufdhsr8G2lIcT2J8KT7+g0S1fcj0ObQX+/l/CHi1Crjtn+APpj8IkWr
+          jSfqTGcjPymWnkjeRmPmYJMw5ylWId1bMLmztLPl/HdilT2lPIZdW9K7gC0Znd5UV0lr7TtQv1GpGXLfK8ET2xkZDQM4dB1F91Ur
+          skpxm+2qPQFHwe269/Zp2oKGWc1bKwXAsoftBnEAXUfPPhItm469AOsWE87MsxN7x35HGTerQ6B5NqeCxieAyHpRCFIuqEbXTJdd
+          FRacSf5m/puXJBXRvk3kAWxOWhfUHjNlbSFaTjA6remSCsqVQhDtBgfcjVG8dWVAywNY6W4SbT2qy65+wGdRhYb2q4t5GsVwTzoJ
+          FOPYsvMkbLwHQ7SjTGPVEWDJaTmTBYWBZ7bAusMAWMRHSwCUq6UBUIqvI9gsSjd1i9L8DTlqw1mpbSnuR1FyuJeA3sTkJNnEJG41
+          0SV1HLZZGDBcV8/eavfVy69oG6oW3scmHzzJzyw5DDK2XGhYoEH3aKLQTlCHyb+SUlXDedGpa6vmRTQ76Td4xa4z69663nUuO/VZ
+          dxa+vJhBmjFaMOIZo7VCfSzMXQKWdC8ML4UZo13I4hebPdV0ZoXVaBiYVU6gmuF3nGE74XrnPRGGQohXuuEiZC92Itm2UZeu4N3j
+          m1xqx9CEMnPpmVKuV6pUd6rd10sOAWGHUa+TsU5eE5nUtZtGNui126P+cnQSmtkg8SrBC2HR6jUfDirXS/sJTIDFOUnNBJrg25SH
+          ogR5YzmcbjsPCATbxwBrId4RivRcuhEIx0PYuij6YRTC6mUVMr/s2w7bBIE7UcpZFXCLnjVEIZvDM5VCvpGv6z6MUW0bjJI05ASD
+          5f4XfxiZL6BL5gpGyzsRwwsjbxEao92oDDIdrnuKAb4oEmI27XcdnJ7sN7CY7MdlR6qci8PcbZS2d1duD4hFau3hIG0Lvl6ZtKWS
+          wUtpfEy0EIFsxIgBbdyjPrIDQQv/ichDF5zL5fycUG2E6SU7pHVJsLOU3JcyybTthQw47qcn3rBjgbYo1LbKAFejIcGzRXlIlWz5
+          CoVMsDgCa8adbIHckWtbE6RJy+2OjbnZG4Ftu1vBoyQa+KHJYtc07m2TuJkolEQbsbxYDY72k2I9ZUt8pgsRD9wC0H6lMt6R7UyG
+          dWJNf2w4n5B+CgdaylyNNl0Uat1QYnN19oMkNr5374atw1G32/NfG8HyTKWgIfd8WfRgMx9ugODnHdBJuKqO8QRQ9+7Wce030sq9
+          qH3kdzbDfA35btF3diMUpHs+q4P6Dbsy2+F92gwVE3ZWXsRRpnCAUGUnOjjo+Vt+2NHN3gV1SMFrMSMHFz1TIdFete+FIw+V9ftA
+          uxWa8kZJtM2S1qyFqz3uicFqpVltOszWzrBdR/HQhP7UppPWi8KH6eg5zupcDO2dboayxm9Er7zy7C1mRQrGonCW3JzoS9w0abmD
+          ExKiaZbo6k02rjyobC4REP3K37pmz03cJqVX04kJ82tRZz3X17wxiCMZVIQjWh1Nk/XbGhrITmY5NfIwGvU62IwiMBzhMQnrghzi
+          wTLqDMjEo8qqNqowJcoUfxq2MX3RFqXCIcvZOu9LLo6GnabIDKPgSZ9aeYByI/aeRYIdEi2xC/2dzCgk5ZmSIv+ny0lTYRnnZthX
+          /Izyh1r2axmZ4co/FuvXtpwlu42Zl0p9nZmxyLF5wqmyePP0mV+XCi+pRuRVOI4Yg5jtqRa4ncrb5oVbnLtOQW4pN2TGwWyiLt1R
+          pxtkavk1iNoack1DrjZLFWfK0Eub1FaNc2mTYuSnpfNivvFaGG6tlBAqc/tpqKYsJFoxHRUg/2JX0qWKS2nCXdA4Y5MgoJDZ/0Gz
+          gLRx3LMMU6F32DxbOXyL3UU7GzaLcrXxL8/fxcyUlJnz4/Mf8VSeT53xZ8741+cfnP8U3n6CaTx/xfNRfuTUxx9DkS/o93tY9AmU
+          e//8Q/T9O39//KRRq3Ymy9H5IEqCbtDmZ9tC2s1yisQHJMTIOolrGI3p9Afq6jIDguNxQ3UEM6+bqzdn8/GglMY1ydx6Sd3S1FY0
+          GA3qmnXe5Ku2Ew2YD6l6ph6J08O1MBGqZ9OZm73ZKIiPQI1KTjiGe6/tUcyjfmix01L8sHFvkvvJ1pCdE5WVJU/CzVESo2XPWhzv
+          HOCB1Ep6XSe/Hu2udws8bD+dnwY99GDLi8XsbFWJdy3/I0RTux08yWg4l50YD1XXwuzWN+hgV4JEPgxLaz8KEl4ZxprVhh/56qU+
+          GzmPbDVAhvDOVsny9m2FLptV3TesFhTzBdD5WaNThnpfFhDY9/CE4xorbrnrUOD9fdNeTXiCq1ck6GmrTd+D8Ngfxj5Ho7Vxzc37
+          hvDyLpseyWm1JPDADf227NwcXaIpMG7ZL6PkLslTZuJ/s/Jpy32VyW6abPidYNQvhjT5fZKJp5Jn+rICsxNkC713h9lEHVLf2MXh
+          xvPPAvD450TzftQ5tcQimApVmyGn+wmRdTZxMBbZYojHq3hcvBGBniplPRJGw4UeLIIdCphW2WIo1VwEJFWrKNvZUOV93cdD2Vot
+          9xK1qR0ewc3yutWOKMTLlTnj63XhCVEztrxJl1CCA1ZCt+vRsOp5Y5uEKN3SpqFDei1ZK34I0jBsgNT1Oi3hLH3p0f4g5qltndlc
+          Dmw6aCIzAlSSszarWbHZ7qGlBGRX3MgVs3YYXAHZoNZ04Bv/Mn/tyn6QsG/8y9ytefy4dePo8G380vfQhYy+/dDDj07cqTV48gW8
+          60a+TXEd3XnO0GpyfXbW2HwviuMeyCYIo9vz2vjp8c8T75javiG6M3eDf7l2zZ2jz5vYn6J2r1naPQS+ghCuzs/SQK/fwA8Qu6gn
+          HnSgCOpVC9Q+8V+EEOJt3R7rNLUwN3+zEOS8FUEnDPP498Y1Nmo7pHfeIbrBUzc9FKgQdNn7O84tvNJ57fpsFlVcvAFsNHCM+Tcw
+          igZ2ld+H0/qcZnM0uKdIqbOIKO/i5Vz6dpmBl/xSms6tW7cazkvQAL9YPisvHDkHI+W2xqPTOk+jcnoPU1bDA85u7mprhqcpkZPX
+          3+PJ0bUk9umBc5bnAtEbo/Wm9v0f1LIfj89q6eGwjyWpQzqUkvTwIoPGKFxCdys1gYRyeAsj+MvW5gO89XJaj/P7Q33WGYVJACXd
+          nh8e4N1hSgQPqtsDPH4wizN1z40GCZERHkljC5u0XwB+oFMFQhBUExnVA+QCQZeiKgJ5Sm9Cr+/b3lFExRqS75kl/P69207aPXnq
+          8rvgJBnvtS0T4zduDvkth7o0kQ07PcO0DoCD12tNXJmv4J938A+mlp+8KwYCx0COtDfF9cx2DSS+5QXDV2U6bypUr5L90ImH6BSV
+          jkkUU7aLocOkpKJSdvJcDfDoipLQc/PAWtiN3I6XeMvBEFACMvzQ7+wN8MgAkIMMDuvEuABlvCClYMoAvlTcR/0e0sY9KaNJ18bb
+          ulSbFuULjzNz0Nb2ympr78HCxsoZB8em7zscZF7DlcchvMjQvEpjQJj+0A/b0HnWIg8m3AIFL3gk+twU0+VubC6v7G1tr+0u7KwA
+          6+71pLHUj0DnaJgGJBb8Ee7zR8Y9Xi966MU73gF368Dtg+7WIkECTYGyk5zid3yJnzzcBnvNrsjQ9sdcbGK2y9SPerdvi12mYXUM
+          AAKT+CRGmj6SNicOskYcVHkhGkaGyDLDwACKVK6M4x833MQ78te6jG7w7ibtXkgrPfQf4lSf0+KL/QQoHPqjRB2N0md4i26AEazx
+          i+8zW4MT9PmsNMyn4FWAjSTCBoqYDZqd6qApsM20iXzBGx44SOWxEE71ZOQCbVBNuBGlG2KtlisSxM7iCG9H6TiDVeHUQUgIWXMm
+          lH6nNRoM0JpVry2vwLpeWthZ23xQaxi3ymO8Fb//Fq7cetiouOfLvT1WuTQGhEUjYQ1HmO35x6VWZRkLZyZ8bHiDV19sOi/enQIl
+          0ki/H/7gD26U7IZmzKfiLe/YWwKFK3N4LhkhVffQrSYELjsA3cBfxesXS8CK2SICgmCMER/ltnWsD/PP7IXK9oW9cvt+chh1Ynal
+          Y3PIBCSEimm54CVeOx2hDgZKGLE1vkPRHgNwX4C+kSgoPQ9JlGHiBAKs5wPI8x5ZbNvyrKpdZvXQeoDREgChJVStSzW12tdFAtjf
+          buDT4VWxEHuAwfWB5bTwYipsoq8SPbz64t27dZiRBueMI5xUfMFkulR4ddq2vVKbXArH7QMI2LFXsWPAAmhbpwSB8UIbtjjZylw4
+          Z0xAlIhEe1882wwvE082VSPm9Ycy0bk9ha94y15CYZtixuuzPQV2D/boXoXtQzGqGDYQkeh8/63KDOdr5ghs0DpPQKEBH9tZQzlb
+          YLHj4wpMgVQ4hqIS0kR4lzScwzMLHy9f4F/H4i5d2Clyp17ftrVtrmHS1Rlu7qXLtXgKJBtgQJklk4Wws+0PomGyMEqiOpe62l7Y
+          CTC1bKxe45RvuigR8DDQ6sJgwBUPWODqDU2ada09PBx/MWuotH+SHppKh0X9LPeNGjpBJ7PMimeJau5N7cwiKYf2nN8LyD3nJtb8
+          C7Jp3ZGMVZR/Kbsqzq3X66RJvYqjkhVhklpw2Ci4SNgz+DRQqQLmL9rEhDdU2HQ3Q2OmVCxTGSQAZAcsZd9K90V9a+dTpow6UBAa
+          QqYzULHQDyx3NxRzNw2BDJXARPkbOaVsNnFYMo81YZsU2TykLQ0rcNsXjm/edefmydzIKMoIzzi0s7yXV0fuY8BuXXGtCeGC+hyQ
+          Ro22YG+NvvJkF0y1Dg/Yt9EwYB+9Wp4ra2PKuq63xUxnaHBG+5poa0c8xebYj3wbbCHJjaRLS2+Fvail3x7wxtgvZjMY7ad98Uaw
+          gw4NTbI1KjeZrlq9SW4wkEwTZLFINW/5B0No+lP0joEQvwSY9HdvdBCEhk4WkqLeTf6GjboTRN/NfvNXdO5ExxsUwBO/taOOTycc
+          /aDv75wOWG8TgN0X9fPdYuzKEg2VruzC2jP0cD9IcD/GJhBE2tPF7DkU2cavZiU6HOE9IYSumS+Xg4MgIckzidC7he9vuOXMGpc/
+          QiK7P2e92bO52b1ZPI7AX2j2FycM8LuUlcnrRZJsUfzqKI/sSe2ikMUuopxRwmcYtsVAT/fTsMhFR3RuScwhNXCzJXvW4KK60l8o
+          n+ttRnfqc3Geo3c/Cqm74ixX+Jpivwl82hHGE/ZeeMywdOjFh0tAgfXGWc05SwfIVktTdIOdPxrGbfLNbB/60AE0NW4EMd0Wx9Rg
+          8iaf89O2Vcls3BOIEJoD9ICjhE5fjTHvxbyh2ZI60USzGH1r8DUkjO7aMQ4vzyx3rzrzOEOiavrQ2FY76vfxDhOZ2EWNdEXRwVkK
+          nZ3uxfTM9XFK4rrPnS/p3CmzRsqP/exxLB6faaQKm32LzKJpY2kfqL20m7wT/kV3gsSFtJHMAgr7Nusbe3bnjqOVouxH4snbwaDO
+          iouzUOxETC76l3zR3bQD6LVp6hg+N43jzJjQibkHvPA468ZbURDupGr52TsvPOZj0F7U8nthQP6Gsu+B0elV9U2AWoaLZzlXhNr4
+          l+PPx/86fnb+7vjZ+JPxZ+fvoYvoL8h19F34/0fjJ+NPz382/nT8m/MfO+ScVCsCzH0Yav/+7v/tjP+v8Ufj3wLsHzvoUcr9TMdP
+          AfDT8e/O3x9/hI8B+Fe3nfH/kMucv49PjUWduhWtNefff/LfnVoD5gSG9BTKnr93/sH4y/OfYEWMfumMvxw/BejQzI+d8T+OP4Nx
+          fYxff3b+UwxricBN85JBdmtVr75Y2a6kFQH/zfw4iL9mP8XNZ/Gb81uL34dgwHL4x9okrLF8k4POWnc54lvovYg7iraP0TsKvMSk
+          OtPrH8Jrsa8Z3sfcZUfVC37IcKAWTfOWchehF9pH77zQjt95gWCoZwztI/XIXq17R3ga5bg0+Xmzdy7IszFhfNHvYq9q7wDaYb0C
+          NoBniFLVxAuKTM8utS55sPHVTWJE5v4kd3dGQcKJNwx5zGhVOzUd5z7P7lY0Ln4+Vl7wD2jj+4PaAP+4N0LxT9AiGR3+hPeFye7/
+          0JzGlZZF0HkkE2GAYck2u3S2xTQsPnXtWKKtIMnmSHnRjmVXsHT2zHfAoOW79rQahpn9JU7K+YfKzOKPdwmlKELAH0IpTO2vx8+c
+          f/v/hLoh6SHjX0O9j7Hc+CtQPc7+7QuYIIDxG3aHBSST8w+xZjuGN3UgpY9JbPk/XniMPb7szJ01mg5O9PlfQ9MYsZqax/DX74M8
+          8znONGtaWtpD9OCBpiaZSVVYzZxLubEqzv94NXNB1dFqQOc/Q2+/hL5/ASh9H+j8RzBKktQ+pwef4XAmxiiuIhLroNLPYUF8zlFM
+          V4Y+Gf9vnDeaPgLV/qEM54XHuOOekYGAajUd8lHXO8nniPAszQA2+CVODO9n6q2r9PUfTeV5J+uiGplLlGr/z/l/U3vBqihLU52w
+          dH70qZDdhKlQ7q3wEi5CT66SkLppeix9SqlAP34rVVsfz3ztwn5e0E+7q/LFN8M3w1rFCNmakzmPTyxfFmMJbrRyrj7CLCZdWXHs
+          e3qfKxEmd0Tyvsn+XjGhba7J9O4ONXoxaW7Va5X6pFuvGBVcypm3pi0qu5oQs9bSAJX3g4NDQyKAKPR68o0cvATUnCm/uUMJGppf
+          b1acqpehTFugKcJ9QSfTtihJgOUW1ARx6+fmzXF0LZt18d0Xfu8lsd9WKb3xQkyt7GLRdJeKykkxKrwe05geI/vPgRG8A1SGkAmG
+          tutBgTCZYIS55LplJKouGXuvq6TGXTGcnRURqJgSnvZHvhBZyFeL4KXTjFvfV6gujH+P4k2taaXElt8PkBrtt8jOLu6iFfDN3tBv
+          k71I+ACrKRukMJrifk4doz2x6LfpS1Ti8PEr+JBDegOoEDYUfIVxPs3wX0kvY/CIQza/ScVnR9QXkTAxuDXesobu8q/3+LHN4ijo
+          ddzdle0WQHFby6/vrT3YQfX1KghdHVYWD4JOKB3Ahhd6B/7wnsszl3BgrI+FRVhgUvS8hu5HmJV72+9i3DE8sIrrSkBScfFjLUzu
+          SlJGhwWCz40pc40Q3tIYrRcPil9hV9mhXseF5cSYDy/aQecV1hNYXn6snIkBd4iRzfNd/Y7T1x6BKCIVEynG5HL8mXSPYZgN2KXw
+          rjt42kbnboDoJAjbCaaCpy7V01iu5AjDkjGsotsSVlfR1eRhlla5uRHXzrDtb6OxqjBnyQlHKJu4DI2vVES3Eb30CBFKj78ZHM9k
+          TlUk7Pmd+29z+k5R47xKR67UNZgT0NBllzBpbtgtlb7yiOg7BeUmEUVxlTKX7DMRk0MPwsXTFLq3j4q8Au6K3FE5U8ohdhth3VPK
+          6/1JZeNsohvOieslIN3vjxLCvfwz9aYa0IWHod/hs4mzsoYTPftK9k5amBQDj/evAnwpFYmlHew04UqS6RFB+ExD0SFgBuZsvtsg
+          jBCFAQzpGpnSktrrw7e1qBB2Pndd3qDs/nC7gX9y+zb5upErInqCbZCHYb0G+N8WE5ouUtjDiErkSnihOiDb/enAEJBGeP6duJSM
+          BZtsIh6MsS6kQi4obMlaCBREzkub4YKIec74SHkuPx6540LSl5NNrN9XPNqmzQXDGzNmmoE2GuZEEDz8vOHsJPSU4K3QEDtL0UO6
+          SPkgLGcBBZDUIBpn1kQCIoAGKFUokdUHhyAGUFYD+brwc4TIniDJvM/6gF3Sztm/k7aahmYXPF6ZYgnChrwZsKh0Wx7ozLby9HIz
+          ZGXQgC3H8hXCJX7CskzvqfsUYrzTAvGsPNC2hFvnW86NBsWCv3E9C7+thbApQkxTHlKTEKGHu5EKpGhUW1A8GPHI6IEXRuTGuJ6+
+          OjnEEJZ1U2IijGFOnIZVe+yEsIFb7tJdKse5sg5zKLdJ8OKYjfUhlx/AZCvvIFXX69TbbNh0RRgdh8T/3YYa3Z5i8tslfokULoPU
+          kUylAIizOzER0McqR8kUERBUw6iTyv+cIpw5FNtvute7rzjz+PVld7abyfO34IW09YNeRtpqXRrMSxwyJTOYx6QEW2uZ8JFx2xOP
+          +E4chHUCo76ZJ84Rs1dE+DcFMtnZrUcNz7q3blIGBED27E1sjCqzUdryMBAn8B7t4AnIvDubBdLPlTi1lshSKihZHrOUCspjBcXK
+          BBG6taQQhJkXWQeUwjQheVqVqv+VWv1RUVls6grDtakxkiyihIr+lwzsrHvterfgDEpQyuOypq2jlBuWCs6517rWcn8ljwWIIl+y
+          DXxn6MEGmXgh+XzOEbnwlArT5IlKhSaKqVRJDHnlorIqplciyJUxK5WK+9kSBQFFLWMVWYgrUNqUItPRgMXXgQWBRUH5S6L1KL0O
+          T3rFQSmQLF2IBY62tbXNklFgcMWT4vAhbbQXBgMeEoj1Cjk+7tcDOUFMWSVW2tKOPf1M2hhHSa61gqq8jhzTRbjcG9VrPHc1EEL+
+          MDZ/ilHsQWlMlkRB0Ym2LBmy/CQn+2Z1mmw0TIe/l+kEZQ0CufPo1qWo6A5y7g9FNEVLBcV/uuDDut7yh8dB26+LRbzwcHltc6+1
+          sr27trTCrtgsoDMztx5VEYE00Qbku+VgCJ3hKSFjLryQhtkvu7M3YIUfRCdldrH5GzYZhzZTlDeRR3h9fqAlCERJxxVrl6W6B7a7
+          kMVKaY4zdw+ye3KyhgpfGV5IIMb4HUzThAoM+2sWw3XxncjyC/gMIaV+FJnNnooz/5eAzD3z1mAiBcFlaZX3odkNTMLINLOqUmER
+          3FKYZkeNAuGaQgyn1GfDTREAuf5EPi4s8ubcdTnwpmxhyOnVmORWX+jMSpgZBb+j15J1ae0y+T672skyFy1kgTpcsXmvBwDhtN3z
+          l7xeD8ccF2cyEvWWhj4q1vVHspV0P72u2pB7UgCmhZF+VDANniDyESWA9BoW+2zF/aOg7W2fku9obRupK+2LhWYn7mFZhGXThtQs
+          EYtgn7JtUlXp1YIpUmF1RFWc32gwmLIqCMhrIZOAWb5Chdai21lkjErwlv04GUanBZ3RLvDiQTiicAdwzH2Xh+5myOcZw8oy12A8
+          ScGrvEC3sEXSC32vQRoS70xEdAEEpOVUNdCHaoNg9sKMvsr5ooUoWZ7g5yK97JsnRxNyhzwBq51Z1dv7jVdMjd9zj7Wpu4deZQXT
+          V+/2GsZstWqfRuEF94rFQyrpmLJr2IXNko3DYiArEAF5wvbrudDRSG51VOgu8bv9+P1V58YsuVjW7ceQDToaki7AYZVXnevXLVdm
+          hfWODHevsPvLPRIiZ9mvUHyF7Q79g5YOo6HPHBBgvUJHBBPRJKv2IRn1ab2Jmaune6UKRSlkWCgKy+lEVLye3HZQRxT7GQ1CmPAY
+          /hJuolOsc126h3ur67rX5roNGuzly6844eXLztkrAhWgnNOVQMDctYZ5KOyMXFtyDfPsGiaX0oVdJbdNRDf+sG/F3TxfkglWTg7P
+          7Pk8eXi9O4z66ZkFpedWM6dbfeP424JQ67odRD69h4osbeMiBqtnHiIxe7Kj3EGZkf1ElJMC8ZUV4XnAbztSi9w9qtWOBr4rZUQR
+          a0z3npLcUfomt64id67UtUqKyXwz9Y6SV3Xe54f7+cjjV/1epo+oXOZiopbuUXAODGzMhO5Z96Yba/5vk3sLqbldZ92Xb3Y1v54i
+          VzUKRcmDaEsp3G8qnmfZN6P74aR+RkWuigbPuencFK0elDanvmm8pfiyIPM4fbMEvreYLtUlu+QNO8sB3UxP7Zf3Uzcs8SZLan0Y
+          tI940udZ97riSVmBikZJD1BloaG5GzINFdFPPm46X5LFY31AZ5+tkyBpH6Y+bEmeNYlYAupTMpEZsgwvsedMvLjt1NP0UzprUtzm
+          ytxNC/lSG13YiBs+1jtQv8T7qe9SlYPOa367qeuoMesESzmRZS3I6lXx5cucTq8Z2aoeN/+EhWPHpNHa+jI7XQr30zz3rexouY4q
+          QnOmqsOpzS9zWldTdeIt4emv5sPTF+JD0PeUKLHEn8eVLbydkK7iwXOhweSWarpwwZZzPR8PgILo8G9aThR1yaA1R32i7UElLHRz
+          gFv8FqxX1gs1jjoXg3ogCJiYB65kJbWbfIjED1qqHMbMGDfKzNuVf8sQUZRPQ9sPxayRYZSPpCE6p3PxecwHTabIybZO9JXSQN0Q
+          572VRC1C+zQylmGJK8tbHbZB4GLDLeEChUgsQ5i+KqqLWiq3v6pz+5cNIleZxED9OvHkTVQMCI+rmIImCLxFb4DCmdb29e2J2UB5
+          qlpxuiolu643vvGNbda4sUmHuhhVi1C65ZGoLodm3sMb8Qf7uejMdGRDWp2MeDx18OTzwizSkjiINNmj8gws717CU1eMf6Hk7npm
+          SRojOsX61yxJTPQ4pZI6djB/ElEx4eli9Kj+/GmM8IJz/eq14rRFmICqvhQM25g01xv4BUWzY+46zTJNRqOoAoXMLk4nc8JvbXFe
+          0nDmSRTnTqbG600FrKjhUM/cNw4D4TPMHuygu8bAQ7eFkrQ1fC+RUDJF8h1NrOU0wRbAmS27EylARUu48k2mFBv2o7k1aK94ZoCb
+          H/i70G9CMJaPXb7DuiRilM0MjWfZj9vDYMAvrFGW3OL0QgENXZrG4vKmDYMIX9Klqs/dVFdU8s40C4OB7w3pYAL4IF7+RN20Xmgn
+          ujDH3yE//y52ySGXg/rt2zZDrBIPd0ZY02SjmGwP4mm5thcoLdcvx38//n/Hvxj/z/Hfjn81/h+1psl0pTtsSikG1he+t7K9t7q5
+          9LC1t7C7sLa+sLi+ko8JYtSBVVoSt3r/bvxk/Fu6vvsbcdn6X+D/L+Anc1oxsH+hWhCAfxx/RLfJ32NBEJ7h3fnfn//1+U/OPwAo
+          X+CDT8ef41Xzr/DPv9LN/h/jnfwP6Sq3sU6THtN1c7p3Lx59ho+gl1D3GV5Gdsa/S+/ki8vp/KY6XW8/f48A/NS4i2UKhO6oQ0cJ
+          4mxwxrCraZrFYwnCaIBu7ls5OBTqLRc2M289LuqLeWdXrDuG96XUoFLELzG4xfgjmJzP6Y73khcee7FNClBJQYoBgNPKqrJZMBAG
+          0c2P2RxyGqR4DzIV4oMPKfIChu4A8F/RhGPoAaqF0Rs+B1HlmWvpYckssy5axZdJJpqBMs+zQcSZqTqLE61ndfbEkvwdxnigMBif
+          OLvQRITCjbQG3+Nrq4AdlPGBX+vtwGxhVzCTLBEFD59BaWWfnf/coTcYSuD3nCWU96GZ0QLIqO8C5/kRrO2nRnpwoNInxAaemonD
+          RBiIFnaHlGYU3eOmW/9LeUBVGICNDLQ8wVlr9zc3VvYWtrZWFrYXHiytXNCm8M+A179G+d+B1fohIRED2YBmgPj+HKYZ1mUZQfwN
+          xUz5KQXJ4fzg/KcZ4PcIZDafEr/AeTfvJCwCj8wHML4HBuz49PxDrFeNL5im/jDq+0ujOIn6mZvmdHN/3wDpeSZ/0unLsJjnuOlC
+          l6ZyiokUjJ3RhRQT5gOaAFzenOlnBJSye4WK5B2cRZH5FCiEN/VeuuUDO/g57kYuhRxJQzGpTIDzcvZW67GOiknIIpvGhWFyEg2P
+          pqeLHKjJxQIToaoOKsY+F0ShsBxKVT5MmC/KYFve+SJlzGyJsqqoiqHEihECWaw8Cc20wkQyjd+665erxBaD/1xBQtozi5Pv0Inw
+          DDg5la+d1W142GRli/Bvuq9WBm6CHlcKo1GDJU9snQs2T0mdUHYm0K1eeFwXY38Rgzs3lHvsZ9+qXUgwjgkCaLR6QaGNBzTSER1L
+          sF7buxeFu1hU4ixioCyFV8Waq0EYxIfE3spIms8kEnUkaKSgmfLz7YpoO/tmJGTcep6RWEqblcO2DxI0f0eSxWd8q2LSJ+w7v6Xw
+          cZ+VCz2/gv3qS6DSf8V9B2t/jrtVFtBMUWnZBvckF1MNH73LdlbSdakDTylY4Y+lLRwKWJJ6mzayvheOvN53R/4IJrpjOu6ssodt
+          aFC+FqGWmzmWH25T/JC91srOztqD1y5IuP0ViABfkT5BIggTGUGIwPiADPcGcWZiGekzFieysCGSU36PD/msskiFWOSJ6+QsK0g7
+          PyXbx1eSVeUpScIo02CXf+NOZOhoHUYnOxH6gPDLH89j7cgB+1qI47sPVx6u7O2utdYW19bXdr4nqOOiDGK/wLU6/h3g+QOMCcjD
+          T6JMKtiBFDi0jCz+DsD8HBTRp0zx5VxAXr2CVtIwpa0BeuSdNp3v7Th0mUNIyItRclg4udKFox/iAt0S6TZ3A0pRVG1uD9EZ88rd
+          3Bx/1wQSZ/gS1vhmNJv85PwE+PUXuGBZbFdaYZxZVuDW00xP0A963rDprHrwJcBvS4ew10l6zBPSS6CfX1CwzXdJWBH9HD+ZaA43
+          oqhzgfMng3vOuZMWaMkUKvimM8WPWIhQQA1a+Cjm57Pxb4mxfaahR58vUV9Mk6jmwNb71OmmzrIpf8Rp+QKUxyy6KDFMxovR9vB7
+          fPgULVXw/kuA+KnBumFiocabJDOT8s4FGUqeYzZkNKszMXPBatw1kxpX6GMkW4p0u7F59f1n9cYCsROo/XNiCZ+iLPAvQG7vMUkU
+          jSWpYYwUmh8744+Z8ZRhMjWdlJHp87p3XZjrVpFeO5vHXbmab1Xt22RNwER8YZJeqzaxygKFnlkkChR5C9v7w1uP/wQy52/Rrk+G
+          NuJ0X40/Pv8Zp6PxPwh++eflKSOOklQaLgNjYGjUxEg6J23uf5NjDAndt50XHrNKWlz3lzCqu3P/bTryVU9B+MEkyhvi8CVnsn7K
+          VnrGLj6GyWIuGyK+9VOVmXwJ7OJTZLvCIPsjRgbZOYtCBn8iTMPIJ8ptEZM7kU3lFHazUhzgOo8KOdtwLjP/BDkOId5n4gWuzjYd
+          DB15i4ePVAIzNiR/sq7ttn65C5jsBkYR/HgquBpmCxUU+ELXWd1qFVnTMscwwyVMBNktslhlHmM6l0bW3LWZWCe5MlnOwatLtNxe
+          RMHQf0Va+udkTvrEoB4qsuwv6LDjC7ILkKEAA+FzQ8HvJKjCRvSeDJysFLTUmeotaR/E5pGlPKVTk59UFGYNocQmFmVXMhiFgqyq
+          0Juiuz2eaqFPH8q7IksojgMuLjzxrdzHnKbiR3r9ac4SMf1r4C2cc8w5SUQ29M/P/xo1IKSqWtOZZ4//jrIkgFLqXKUHV5fxAP4L
+          oF8sJjOWer/p9PZ7jYvhLwBpQhaixfCjaKvTMRKNTtk17P70nKVQX57e2PGP4tBTYQiyCTg7F3Vos/+AqxQVTud/RWIIUzg+So2W
+          qFIrzCd1vdFbkA/hhTIvdZc9Jr72FFhWlhmEDmOHFD+ioqXSEhdwOkvlihlYudRf4NMo7tl+wx6NlZ0O0d3wF0BNvxj/E/z/f47/
+          F/w/revh7ub6w42Vvfub68t7Gw93FIeTypvmr4AePmW6LU+exBOIkJGG0eXHzDHpXWYDZyyq2DD0Edsn3yUwn2UgkOD+/b/9d7GD
+          fuWkt6a5h6MwFUF/0n65TgoTV8LH3Ing9yRIf0QeKu9K5vnLmTmetvWvuJeTsCAyjZ5Ef7aG3QpbMuvdLiqT/v2o19kYJf7Ue/OW
+          AZhpk55YAvobOpl9n9nx2JT+GtjET8kX8AkO/FdZMqeiOfylhLmPoTg3ysp3EZ4wc6zcgATeEY5EnI19QWLYewwQ17aYLYWcmZ7x
+          6ccsRKAZ/QjK/pg7qbIUYV+ikYaYHLEuyVNJboC9Zirbe7mDItO8HmHAYHb7furpfD2DYZvFs6Loyv8B3tf8xAkDZm5RskJ0xRbq
+          j3uDhVJ9mX3cZB+38GPOnWUfc+xjnn1cZR/X2Md19gFQpAYxKIKtPdHQdbmFeQXmyzKw2Dv2O5vdLsJZikZhokwpvSXMykUmdA7/
+          1fjX478d//P4H8Z/W86dJ9BQhEsmnjOiwZbOvtFGy+0Dv2I+0iwR3pVZdz52XnIu42ejcL1qfsIiv17mA/o5OzXDMxY0RnwuxJef
+          5vvwO2Sm5z9Tcn8p3qTpWQHKID+WDP+VtBsWsofNDdIuCPXx1Gtv3QBsOsN95Un8R+6HwG2/hDe2vckWeHki/4L8aGlT/RAPnItm
+          8h8UR0r0yZUc57kDnUnVZO73WRs8Cxw8+Ipm7qu81ydzayAG+zHxz9+juavyDC763igJuqPec05eCqdw3iracSfQ+/In01PbvRlC
+          JMv1FHbvdR3GH7n1O1sLkmukug6cOiPjxp/N3zLmfq2tUy4jMU8Vzmu4PxK5NJ3/RLhBIO+AzesLKPN7Ya7KM4b3s+rPxp+itAZQ
+          peOuJ+Y8gn8+3mJS0+ve0IuO/MWDaVf6lgHMH/pin9K+n8fMtJfAJ7HNETUs+smJ74elljm722u6IP+ejnSe8lTHytbO9+H6jdlv
+          OVcAm7PfathuZz0HQ5uGqT0PYzOb2sox9cLj3JU5nkAG+kvS/0T+wFNHkyjDmT1LYTnG5PAfVW+UXdjW8AtyLvxIvtfHDxxT6vx7
+          ECH/5/gfHHEAKWyUn7DkwnTdk443n6TXQtglzk+J3X/JxFfLHuDU02s/6ItHlgGlN6uS088z5unDXjA6cCg4XuOPcCu5kZ8rm1O5
+          cCYvWQqmXUN3LjdvHRqgdO9omruyzcGRYu+6pJmbJsCnxAZzt5pTMPrJEXrtj/IQ+Xk3tNLtKG+ZkY59BvTEduhD+bTiVnZegwnT
+          yvjxFQ4Uo5fOurPz17sXcKCEGwHv68T3P7LuZ2OZ7mjJuljEiL+J0+v/QA2sQGxBf3Yyln6Bxol/VM05f/ZLsiCUzmJxf0SNypE3
+          TNpq38ts6+kxRhYmQQrmIPZjYaN7kp34VXHD/bOP0B8xe9ft4BfF3XvFfP3qnw5b/w9m6DkqruL8Uub4Mm2s0OfVqCcLraYmqrdE
+          3K0QO7Si2q0cjzAvWmUP48e/v1Yv7P3Jqt/Vt7FK+KXoW7mDtLvkY0gOcbD9wJb0O9D0PuBWR/SyzVcx3Jj8N7qq9ZTsk1/QHvkv
+          JG9IHrfP0pufz7iv3UdCH13rY6Cnl1Ye4UfqbPtP0snVU0c5GqPzfwD9swKlFw/1niij+rkcBkU92eakpY/seUjLshdfwH5cZnwo
+          mOjni034S929ojw6IcXEL49PKAeB8b3hAmzy+qEuxgurHtanOKnggO9I0ZCO4KtGyw/Cdm/U4fuRnECdnNjkIlmktcJiwnlJL6TH
+          2jccR2sbjO47lOtHwx7/rWGqKbrWsPlYGWsx1DTMng6FnhFL0eAUz41Gg5VHCeaLjMKYxfD5Rjwkhpi692Tbj4EmfJaswZw8WMRh
+          YMke0jStQ3Srw7rIhotr1mpp6LpcNOGvJZdCpYjE85aIxFNE5y+KL26n2m/G11gOgCkxHSC+jOx2IgwgtR8hzbZtMubzCHBfg5ox
+          mSw2UfQP3ME/Z7ovOrQ7GaKeN6pHgfQ1rQT2vFJYQUSRiaSxKTH8EWBY9phjN5pJjJKEFemycy8Ij2Lh/eNf2MwUCC8XJMBctHP3
+          N8o67Ak5pU1APg848JOUpxBZtO0RifIbERcKTIX/czOnnED6p8CcbOeN/wGsyegVLLGmz8Vlyafj32UuKeRSknkS8jA6aZifvMfv
+          E/2QkwJSimuUnwiofypMTddRZlKlTV/58vJY6MGC42nENMe75SDuB3G87f9w5MfMBcXEREhk1Q8NhSPiVAabKdZf6UxRh4pWUdEZ
+          f5l+2DSltbAyrJQNVjQmXwA3+xwW0oe0HNLQQ0+kfd2ps8XHzux/Q9t/ahfLjid+03AdcizNLyJ7NIM0wOdvRRimZ+Qx+i6Zbj6j
+          U6Wfj79y/1iXIf7bZOmxaA9eDfxepzxCnLSlTxIlTpUEiiPFTZI+oaq4kt2upNWxBmp0EFK8SMpe4PS9R/Brnn417F0b9ADPh7Cy
+          qHePGSnXzt91z3/qimhJzhXnMEkG8e2XXnJdtza1VV7P5hJ2g2Gf2QCsDIqbCMoMTEWzDC3pNwr45GXMTIQQlmZ1MgGOeK+1BjL/
+          dpGVThl25MWJ2/eOfCZJNg0bNTN54oWZFxhcmYUwt/I8Z+BxHlmwhd9kMBq1Jm90feXBazv391r3N7d3Gi6Os4D6StOw2wbzN4wN
+          /QuGk5dGQofbv6PIUApLtF7+mrLbFeXsQmZvspVOSP8dtqlXo3/Zllqw9Zf0+ReA3p9jNC92/biyIJMZ9v5/EowaqX/6AQA=
+          VNERA_FRAME_RATE_GZIP
+          echo 'f599d30ed6f20e414c2b3da5426b576572fb8c517a914315c357e3c31d8f0460  app/src/main/java/com/music/spotui/ui/screens/VnFrameRateManager.kt' | sha256sum --check --status
 
           python3 <<'PY'
           import os, re
