@@ -6770,6 +6770,183 @@ jobs:
               }""")
           VNERA_PYTHON
 
+      - name: Keep AutoMix loop decks audible and in sync
+        shell: bash
+        run: |
+          python3 <<'VNERA_PYTHON'
+          from pathlib import Path
+
+
+          def replace_once(path, old, new):
+              source = path.read_text()
+              if source.count(old) != 1:
+                  raise SystemExit(f"Expected one matching block in {path}: {old[:100]}")
+              path.write_text(source.replace(old, new, 1))
+
+
+          app = Path("app/src/main/java/com/music/spotui")
+          local = app / "di/LocalPlayer.kt"
+          replace_once(local, """        var go = false
+                  private var incomingLevel""", """        var go = false
+                  private val useOutroLoopHandover = com.music.spotui.automix.AutoMix.outroLoopMode != 0
+                  val loopCueUs: Long? get() = if (useOutroLoopHandover) plan.segue?.gestures
+                      ?.firstOrNull { it.kind == app.myspoti.automix.segue.GestureKind.LOOP }?.atUs else null
+                  // For a loop the PCM chain plays the gesture and EQ. The two audible gains share a live clock.
+                  fun audioSegue(): app.myspoti.automix.segue.SeguePlan? = plan.segue?.let { segue ->
+                      if (loopCueUs == null) segue else segue.copy(lanes = segue.lanes.filterNot {
+                          it.target == app.myspoti.automix.segue.Target.LEVEL
+                      })
+                  }
+                  private var incomingLevel""")
+
+          replace_once(local, """                    segueGo(run, p, pos, exitMs)
+                              if (mix === run && pos >= startAt) startRunUp(run)""", """                    if (run.loopCueUs == null) segueGo(run, p, pos, exitMs)
+                              if (mix === run && pos >= startAt) startRunUp(run)""")
+          replace_once(local, """                lock(run, p, preroll = true)
+                          segueGo(run, p, pos, exitMs)
+                          if (mix !== run) return true""", """                lock(run, p, preroll = true)
+                          if (run.state != MixState.PREROLL) return true
+                          run.loopCueUs?.let { loopCueUs ->
+                              if (pos >= exitMs) startLoopHandover(run, p, pos, exitMs, loopCueUs)
+                              return true
+                          }
+                          segueGo(run, p, pos, exitMs)
+                          if (mix !== run) return true""")
+
+          marker = "    /** A prepared but silent fallback can still become a real mix when its analysis finishes. */"
+          replace_once(local, marker, """    /** Let the muted deck reach the cue before committing. A late deck can still overlap on the same players. */
+              private fun startLoopHandover(run: MixRun, a: ExoPlayer, pos: Long, exitMs: Long, loopCueUs: Long) {
+                  val b = run.deck
+                  val remainingA = (a.duration.takeIf { it > 0 } ?: pos) - pos
+                  val remainingB = (b.duration.takeIf { it > 0 } ?: Long.MAX_VALUE) - b.currentPosition
+                  val phaseMs = b.currentPosition - run.plan.targetB(pos / 1000.0) * 1000
+                  val stageA = segueStages[a]
+                  val loopLeadMs = stageA?.takeIf { it.marked && MixPreparation.placed(it.positionUs, pos) }
+                      ?.let { MixPreparation.chainLeadMs(loopCueUs, it.positionUs) }
+                  val stageB = segueStages[b]
+                  val bufferedB = b.totalBufferedDuration
+                  if (MixPreparation.loopHandoverReady(b.isPlaying, bufferedB, remainingB, phaseMs, loopLeadMs)) {
+                      val audio = requireNotNull(run.audioSegue())
+                      stageA?.arm(audio, app.myspoti.automix.segue.LaneSide.OUTGOING)
+                      run.go = true
+                      takeOver(run, a)
+                      return
+                  }
+                  if (pos - exitMs < MixPreparation.LOOP_LOCK_WAIT_MS && (loopLeadMs ?: 0L) > MixPreparation.LOOP_ARM_MIN_MS) return
+                  if (remainingA < MixPreparation.MIN_LOOP_RECOVERY_MS) {
+                      cancelMix("loop deck missed the last overlap; keeping the outgoing song")
+                      return
+                  }
+                  if (!MixPreparation.readyToTakeOver(b.isPlaying, bufferedB, remainingB, null, synced = false)) return
+
+                  val available = minOf(remainingA, remainingB) / 1000.0
+                  val fade = MixPreparation.recoveryFadeSeconds(
+                      run.initialExitA, pos / 1000.0, available, run.initialDurationBounds,
+                  ) ?: return
+                  if (fade * 1000 < MixPreparation.MIN_LOOP_RECOVERY_MS) return
+                  stageB?.disarm()
+                  run.plan = app.myspoti.automix.MixPlan(app.myspoti.automix.MixPlan.Style.FADE,
+                      pos / 1000.0, b.currentPosition / 1000.0, fade, 1.0, 0, 0.5, 0.1, 1.0, 0.0,
+                      "fade: loop deck missed beat alignment")
+                  com.music.spotui.automix.AutoMix.journal("loop beat missed; overlapping prepared deck for ${fade}s (phase ${phaseMs.toInt()} ms)")
+                  takeOver(run, a)
+              }
+
+          """ + marker)
+          replace_once(local, """        plan.segue?.let { s -> run.eq?.neutral(); segueStages[run.deck]?.arm(s, app.myspoti.automix.segue.LaneSide.INCOMING) }""", """        run.audioSegue()?.let { s -> run.eq?.neutral(); segueStages[run.deck]?.arm(s, app.myspoti.automix.segue.LaneSide.INCOMING) }""")
+          replace_once(local, """        plan.segue?.let { segueStages[deck]?.arm(it, app.myspoti.automix.segue.LaneSide.INCOMING) }""", """        run.audioSegue()?.let { segueStages[deck]?.arm(it, app.myspoti.automix.segue.LaneSide.INCOMING) }""")
+          replace_once(local, """            val x = run.progress()
+                      val tail = plan.segue?.let { app.myspoti.automix.segue.SegueDeck.tailUs(it) / (plan.length * 1e6) } ?: 0.0""", """            val outgoingProgress = run.progress()
+                      val loopHandover = run.loopCueUs != null
+                      val x = if (loopHandover) {
+                          val segue = requireNotNull(plan.segue)
+                          val incomingUs = segue.elapsedUs(app.myspoti.automix.segue.LaneSide.INCOMING, d.currentPosition * 1000)
+                          MixPreparation.loopProgress(outgoingProgress, incomingUs.toDouble() / segue.span.lengthUs)
+                      } else outgoingProgress
+                      val tail = if (loopHandover) 0.0 else
+                          plan.segue?.let { app.myspoti.automix.segue.SegueDeck.tailUs(it) / (plan.length * 1e6) } ?: 0.0""")
+          replace_once(local, """                // The lanes play in the audio chain; the players stay at full volume and hold the beat.
+                          a.volume = 1f; d.volume = 1f""", """                // Loops use one clock for both audible faders. A lagging deck cannot open a hole.
+                          val gainB = if (loopHandover) run.segueGainB(x).coerceIn(0.0, 1.0) else 1.0
+                          a.volume = if (loopHandover) kotlin.math.sqrt(1.0 - gainB * gainB).toFloat() else 1f
+                          d.volume = gainB.toFloat()""")
+
+          prep = app / "automix/MixPreparation.kt"
+          marker = "    /** Audio lost on B must not make the still-playing A fade away. */"
+          replace_once(prep, marker, """    const val LOOP_ARM_MIN_MS = 150L
+              const val LOOP_LOCK_WAIT_MS = 350L
+              const val MIN_LOOP_RECOVERY_MS = 250L
+              private const val LOOP_BUFFER_MS = 1_500L
+
+              fun loopHandoverReady(playing: Boolean, bufferedMs: Long, remainingMs: Long, phaseMs: Double, loopLeadMs: Long?): Boolean =
+                  loopLeadMs != null && loopLeadMs >= LOOP_ARM_MIN_MS &&
+                      bufferedMs >= minOf(LOOP_BUFFER_MS, remainingMs.coerceAtLeast(0)) &&
+                      readyToTakeOver(playing, bufferedMs, remainingMs, phaseMs, synced = true)
+
+              fun loopProgress(outgoing: Double, incoming: Double): Double = minOf(outgoing, incoming)
+
+          """ + marker)
+
+          test = Path("app/src/test/java/com/music/spotui/automix/MixPreparationTest.kt")
+          marker = "    @Test fun incomingStallPreservesTheSongThatStillPlays() {"
+          replace_once(test, marker, """    @Test fun loopOnlyCommitsWithBothAudioAndTimeToCaptureTheSlice() {
+                  assertFalse(MixPreparation.loopHandoverReady(false, 4_000, 100_000, 10.0, 900))
+                  assertFalse(MixPreparation.loopHandoverReady(true, 750, 100_000, 10.0, 900))
+                  assertFalse(MixPreparation.loopHandoverReady(true, 4_000, 100_000, 100.0, 900))
+                  assertFalse(MixPreparation.loopHandoverReady(true, 4_000, 100_000, 10.0, null))
+                  assertFalse(MixPreparation.loopHandoverReady(true, 4_000, 100_000, 10.0, 100))
+                  assertTrue(MixPreparation.loopHandoverReady(true, 4_000, 100_000, 10.0, 900))
+              }
+
+              @Test fun neitherSideCanPushTheLoopFadePastTheOtherDeck() {
+                  assertEquals(0.75, MixPreparation.loopProgress(1.0, 0.75), 0.0)
+                  assertEquals(0.75, MixPreparation.loopProgress(0.75, 1.0), 0.0)
+                  assertEquals(1.0, MixPreparation.loopProgress(1.0, 1.0), 0.0)
+              }
+
+          """ + marker)
+
+          replace_once(local, """        var startedAt = 0L
+                  var lastTickAt = 0L""", """        var startedAt = 0L
+                  var loopRunUpSeeked = false
+                  var lastTickAt = 0L""")
+          replace_once(local, """        run.errors.clear(); run.locked = false
+                  run.deck.play()""", """        run.errors.clear(); run.locked = false
+                  run.loopRunUpSeeked = false
+                  run.deck.play()""")
+          replace_once(local, """        if (preroll && kotlin.math.abs(e) > 400 && run.errors.size == 3) {
+                      d.seekTo((target + 120).toLong().coerceAtLeast(0L)); run.errors.clear(); return
+                  }""", """        val canReseek = run.loopCueUs == null || !run.loopRunUpSeeked && aPos < plan.exitA * 1000 - MixPreparation.LOOP_LOCK_WAIT_MS
+                  if (preroll && canReseek && kotlin.math.abs(e) > 400 && run.errors.size == 3) {
+                      run.loopRunUpSeeked = true
+                      d.seekTo((target + 120).toLong().coerceAtLeast(0L)); run.errors.clear(); return
+                  }""")
+
+          # The explicit loop has no incoming PCM work when there are no extra Mix Lab effects.
+          replace_once(local, """        run.audioSegue()?.let { s -> run.eq?.neutral(); segueStages[run.deck]?.arm(s, app.myspoti.automix.segue.LaneSide.INCOMING) }""", """        run.audioSegue()?.let { s ->
+                      run.eq?.neutral()
+                      if (run.loopCueUs == null || s.lanes.any { it.side == app.myspoti.automix.segue.LaneSide.INCOMING }) {
+                          segueStages[run.deck]?.arm(s, app.myspoti.automix.segue.LaneSide.INCOMING)
+                      }
+                  }""")
+          replace_once(local, """        run.audioSegue()?.let { segueStages[deck]?.arm(it, app.myspoti.automix.segue.LaneSide.INCOMING) }""", """        run.audioSegue()?.let { s ->
+                      if (run.loopCueUs == null || s.lanes.any { it.side == app.myspoti.automix.segue.LaneSide.INCOMING }) {
+                          segueStages[deck]?.arm(s, app.myspoti.automix.segue.LaneSide.INCOMING)
+                      }
+                  }""")
+
+          deck = Path("automix/src/main/kotlin/app/myspoti/automix/segue/SegueDeck.kt")
+          replace_once(deck, """    private val loopEdge = max(1, frames(LOOP_EDGE_US))""", """    private val loopEdge = max(1, frames(LOOP_EDGE_US))
+              private val loopOnly = loops.isNotEmpty() && plan.lanes.none { it.side == side }""")
+          replace_once(deck, """    fun process(x: FloatArray, frames: Int, sourceUs: Long) {
+                  val block = max(1, tuning.blockFrames)""", """    fun process(x: FloatArray, frames: Int, sourceUs: Long) {
+                  if (loopOnly && !hold) {
+                      if (sourceUs + frames * 1e6 / sampleRate > loops.first().atUs) loop(x, 0, frames, sourceUs.toDouble())
+                      return
+                  }
+                  val block = max(1, tuning.blockFrames)""")
+          VNERA_PYTHON
+
       - name: Build Debug APK
         run: |
           chmod +x gradlew
