@@ -6947,6 +6947,143 @@ jobs:
                   val block = max(1, tuning.blockFrames)""")
           VNERA_PYTHON
 
+      - name: Preserve audio when AutoMix starts
+        shell: bash
+        run: |
+          python3 <<'VNERA_PYTHON'
+          from pathlib import Path
+
+
+          def replace_once(path, old, new):
+              source = path.read_text()
+              if source.count(old) != 1:
+                  raise SystemExit(f"Expected one matching block in {path}: {old[:100]}")
+              path.write_text(source.replace(old, new, 1))
+
+
+          app = Path("app/src/main")
+          src = app / "java/com/music/spotui"
+          pref = src / "automix/AutoMix.kt"
+          marker = '    private const val OUTRO_LOOP_MODE = "automix_outro_loop_mode"'
+          replace_once(pref, marker, """    private const val PROTECT_MIX_AUDIO = "automix_protect_audio"
+              var protectMixAudio by mutableStateOf(
+                  Graph.app.getSharedPreferences(PREFS, 0).getBoolean(PROTECT_MIX_AUDIO, true),
+              )
+                  private set
+
+              fun changeProtectMixAudio(value: Boolean) {
+                  if (value == protectMixAudio) return
+                  protectMixAudio = value
+                  Graph.app.getSharedPreferences(PREFS, 0).edit().putBoolean(PROTECT_MIX_AUDIO, value).apply()
+                  com.music.spotui.di.LocalPlayer.autoMixSettingsChanged()
+              }
+
+          """ + marker)
+
+          local = src / "di/LocalPlayer.kt"
+          replace_once(local, """        val skip: Boolean = false,
+              ) {""", """        val skip: Boolean = false,
+                  /** With audio protection on, the deck has the queue before its muted run-up. */
+                  val preparedQueue: List<MediaItem>? = null,
+              ) {""")
+          replace_once(local, """        val run = MixRun(plan, next, nextId, deck, (if (plan.segue == null && com.music.spotui.automix.AutoMix.djEq) com.music.spotui.automix.DeckEq.attach(deck.audioSessionId) else null), start, skip)""", """        val preparedQueue = if (com.music.spotui.automix.AutoMix.protectMixAudio)
+                      (0 until p.mediaItemCount).map(p::getMediaItemAt) else null
+                  val eq = if (plan.segue == null && com.music.spotui.automix.AutoMix.djEq)
+                      com.music.spotui.automix.DeckEq.attach(deck.audioSessionId) else null
+                  val run = MixRun(plan, next, nextId, deck, eq, start, skip, preparedQueue)""")
+          replace_once(local, """        deck.setMediaItem(item(t), start)
+                  deck.prepare()""", """        if (preparedQueue != null) {
+                      deck.pauseAtEndOfMediaItems = true
+                      deck.setMediaItems(preparedQueue, next, start)
+                  } else deck.setMediaItem(item(t), start)
+                  deck.prepare()""")
+          replace_once(local, """        val err = run.errors.lastOrNull() ?: 0.0
+                  val items = (0 until a.mediaItemCount).map(a::getMediaItemAt)
+                  if (run.toIndex > 0) d.addMediaItems(0, items.subList(0, run.toIndex))
+                  if (run.toIndex + 1 < items.size) d.addMediaItems(items.subList(run.toIndex + 1, items.size))
+                  d.repeatMode = a.repeatMode
+                  d.shuffleModeEnabled = false
+                  mainListener?.let(a::removeListener)
+                  // The old player keeps its own song alone: at its end it stops there (with the queue it went
+                  // on to the next song, the one the deck plays, from 0:00, heard at full volume).
+                  val own = a.currentMediaItemIndex
+                  if (own + 1 < a.mediaItemCount) a.removeMediaItems(own + 1, a.mediaItemCount)
+                  if (own > 0) a.removeMediaItems(0, own)
+                  a.repeatMode = Player.REPEAT_MODE_OFF""", """        val items = (0 until a.mediaItemCount).map(a::getMediaItemAt)
+                  val preparedQueue = run.preparedQueue
+                  if (preparedQueue != null) {
+                      if (preparedQueue != items || d.currentMediaItemIndex != run.toIndex)
+                          return cancelMix("the prepared queue changed; replanning", again = true)
+                      d.pauseAtEndOfMediaItems = LocalRepeat.loopsSong(repeat, d.mediaItemCount)
+                  } else {
+                      if (run.toIndex > 0) d.addMediaItems(0, items.subList(0, run.toIndex))
+                      if (run.toIndex + 1 < items.size) d.addMediaItems(items.subList(run.toIndex + 1, items.size))
+                  }
+                  val err = run.errors.lastOrNull() ?: 0.0
+                  d.repeatMode = a.repeatMode
+                  d.shuffleModeEnabled = false
+                  mainListener?.let(a::removeListener)
+                  if (preparedQueue != null) {
+                      // Do not rebuild the outgoing player's timeline while its sound is still heard.
+                      a.pauseAtEndOfMediaItems = true
+                  } else {
+                      val own = a.currentMediaItemIndex
+                      if (own + 1 < a.mediaItemCount) a.removeMediaItems(own + 1, a.mediaItemCount)
+                      if (own > 0) a.removeMediaItems(0, own)
+                  }
+                  a.repeatMode = Player.REPEAT_MODE_OFF""")
+          replace_once(local, """        if (run.state == MixState.MIXING && a != null) {
+                      if (d.playWhenReady""", """        if (run.state == MixState.MIXING && a != null) {
+                      val protectAudio = run.preparedQueue != null
+                      val outgoingStalled = protectAudio && a.playbackState == Player.STATE_BUFFERING && d.isPlaying
+                      if (outgoingStalled) {
+                          // A's clock has stopped. Let B play instead of waiting at a muted point in the fade.
+                          run.recoveryAbort = true
+                          com.music.spotui.automix.AutoMix.journal("outgoing deck buffering: playing the incoming song")
+                      }
+                      if (d.playWhenReady""")
+          replace_once(local, """            if (run.recoveryAbort || x >= 1.0 + tail || a.playbackState == Player.STATE_ENDED || a.playbackState == Player.STATE_IDLE) {
+                          // A is gone.
+                          if (run.recoveryAbort) com.music.spotui.automix.AutoMix.journal("mix ended early after incoming buffer recovery")
+                          else com.music.spotui.automix.AutoMix.journal(String.format("mix done, largest gap %.0f ms", run.worstMs))
+                          handler.removeCallbacks(tick)
+                          outgoing?.let { it.stop(); it.release() }""", """            val stoppedAtBoundary = protectAudio && !a.playWhenReady && d.isPlaying
+                      if (run.recoveryAbort || stoppedAtBoundary || x >= 1.0 + tail ||
+                          a.playbackState == Player.STATE_ENDED || a.playbackState == Player.STATE_IDLE) {
+                          if (run.recoveryAbort && !outgoingStalled) com.music.spotui.automix.AutoMix.journal("mix ended early after incoming buffer recovery")
+                          if (!run.recoveryAbort) com.music.spotui.automix.AutoMix.journal(String.format("mix done, largest gap %.0f ms", run.worstMs))
+                          handler.removeCallbacks(tick)
+                          if (protectAudio) {
+                              // Queue B's audible gain before release, which can wait for the audio thread.
+                              segueStages[d]?.disarm()
+                              d.volume = if (run.recoveryAbort) 1f else plan.gainAfter(d.currentPosition / 1000.0).toFloat()
+                              outgoing?.release()
+                          } else outgoing?.let { it.stop(); it.release() }""")
+
+          classic = src / "ui/screens/SettingsScreen.kt"
+          marker = "        // Each Orpheon idea on its own switch, only in the Mix Lab build, so their text is not translated."
+          replace_once(classic, marker, """        OptionRow(stringResource(R.string.vn_automix_protect_audio), stringResource(R.string.vn_automix_protect_audio_detail),
+                      checked = automix.protectMixAudio, onChecked = automix::changeProtectMixAudio)
+          """ + marker)
+
+          immersive = src / "ui/immersive/pages/ImmersiveSettingsScreen.kt"
+          marker = '        if (mode == TransitionMode.AUTOMIX) immersiveGroup("automix", headerRes = R.string.settings_automix_options, footerRes = R.string.settings_automix_detail) {'
+          replace_once(immersive, marker, marker + """
+                      row {
+                          ImmersiveSwitchRow(stringResource(R.string.vn_automix_protect_audio), checked = automix.protectMixAudio,
+                              onChecked = automix::changeProtectMixAudio, detail = stringResource(R.string.vn_automix_protect_audio_detail))
+                      }""")
+
+          for locale, title, detail in (
+              ("values", "Protect against audio gaps", "Prepares the next song earlier and keeps playback going if one song buffers during an AutoMix transition."),
+              ("values-el", "Προστασία από κενά ήχου", "Προετοιμάζει το επόμενο κομμάτι νωρίτερα και κρατά την αναπαραγωγή σε εξέλιξη αν καθυστερήσει η φόρτωση κατά τη μίξη."),
+          ):
+              resources = app / "res" / locale / "vnera_automix_outro.xml"
+              replace_once(resources, "</resources>", f"""    <string name="vn_automix_protect_audio">{title}</string>
+              <string name="vn_automix_protect_audio_detail">{detail}</string>
+          </resources>""")
+          VNERA_PYTHON
+
       - name: Build Debug APK
         run: |
           chmod +x gradlew
