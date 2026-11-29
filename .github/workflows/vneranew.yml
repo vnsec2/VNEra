@@ -7482,6 +7482,693 @@ jobs:
           )
           VNERA_PYTHON
 
+      - name: Enable offline downloads mode and verify Spotify Web Player low quality
+        shell: bash
+        run: |
+          python3 <<'VNERA_PYTHON'
+          from pathlib import Path
+
+          app = Path("app/src/main")
+          src = app / "java/com/music/spotui"
+          host = Path("host-android/src/main/kotlin/app/myspoti/host/android")
+          spotify = Path("api-spotify/src/main")
+
+
+          def replace(path, old, new):
+              source = path.read_text(encoding="utf-8")
+              if source.count(old) != 1:
+                  raise SystemExit(f"Expected one match in {path}: {old[:120]!r}, found {source.count(old)}")
+              path.write_text(source.replace(old, new, 1), encoding="utf-8")
+
+
+          for lang, label, detail, unavailable in (
+              ("values", "Offline", "Play downloads and files on this device without streaming, even when connected.", "This track is unavailable offline."),
+              ("values-el", "Λειτουργία εκτός σύνδεσης", "Παίξε τις λήψεις και τα αρχεία της συσκευής σου, ακόμα κι όταν έχεις σύνδεση στο διαδίκτυο.", "Αυτό το κομμάτι δεν είναι διαθέσιμο εκτός σύνδεσης."),
+          ):
+              replace(
+                  app / "res" / lang / "strings_future.xml", "</resources>",
+                  f'    <string name="vn_offline_mode">{label}</string>\n'
+                  f'    <string name="vn_offline_mode_detail">{detail}</string>\n'
+                  f'    <string name="vn_offline_unavailable">{unavailable}</string>\n'
+                  '    <string name="vn_offline_badge">Offline</string>\n'
+                  "</resources>",
+              )
+
+          settings = src / "ui/screens/VnFrameRateManager.kt"
+          replace(
+              settings,
+              '''    VnSectionBlock(sectionTitle = "VNERA · ΑΝΑΠΑΡΑΓΩΓΗ", modifier = modifier) {
+                  if (VnFpsPref.PLAYER_VOLUME_HOLD_MUTE_AVAILABLE)''',
+              '''    VnSectionBlock(sectionTitle = "VNERA · ΑΝΑΠΑΡΑΓΩΓΗ", modifier = modifier) {
+                  VnNativeSwitchRow(
+                      title = stringResource(R.string.vn_offline_mode),
+                      subtitle = stringResource(R.string.vn_offline_mode_detail),
+                      checked = DataSaver.offlineMode,
+                      onCheckedChange = DataSaver::setOfflineMode,
+                  )
+                  VnCardDivider()
+                  if (VnFpsPref.PLAYER_VOLUME_HOLD_MUTE_AVAILABLE)''',
+          )
+
+          data = src / "data/DataSaver.kt"
+          replace(data, 'import android.content.Context', 'import android.content.Context\nimport app.myspoti.host.android.MyspotiRuntime')
+          replace(data, '    private const val KEY = "DataSaver"', '''    private const val KEY = "DataSaver"
+              private const val KEY_OFFLINE_MODE = "OfflineMode"
+
+              var offlineMode by mutableStateOf(false)
+                  private set''')
+          replace(data, '    val active: Boolean get() = enabled && metered', '    val active: Boolean get() = offlineMode || (enabled && metered)')
+          replace(data, 'class Blocked : java.io.IOException("Data saver: no mobile data")',
+                  'class Blocked : java.io.IOException("Network held by offline mode or data saver")')
+          replace(
+              data,
+              '''    private fun changed() {
+                  val now = active''',
+              '''    private fun changed(restoreSpotify: Boolean = false) {
+                  val now = active''',
+          )
+          replace(
+              data,
+              '''            if (now) app.myspoti.host.android.MyspotiRuntime.suspendPlayer()
+                      else app.myspoti.host.android.MyspotiRuntime.resume()''',
+              '''            if (now != active) return@post
+                      if (now) app.myspoti.host.android.MyspotiRuntime.suspendPlayer()
+                      else app.myspoti.host.android.MyspotiRuntime.resume(loadPage = restoreSpotify)''',
+          )
+          replace(
+              data,
+              '''        enabled = app.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getBoolean(KEY, false)
+                  val cm =''',
+              '''        val prefs = app.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+                  enabled = prefs.getBoolean(KEY, false)
+                  offlineMode = prefs.getBoolean(KEY_OFFLINE_MODE, false)
+                  MyspotiRuntime.setOfflineMode(offlineMode)
+                  val cm =''',
+          )
+          replace(
+              data, '    fun set(on: Boolean) {',
+              '''    fun setOfflineMode(on: Boolean) {
+                  if (offlineMode == on) return
+                  offlineMode = on
+                  context?.getSharedPreferences(PREFS, Context.MODE_PRIVATE)?.edit()?.putBoolean(KEY_OFFLINE_MODE, on)?.apply()
+                  val spotify = com.music.spotui.data.preferences.AccountProviderPref.id == app.myspoti.api.account.AccountProviders.SPOTIFY
+                  app.myspoti.host.android.MyspotiRuntime.setOfflineMode(on)
+                  if (on) com.music.spotui.di.SongPlayer.enterOfflineMode()
+                  changed(restoreSpotify = !on && spotify)
+              }
+
+              fun set(on: Boolean) {''',
+          )
+
+          runtime = host / "MyspotiRuntime.kt"
+          replace(
+              runtime, '    val apiHttp: okhttp3.OkHttpClient by lazy {',
+              '''    @Volatile private var offlineMode = false
+
+              fun setOfflineMode(on: Boolean) {
+                  offlineMode = on
+                  if (!isStarted) return
+                  host.offlineMode = on
+                  if (on) apiHttp.dispatcher.cancelAll()
+              }
+
+              val apiHttp: okhttp3.OkHttpClient by lazy {''',
+          )
+          replace(
+              runtime,
+              '''        okhttp3.OkHttpClient.Builder()
+                      .connectTimeout''',
+              '''        okhttp3.OkHttpClient.Builder()
+                      .addInterceptor { chain ->
+                          if (offlineMode) throw java.io.IOException("Offline mode")
+                          chain.proceed(chain.request())
+                      }
+                      .connectTimeout''',
+          )
+          replace(runtime, '        host = WebPlayerHost(context)', '        host = WebPlayerHost(context).also { it.offlineMode = offlineMode }')
+          replace(runtime, '        if (pageHeld || pageWanted || !isStarted) return',
+                  '        if (offlineMode || pageHeld || pageWanted || !isStarted) return')
+          replace(runtime, '    fun resume() { pageHeld = false; if (pageWanted) host.load() }',
+                  '''    fun resume(loadPage: Boolean = false) {
+                  pageHeld = false
+                  if (loadPage) pageWanted = true
+                  if (pageWanted) host.load()
+              }''')
+          webview = host / "WebPlayerHost.kt"
+          replace(webview, '    fun load() = load(firstWatchMs = LOAD_WATCH_MS)',
+                  '''    @Volatile var offlineMode = false
+
+              fun load() = load(firstWatchMs = LOAD_WATCH_MS)''')
+          replace(webview, '    private fun load(firstWatchMs: Long) = main.post {',
+                  '''    private fun load(firstWatchMs: Long) = main.post {
+                  if (offlineMode) return@post''')
+          replace(webview, '    fun reload() = main.post {', '''    fun reload() = main.post {
+                  if (offlineMode) return@post''')
+          replace(
+              webview, '                if (AdBlock.isBlocked(url)) {',
+              '''                if (offlineMode && (request.url.scheme == "http" || request.url.scheme == "https")) {
+                              return WebResourceResponse("text/plain", "utf-8", 503, "Offline", emptyMap(), ByteArrayInputStream(ByteArray(0)))
+                          }
+                          if (AdBlock.isBlocked(url)) {''',
+          )
+
+          native = src / "di/NativeAudio.kt"
+          replace(native, '    override val on: Boolean get() = enabled && System.currentTimeMillis() >= asideUntil',
+                  '''    override val on: Boolean get() = enabled && !com.music.spotui.data.DataSaver.offlineMode &&
+                  System.currentTimeMillis() >= asideUntil
+
+              internal fun enterOfflineMode() {
+                  queuedSteps.set(0)
+                  player?.pause()
+                  scope.launch { if (com.music.spotui.data.DataSaver.offlineMode) stop() }
+              }''')
+          replace(
+              native, '    private suspend fun started(context: Context, forceL3: Boolean): NativeEngine = lock.withLock {',
+              '''    private suspend fun started(context: Context, forceL3: Boolean): NativeEngine = lock.withLock {
+                  check(!com.music.spotui.data.DataSaver.offlineMode) { "Offline mode" }''',
+          )
+
+          song = src / "di/SongPlayer.kt"
+          replace(
+              song, '    private fun applyState(s: PlayerState?) {\n        if (s == null) return',
+              '''    private fun applyState(s: PlayerState?) {
+                  if (s == null || com.music.spotui.data.DataSaver.offlineMode) return''',
+          )
+          replace(
+              song, '''        val gen = transportGen.incrementAndGet()
+                  val session = sessionGen.get()''',
+              '''        if (com.music.spotui.data.DataSaver.offlineMode) { done?.invoke(false); return }
+                  val gen = transportGen.incrementAndGet()
+                  val session = sessionGen.get()''',
+          )
+          replace(
+              song, '        // Data saver on mobile data: Spotify can\'t stream, only downloads and Local Files play.',
+              '''        if (com.music.spotui.data.DataSaver.offlineMode) {
+                      val speech = song.removePrefix("spotify:").takeIf { it.startsWith("episode:") || it.startsWith("chapter:") }
+                      val id = speech ?: spotifyTrackIdForPlayback(song)
+                      val store = com.music.spotui.data.offline.OfflineStore
+                      val picked = id?.let { store.tracks[it] }
+                      if (picked == null) {
+                          showOfflineUnavailable()
+                          return
+                      }
+                      val list = order?.mapNotNull { store.tracks[trackIdOf(it)] }
+                          ?: songs?.mapNotNull { store.tracks[it.spotifyTrackId.ifBlank { it.url }] }
+                      val index = list?.indexOfFirst { it.trackId == picked.trackId } ?: -1
+                      val playback = if (index >= 0) list.orEmpty() else listOf(picked)
+                      LocalPlayer.play(playback.map(store::toLocalTrack), index.coerceAtLeast(0),
+                          shuffle = index >= 0 && isShuffleOn(), context = contextUri?.let(::knownContextName)?.ifBlank { null },
+                          contextUri = contextUri.orEmpty(), startMs = positionMs ?: 0L)
+                      return
+                  }
+                  // Data saver on mobile data: Spotify can't stream, only downloads and Local Files play.''',
+          )
+          replace(
+              song, '    fun play(by: String = "user") {',
+              '''    internal fun enterOfflineMode() {
+                  val source = _nowPlaying.value
+                  val store = com.music.spotui.data.offline.OfflineStore
+                  val offlineTrack = if (LocalPlayer.active.value || _activeDevice.value != null) null
+                      else store.tracks[trackIdOf(source.uri).ifBlank { source.uri.removePrefix("spotify:") }]
+                  val offlineList = offlineTrack?.let { current ->
+                      listOf(current) + _queue.value.let { it.queued + it.nextUp }.mapNotNull { row ->
+                          store.tracks[trackIdOf(row.uri).ifBlank { row.uri.removePrefix("spotify:") }]
+                      }
+                  }
+                  val at = if (offlineTrack != null) getCurrentPosition() else 0L
+                  val wasPlaying = playing
+                  resumeWhenReady = false
+                  cancelBurst()
+                  invalidateHandoff()
+                  transportGen.incrementAndGet()
+                  runningTransport?.cancel()
+                  routeAsk.incrementAndGet()
+                  routingState.value = null
+                  routingSongs = null
+                  pendingTrackId = null
+                  pendingItemUri = null
+                  bufferingState.value = false
+                  MixedPlaylistQueue.clear()
+                  _activeDevice.value = null
+                  MyspotiRuntime.spotify.player.remoteControl = false
+                  MyspotiRuntime.spotify.player.stopOfflineReplay()
+                  NativeAudio.enterOfflineMode()
+                  if (LocalPlayer.active.value) LocalPlayer.enterOfflineMode()
+                  else {
+                      pauseSilently(send = false)
+                      SpeakerKeepAlive.set(false)
+                      _queue.value = EngineQueue()
+                      boundState?.updatePlayingState(false)
+                      if (offlineList != null) LocalPlayer.play(
+                          offlineList.map(store::toLocalTrack), 0, context = source.contextName.ifBlank { knownContextName(source.contextUri) }.ifBlank { null },
+                          contextUri = source.contextUri, startMs = at, paused = !wasPlaying,
+                      )
+                  }
+              }
+
+              private fun showOfflineUnavailable() {
+                  main.post {
+                      android.widget.Toast.makeText(Graph.app, app.myspoti.engine.R.string.vn_offline_unavailable,
+                          android.widget.Toast.LENGTH_SHORT).show()
+                  }
+              }
+
+              fun play(by: String = "user") {''',
+          )
+          replace(
+              song, '''        if (routing) return // the song asked for starts by itself''',
+              '''        if (com.music.spotui.data.DataSaver.offlineMode && !LocalPlayer.active.value) {
+                      val uri = _nowPlaying.value.uri
+                      if (uri.startsWith("local:") && resumeRestoredLocal()) return
+                      if (uri.startsWith(SPOTIFY_TRACK_PREFIX) || uri.startsWith("spotify:episode:") || uri.startsWith("spotify:chapter:")) {
+                          playSong(uri, positionMs = getCurrentPosition(), askExtensions = false)
+                      } else showOfflineUnavailable()
+                      return
+                  }
+                  if (routing) return // the song asked for starts by itself''',
+          )
+          for name in ("next", "previous"):
+              replace(song, f'    fun {name}(by: String = "user") {{',
+                      f'''    fun {name}(by: String = "user") {{
+                  if (com.music.spotui.data.DataSaver.offlineMode && !LocalPlayer.active.value) return''')
+          replace(song, '    fun transferTo(device: ConnectDevice) {', '''    fun transferTo(device: ConnectDevice) {
+                  if (com.music.spotui.data.DataSaver.offlineMode) return''')
+          replace(song, '    private fun queueUserSelection(uris: List<String>, next: Boolean = false) {',
+                  '''    private fun queueUserSelection(uris: List<String>, next: Boolean = false) {
+                  if (com.music.spotui.data.DataSaver.offlineMode) {
+                      if (!LocalPlayer.active.value) return
+                      val store = com.music.spotui.data.offline.OfflineStore
+                      val local = uris.mapNotNull { uri ->
+                          val id = trackIdOf(uri).ifBlank { uri.removePrefix("spotify:") }
+                          store.tracks[id]?.let(store::toLocalTrack)
+                      }
+                      if (local.isNotEmpty()) LocalPlayer.enqueueAll(local, next) else showOfflineUnavailable()
+                      return
+                  }''')
+          replace(song, '    private fun localQueue(trackId: String, next: Boolean) {',
+                  '''    private fun localQueue(trackId: String, next: Boolean) {
+                  if (com.music.spotui.data.DataSaver.offlineMode) {
+                      queueUserSelection(listOf(SPOTIFY_TRACK_PREFIX + trackId), next)
+                      return
+                  }''')
+          replace(
+              song, '    fun queueSongs(songs: List<SongsModel>, next: Boolean, done: (Int) -> Unit) {',
+              '''    fun queueSongs(songs: List<SongsModel>, next: Boolean, done: (Int) -> Unit) {
+                  if (com.music.spotui.data.DataSaver.offlineMode) {
+                      val store = com.music.spotui.data.offline.OfflineStore
+                      val local = songs.mapNotNull { store.tracks[it.spotifyTrackId.ifBlank { it.url }]?.let(store::toLocalTrack) }
+                      val count = if (LocalPlayer.active.value) local.size else 0
+                      if (count > 0) LocalPlayer.enqueueAll(local, next)
+                      done(count)
+                      return
+                  }''',
+          )
+
+          local = src / "di/LocalPlayer.kt"
+          replace(
+              local, '''    fun play(list: List<LocalTrack>, index: Int, shuffle: Boolean = false, context: String? = null, contextUri: String = "", startMs: Long = 0L, continues: Boolean = false, paused: Boolean = false) {
+                  MixedPlaylistQueue.clear()
+                  if (list.isEmpty()) return''',
+              '''    private fun fileForOffline(track: LocalTrack): LocalTrack? {
+                  if (!track.isRadio && (track.uri.scheme == "file" || track.uri.scheme == "content")) return track
+                  val store = com.music.spotui.data.offline.OfflineStore
+                  return store.tracks[spotifyId(track)]?.let(store::toLocalTrack)
+              }
+
+              internal fun enterOfflineMode() {
+                  CastPlayback.stop(back = true)
+                  val p = exo ?: return
+                  if (!active.value) return
+                  forgetRadio()
+                  endFade()
+                  continues = false
+                  val at = p.currentMediaItemIndex
+                  val snapshot = tracks.toList()
+                  val prepared = snapshot.mapIndexedNotNull { index, track -> fileForOffline(track)?.let { index to it } }
+                  if (prepared.size == snapshot.size && prepared.all { (i, track) -> track === snapshot[i] }) return
+                  val kept = prepared.indexOfFirst { it.first == at }
+                  if (prepared.isEmpty()) { stop(); return }
+                  val next = prepared.indexOfFirst { it.first > at }.coerceAtLeast(0)
+                  play(prepared.map { it.second }, if (kept >= 0) kept else next, context = listName, contextUri = listUri,
+                      startMs = if (kept >= 0) p.currentPosition else 0L, paused = kept < 0 || !p.playWhenReady)
+              }
+
+              fun play(list: List<LocalTrack>, index: Int, shuffle: Boolean = false, context: String? = null, contextUri: String = "", startMs: Long = 0L, continues: Boolean = false, paused: Boolean = false) {
+                  if (list.isEmpty()) return
+                  val offline = com.music.spotui.data.DataSaver.offlineMode
+                  if (!offline) {
+                      playPrepared(list, index, shuffle, context, contextUri, startMs, continues, paused)
+                      return
+                  }
+                  val picked = index.coerceIn(0, list.lastIndex)
+                  val prepared = list.mapIndexedNotNull { i, track -> fileForOffline(track)?.let { i to it } }
+                  val start = prepared.indexOfFirst { it.first >= picked }.takeIf { it >= 0 } ?: 0
+                  val position = if (prepared.getOrNull(start)?.first == picked) startMs else 0L
+                  playPrepared(prepared.map { it.second }, start, shuffle, context, contextUri, position, false, paused)
+              }
+
+              private fun playPrepared(list: List<LocalTrack>, index: Int, shuffle: Boolean, context: String?, contextUri: String, startMs: Long, continues: Boolean, paused: Boolean) {
+                  MixedPlaylistQueue.clear()
+                  if (list.isEmpty()) return''',
+          )
+          replace(local, 'if (isStation) list to emptyList<LocalTrack>() else AccountSync.withRemoteQueue',
+                  'if (isStation || com.music.spotui.data.DataSaver.offlineMode) list to emptyList<LocalTrack>() else AccountSync.withRemoteQueue')
+          replace(local, '        val queuedTrack = t.copy()', '''        val track = if (com.music.spotui.data.DataSaver.offlineMode) fileForOffline(t) ?: return else t
+                  val queuedTrack = track.copy()''')
+          replace(local, '        val songs = list.map { it.copy() }', '''        val allowed = if (com.music.spotui.data.DataSaver.offlineMode) list.mapNotNull(::fileForOffline) else list
+                  if (allowed.isEmpty()) return
+                  val songs = allowed.map { it.copy() }''')
+          cast = src / "cast/CastPlayback.kt"
+          replace(cast, '    fun start(d: CastDevice) {', '''    fun start(d: CastDevice) {
+                  if (com.music.spotui.data.DataSaver.offlineMode) return''')
+
+          nav = src / "ui/navigation/MyNavHost.kt"
+          replace(
+              nav, '''        page(Routes.Library.route) {
+                      if (isImmersive()) com.music.spotui.ui.immersive.screens.ImmersiveLibraryScreen(navHostController) else LibraryScreen(navHostController)
+                  }''',
+              '''        page(Routes.Library.route) {
+                      if (com.music.spotui.data.DataSaver.offlineMode) {
+                          if (isImmersive()) com.music.spotui.ui.immersive.pages.ImmersiveDownloadsScreen(navHostController, showBack = false)
+                          else com.music.spotui.ui.screens.DownloadsScreen(navHostController, showBack = false)
+                      } else if (isImmersive()) com.music.spotui.ui.immersive.screens.ImmersiveLibraryScreen(navHostController)
+                      else LibraryScreen(navHostController)
+                  }''',
+          )
+
+          immersive = src / "ui/immersive/pages/ImmersiveDownloadsScreen.kt"
+          classic = src / "ui/screens/DownloadsScreen.kt"
+          for screen, name in ((immersive, "ImmersiveDownloadsScreen"), (classic, "DownloadsScreen")):
+              replace(screen, f'fun {name}(navController: NavController) {{',
+                      f'fun {name}(navController: NavController, showBack: Boolean = true) {{')
+              replace(
+                  screen,
+                  '''    val waiting by remember { derivedStateOf { OfflineDownloader.requests.values.filter { !OfflineStore.isDownloaded(it.trackId) } } }''',
+                  '''    val offline = com.music.spotui.data.DataSaver.offlineMode
+              val waiting by remember {
+                  derivedStateOf {
+                      if (com.music.spotui.data.DataSaver.offlineMode) emptyList()
+                      else OfflineDownloader.requests.values.filter { !OfflineStore.isDownloaded(it.trackId) }
+                  }
+              }''',
+              )
+              replace(
+                  screen, '    val title = stringResource(R.string.collection_downloaded)',
+                  '''    val title = stringResource(R.string.collection_downloaded)
+              val heading = if (com.music.spotui.data.DataSaver.offlineMode)
+                  "$title · ${stringResource(R.string.vn_offline_badge)}" else title''',
+              )
+              replace(screen, '    val offline = com.music.spotui.data.DataSaver.offlineMode\n', '')
+          replace(immersive, '                        title = title,', '                        title = heading,')
+          replace(
+              immersive,
+              '        ImmersiveTopBar(title = title, listState = listState, onBack = { navController.navigateUp() })',
+              '''        ImmersiveTopBar(title = heading, listState = listState,
+                      onBack = if (showBack) ({ navController.navigateUp(); Unit }) else null)''',
+          )
+          replace(classic, '                    Text(title, color = AppText, fontSize = 26.sp',
+                  '                    Text(heading, color = AppText, fontSize = 26.sp')
+          replace(classic, '''        Box(
+                      contentAlignment = Alignment.Center,
+                      modifier = Modifier.statusBarsPadding().padding(12.dp).widePressable''',
+                  '''        if (showBack) Box(
+                      contentAlignment = Alignment.Center,
+                      modifier = Modifier.statusBarsPadding().padding(12.dp).widePressable''')
+          replace(
+              immersive, '                if (tracks.isNotEmpty()) item(key = "downloads:buttons") {',
+              '''                if (com.music.spotui.data.DataSaver.offlineMode) {
+                              val collections = com.music.spotui.data.offline.OfflineCollections.collections.values
+                              val downloaded = tracks.mapTo(HashSet()) { it.trackId }
+                              items(
+                                  collections.filter { collection -> collection.trackIds.any { it in downloaded } },
+                                  key = { "offline:${it.uri}" },
+                              ) { collection ->
+                                  ImmersiveGroupRow(
+                                      title = collection.name, chevron = true,
+                                      onClick = {
+                                          val id = collection.uri.substringAfterLast(':')
+                                          val route = when (collection.type) {
+                                              "album" -> com.music.spotui.ui.navigation.albumRoute(collection.name, "", id)
+                                              "liked" -> com.music.spotui.ui.navigation.Routes.Liked.route
+                                              else -> com.music.spotui.ui.navigation.playlistRoute(id, collection.name)
+                                          }
+                                          navController.navigate(route)
+                                      },
+                                  )
+                              }
+                          }
+                          if (tracks.isNotEmpty()) item(key = "downloads:buttons") {''',
+          )
+
+          visuals = src / "ui/components/AutoMixVisuals.kt"
+          replace(
+              visuals,
+              '''@Composable
+          fun PlaybackSpeedNote''',
+              '''@Composable
+          fun OfflinePlaybackBadge(modifier: Modifier = Modifier) {
+              if (!com.music.spotui.data.DataSaver.offlineMode) return
+              Text(stringResource(R.string.vn_offline_badge), color = Color.White.copy(alpha = 0.8f),
+                  fontSize = 11.sp, modifier = modifier.padding(vertical = 3.dp))
+          }
+
+          @Composable
+          fun PlaybackSpeedNote''',
+          )
+          controls = src / "ui/immersive/player/PlayerControls.kt"
+          replace(controls, '        com.music.spotui.ui.components.PlaybackSpeedNote(',
+                  '''        com.music.spotui.ui.components.OfflinePlaybackBadge(Modifier.align(Alignment.CenterHorizontally))
+                  com.music.spotui.ui.components.PlaybackSpeedNote(''')
+          classicPlayer = src / "ui/screens/PlayerScreen.kt"
+          replace(classicPlayer, '                com.music.spotui.ui.components.PlaybackSpeedNote(',
+                  '''                com.music.spotui.ui.components.OfflinePlaybackBadge(Modifier.align(Alignment.CenterHorizontally))
+                          com.music.spotui.ui.components.PlaybackSpeedNote(''')
+
+          bridge = spotify / "resources/bridge/player-bridge.js"
+          replace(
+              bridge, '''      if (!target) throw new Error('no audio quality setting');
+                return !!(await target.setMediaPlaybackQuality({ audio: a.level }));''',
+              '''      if (!a.verifyLow) {
+                  if (!target) throw new Error('no audio quality setting');
+                  return !!(await target.setMediaPlaybackQuality({ audio: a.level }));
+                }
+
+                const streamer = harmony && harmony._streamer;
+                // A ready bridge can still have a streamer without its player. Bound the wait so a
+                // quality check cannot hold a play command while the SDK is still creating the player.
+                let timer;
+                const player = streamer && streamer._playerPromise
+                  ? await Promise.race([
+                      Promise.resolve(streamer._playerPromise).catch(() => null),
+                      new Promise(resolve => { timer = setTimeout(() => resolve(null), 250); }),
+                    ]).finally(() => clearTimeout(timer))
+                  : null;
+                const preferred = () => {
+                  const value = player && player._preferredMediaPlaybackQuality;
+                  return value && typeof value.audio === 'string' ? value.audio.toLowerCase() : '';
+                };
+                if (preferred() === 'low') return true;
+                const candidates = [...new Set([target, harmony, player])];
+                for (const candidate of candidates) {
+                  if (!candidate || typeof candidate.setMediaPlaybackQuality !== 'function') continue;
+                  try {
+                    const answer = await candidate.setMediaPlaybackQuality({ audio: 'low' });
+                    const level = preferred();
+                    if (level === 'low' || (!level && answer === true)) return true;
+                  } catch (_) {
+                    // A facade can decline while another local quality setter is available.
+                  }
+                }
+                return false;''',
+          )
+
+          player = spotify / "kotlin/app/myspoti/spotify/SpotifyPlayer.kt"
+          replace(
+              player,
+              '''                if (!it) {
+                              // The page's queue went with it''',
+              '''                if (!it) {
+                              lowAccepted = false
+                              // The page's queue went with it''',
+          )
+          replace(
+              player, '''        preloadedFor = key
+                  runCatching { bridge.call("player.preloadNext"''',
+              '''        preloadedFor = key
+                  ensureLowestQuality(recheck = true)
+                  runCatching { bridge.call("player.preloadNext"''',
+          )
+          replace(
+              player, '''        var attempt = 0
+                  while (true) {
+                      try {
+                          return bridge.call(method, args, timeoutMs, label = label)''',
+              '''        if (method == "player.play" || method == "player.next" || method == "player.previous" ||
+                      method == "queue.skipTo" || method == "player.resume"
+                  ) ensureLowestQuality(recheck = true)
+                  var attempt = 0
+                  while (true) {
+                      try {
+                          return bridge.call(method, args, timeoutMs, label = label)''',
+          )
+          replace(
+              player, '''        lastTrackState = shown
+                  setPageState(shown)''',
+              '''        val itemChanged = shown?.item?.uri != lastTrackState?.item?.uri
+                  lastTrackState = shown
+                  setPageState(shown)
+                  if (itemChanged && shown?.item?.kind == ItemKind.TRACK && wantsLowestQuality()) {
+                      scope.launch { ensureLowestQuality() }
+                  }''',
+          )
+          replace(
+              player, '''    suspend fun setAudioQuality(level: String) {
+                  audioQuality = level''',
+              '''    suspend fun setAudioQuality(level: String) {
+                  if (audioQuality != level) lowAccepted = false
+                  audioQuality = level''',
+          )
+          replace(
+              player, '''        mirroring = on
+                  publish()
+                  if (bridge.ready.value) applyAudioQuality()''',
+              '''        mirroring = on
+                  lowAccepted = false
+                  publish()
+                  if (bridge.ready.value) applyAudioQuality()''',
+          )
+          replace(
+              player, '''    private suspend fun applyAudioQuality() {
+                  val level = streamingLevel
+                  runCatching { bridge.call("player.setAudioQuality", buildJsonObject { put("level", level) }) }
+                      .onFailure { bridge.logger?.invoke("audio quality $level not set: ${it.message}") }
+              }''',
+              '''    private fun wantsLowestQuality(): Boolean =
+                  audioQuality == "low" && !mirrored && !remoteActive && !remoteControl && !engineHolds()
+
+              private suspend fun ensureLowestQuality(recheck: Boolean = false) {
+                  if (!wantsLowestQuality() || (lowAccepted && !recheck) || !bridge.ready.value) return
+                  withTimeoutOrNull(850L) {
+                      lowQualityLock.withLock {
+                          if (!wantsLowestQuality() || (lowAccepted && !recheck) || !bridge.ready.value) return@withLock
+                          try {
+                              val answer = bridge.call("player.setAudioQuality",
+                                  buildJsonObject { put("level", "low"); put("verifyLow", true) }, timeoutMs = 750L)
+                              if (wantsLowestQuality() && bridge.ready.value) {
+                                  lowAccepted = answer == kotlinx.serialization.json.JsonPrimitive(true)
+                                  bridge.logger?.invoke(if (lowAccepted) "lowest audio preference accepted" else "lowest audio preference not confirmed")
+                              }
+                          } catch (e: app.myspoti.spotify.bridge.BridgeException) {
+                              bridge.logger?.invoke("lowest audio preference not set: ${e.message}")
+                          }
+                      }
+                  }
+              }
+
+              private suspend fun applyAudioQuality() {
+                  if (wantsLowestQuality()) {
+                      ensureLowestQuality()
+                      return
+                  }
+                  val level = streamingLevel
+                  runCatching { bridge.call("player.setAudioQuality", buildJsonObject { put("level", level) }) }
+                      .onFailure { bridge.logger?.invoke("audio quality $level not set: ${it.message}") }
+              }
+
+              /** A user-requested offline session must not revive a stream on the next WebView load. */
+              fun stopOfflineReplay() {
+                  pausedByUser = true
+                  playingAtLoss = null
+                  pickAfterReload = null
+                  pickBeforeAd = null
+                  pickAfterPause = null
+                  intent = null
+              }''',
+          )
+          replace(player, 'import kotlinx.coroutines.flow.first',
+                  'import kotlinx.coroutines.flow.first\nimport kotlinx.coroutines.sync.withLock')
+
+          context_screen = src / "ui/screens/ContextScreen.kt"
+          replace(
+              context_screen,
+              '''            val force = fresh.also { fresh = false }
+                      val flow = when (type) {''',
+              '''            if (com.music.spotui.data.DataSaver.offlineMode) {
+                          if (_page.value !is Response.Success) {
+                              _page.value = Response.Error(Graph.app.getString(R.string.vn_offline_unavailable))
+                              // Allow the page to load again once the user goes back online.
+                              key = null
+                          }
+                          return@launch
+                      }
+                      val force = fresh.also { fresh = false }
+                      val flow = when (type) {''',
+          )
+          replace(
+              context_screen,
+              '''    remember(type, id) { vm.load(type, id) }
+              val resp by vm.page.collectAsState()''',
+              '''    val offline = com.music.spotui.data.DataSaver.offlineMode
+              remember(type, id, offline) { vm.load(type, id) }
+              val resp by vm.page.collectAsState()''',
+          )
+          replace(
+              context_screen, '                is Response.Success -> ContextContent(navController, vm, r.data)',
+              '                is Response.Success -> ContextContent(navController, vm, visibleOfflineContext(r.data))',
+          )
+          replace(
+              context_screen,
+              '''@OptIn(ExperimentalGlideComposeApi::class, androidx.compose.material3.ExperimentalMaterial3Api::class)
+          @Composable
+          private fun ContextContent''',
+              '''@Composable
+          internal fun visibleOfflineContext(page: ContextPageModel): ContextPageModel {
+              if (!com.music.spotui.data.DataSaver.offlineMode) return page
+              val shown by remember(page) {
+                  derivedStateOf {
+                      page.copy(tracks = page.tracks.filter {
+                          com.music.spotui.data.offline.OfflineStore.isDownloaded(it.spotifyTrackId.ifBlank { it.url })
+                      })
+                  }
+              }
+              return shown
+          }
+
+          @OptIn(ExperimentalGlideComposeApi::class, androidx.compose.material3.ExperimentalMaterial3Api::class)
+          @Composable
+          private fun ContextContent''',
+          )
+
+          immersive_context = src / "ui/immersive/screens/ImmersiveContextScreen.kt"
+          replace(
+              immersive_context,
+              '''    remember(type, id) { vm.load(type, id) }
+              val resp by vm.page.collectAsState()''',
+              '''    val offline = com.music.spotui.data.DataSaver.offlineMode
+              remember(type, id, offline) { vm.load(type, id) }
+              val resp by vm.page.collectAsState()''',
+          )
+          replace(
+              immersive_context, '            is Response.Success -> ImmersiveContextContent(navController, vm, r.data, sleeve)',
+              '''            is Response.Success -> ImmersiveContextContent(navController, vm,
+                          com.music.spotui.ui.screens.visibleOfflineContext(r.data), sleeve)''',
+          )
+
+          replace(
+              player,
+              '    @Volatile var audioQuality: String = "auto"',
+              '''    @Volatile var audioQuality: String = "auto"
+              @Volatile private var lowAccepted = false
+              private val lowQualityLock = kotlinx.coroutines.sync.Mutex()''',
+          )
+          replace(
+              song,
+              '    private fun applyQueue(q: app.myspoti.api.Queue?) {',
+              '''    private fun applyQueue(q: app.myspoti.api.Queue?) {
+                  if (com.music.spotui.data.DataSaver.offlineMode) return''',
+          )
+          VNERA_PYTHON
+
       - name: Build Debug APK
         run: |
           chmod +x gradlew
