@@ -9017,6 +9017,222 @@ jobs:
           )
           VNERA_PYTHON
 
+      - name: Add an audible two-beat AutoMix loop option
+        shell: bash
+        run: |
+          python3 <<'VNERA_PYTHON'
+          from pathlib import Path
+
+
+          def replace(path, old, new):
+              text = path.read_text(encoding="utf-8")
+              assert text.count(old) == 1, (str(path), old[:120])
+              path.write_text(text.replace(old, new, 1), encoding="utf-8")
+
+
+          core = Path("automix/src/main/kotlin/app/myspoti/automix/segue")
+          replace(core / "SegueTuning.kt", "enum class OutroLoops { STYLE, SHORT, OFF }",
+                  "enum class OutroLoops { STYLE, SHORT, OFF, BEAT_ENTRY }")
+
+          styles = core / "OrpheonStyles.kt"
+          replace(styles,
+              '''    private fun loopOut(style: OrpheonStyle, place: StylePlace): Shape {
+                  val beat = beat(place)''',
+              '''    private fun loopOut(style: OrpheonStyle, place: StylePlace): Shape {
+                  if (tuning.outroLoops == OutroLoops.BEAT_ENTRY && place.beats >= 4 && place.beatSec != null) {
+                      // Two original beats and a two-beat repeat, then a short handover to the downbeat.
+                      val sliceStart = place.startUs + (place.spanUs * ((place.beats - 4).toDouble() / place.beats)).roundToLong()
+                      val sliceLength = (place.beatSec * 2_000_000).roundToInt()
+                      val handover = 1.0 - beat(place) * 0.25
+                      val points = listOf(0.0) + base.grid(handover, 1.0, 6)
+                      fun progress(x: Double) = ((x - handover) / (1.0 - handover)).coerceIn(0.0, 1.0)
+                      return Shape(
+                          listOf(base.level(out, points) { 1.0 - progress(it) }, base.level(inc, points, ::progress)),
+                          listOf(SeguePlan.Gesture(GestureKind.LOOP, sliceStart, sliceLength)),
+                      )
+                  }
+                  val beat = beat(place)''')
+
+          policy = core / "OrpheonPolicy.kt"
+          replace(policy,
+              '''                val chosen = draw(left)
+                          val plan = build(family, chosen)''',
+              '''                val preferred = if (all.outroLoops == OutroLoops.BEAT_ENTRY && family == OrpheonFamily.LOCKED) {
+                              left.filter { it.style.sound == StyleSound.LOOP_OUT && it.score >= t.lockMinScore }
+                          } else emptyList()
+                          val chosen = draw(preferred.ifEmpty { left })
+                          val plan = build(family, chosen)''')
+          replace(policy,
+              '''                if (loopStyle && (all.outroLoops == OutroLoops.OFF ||
+                                  (all.outroLoops == OutroLoops.SHORT && !r.eq))) continue''',
+              '''                if (loopStyle && (all.outroLoops == OutroLoops.OFF ||
+                                  (all.outroLoops != OutroLoops.STYLE && !r.eq))) continue''')
+          replace(policy,
+              '''                        if (loopStyle && all.outroLoops == OutroLoops.SHORT) {
+                                      val beatsA = barsA * a.beatsPerBar
+                                      if (beatsA < 3 || spanA / beatsA !in 0.25..1.0) continue
+                                  }''',
+              '''                        if (loopStyle && all.outroLoops != OutroLoops.STYLE) {
+                                      val beatsA = barsA * a.beatsPerBar
+                                      val minimumBeats = if (all.outroLoops == OutroLoops.BEAT_ENTRY) 4 else 3
+                                      if (beatsA < minimumBeats || spanA / beatsA !in 0.25..1.0) continue
+                                  }''')
+
+          app = Path("app/src/main")
+          src = app / "java/com/music/spotui"
+          automix = src / "automix/AutoMix.kt"
+          replace(automix,
+              '''    var shortOutroLoop by mutableStateOf(Graph.app.getSharedPreferences(PREFS, 0).getBoolean("automix_short_outro_loop", false))
+                  private set
+
+              val shortOutroLoopAvailable: Boolean get() = segueActive && orpheon && djEq
+
+              fun changeShortOutroLoop(value: Boolean) {
+                  shortOutroLoop = value
+                  Graph.app.getSharedPreferences(PREFS, 0).edit().putBoolean("automix_short_outro_loop", value).apply()
+                  com.music.spotui.di.LocalPlayer.autoMixSettingsChanged()
+              }''',
+              '''    private const val OUTRO_LOOP_MODE = "automix_outro_loop_mode"
+              private const val LEGACY_OUTRO_LOOP = "automix_short_outro_loop"
+
+              var outroLoopMode by mutableStateOf(Graph.app.getSharedPreferences(PREFS, 0).let {
+                  it.getInt(OUTRO_LOOP_MODE, if (it.getBoolean(LEGACY_OUTRO_LOOP, false)) 1 else 0).coerceIn(0, 2)
+              })
+                  private set
+
+              val outroLoopAvailable: Boolean get() = segueActive && orpheon && djEq
+
+              fun changeOutroLoopMode(mode: Int) {
+                  if (mode !in 0..2 || mode == outroLoopMode) return
+                  outroLoopMode = mode
+                  Graph.app.getSharedPreferences(PREFS, 0).edit()
+                      .putInt(OUTRO_LOOP_MODE, mode)
+                      .putBoolean(LEGACY_OUTRO_LOOP, mode == 1)
+                      .apply()
+                  com.music.spotui.di.LocalPlayer.autoMixSettingsChanged()
+              }''')
+          replace(automix,
+              '''                    shortOutroLoop -> app.myspoti.automix.segue.OutroLoops.SHORT''',
+              '''                    outroLoopMode == 1 -> app.myspoti.automix.segue.OutroLoops.SHORT
+                              outroLoopMode == 2 -> app.myspoti.automix.segue.OutroLoops.BEAT_ENTRY''')
+
+          classic = src / "ui/screens/SettingsScreen.kt"
+          replace(classic,
+              '''    fun Chip(label: String, selected: Boolean, onClick: () -> Unit) = Text(''',
+              '''    fun Chip(label: String, selected: Boolean, enabled: Boolean = true, onClick: () -> Unit) = Text(''')
+          replace(classic,
+              '''            .background(if (selected) com.music.spotui.ui.theme.AppAccent else tone(0xFF2A2A2A))
+                      .clickable(onClick = onClick)''',
+              '''            .background(if (selected) com.music.spotui.ui.theme.AppAccent else tone(0xFF2A2A2A))
+                      .clickable(enabled = enabled, onClick = onClick)''')
+          s = classic.read_text(encoding="utf-8")
+          start = s.index("        // Chips wrap:")
+          end = s.index("        Choices(R.string.settings_automix_on_next", start)
+          block = s[start:end].replace("pick: (Int) -> Unit) =", "pick: (Int) -> Unit, enabled: Boolean = true) =")
+          block = block.replace("Chip(stringResource(l), selected == i)", "Chip(stringResource(l), selected == i, enabled = enabled)")
+          classic.write_text(s[:start] + s[end:], encoding="utf-8")
+          replace(classic,
+              '''        OptionRow(
+                      label = stringResource(R.string.vn_automix_outro_loop),
+                      detail = stringResource(R.string.vn_automix_outro_loop_detail),
+                      checked = automix.shortOutroLoop,
+                      enabled = automix.shortOutroLoopAvailable,
+                      onChecked = automix::changeShortOutroLoop,
+                  )''',
+              block.rstrip() + '''
+                  Choices(
+                      R.string.vn_automix_outro_modes, R.string.vn_automix_outro_modes_detail,
+                      listOf(R.string.settings_crossfade_off, R.string.vn_automix_outro_loop, R.string.vn_automix_outro_beat_entry),
+                      automix.outroLoopMode, automix::changeOutroLoopMode, enabled = automix.outroLoopAvailable,
+                  )''')
+
+          immersive = src / "ui/immersive/pages/ImmersiveSettingsScreen.kt"
+          replace(immersive,
+              '''        if (mode == TransitionMode.AUTOMIX) immersiveGroup("automix", headerRes = R.string.settings_automix_options, footerRes = R.string.settings_automix_detail) {
+                      row {
+                          ImmersiveSwitchRow(
+                              stringResource(R.string.vn_automix_outro_loop),
+                              checked = automix.shortOutroLoop,
+                              enabled = automix.shortOutroLoopAvailable,
+                              onChecked = automix::changeShortOutroLoop,
+                              detail = stringResource(R.string.vn_automix_outro_loop_detail),
+                          )
+                      }''',
+              '''        if (mode == TransitionMode.AUTOMIX) immersiveGroup("automix-outro", headerRes = R.string.vn_automix_outro_modes, footerRes = R.string.vn_automix_outro_modes_detail) {
+                      listOf(R.string.settings_crossfade_off, R.string.vn_automix_outro_loop, R.string.vn_automix_outro_beat_entry).forEachIndexed { i, label ->
+                          row {
+                              ImmersiveChoiceRow(
+                                  title = stringResource(label),
+                                  selected = automix.outroLoopMode == i,
+                                  onClick = { automix.changeOutroLoopMode(i) },
+                                  enabled = automix.outroLoopAvailable,
+                                  detail = if (i == 2) stringResource(R.string.vn_automix_outro_beat_entry_detail) else null,
+                              )
+                          }
+                      }
+                  }
+                  if (mode == TransitionMode.AUTOMIX) immersiveGroup("automix", headerRes = R.string.settings_automix_options, footerRes = R.string.settings_automix_detail) {''')
+
+          page = src / "ui/immersive/pages/ImmersivePage.kt"
+          replace(page,
+              '''    selected: Boolean,
+              onClick: () -> Unit,
+              detail: String? = null,
+          ) {
+              val reduce = rememberReduceMotion()''',
+              '''    selected: Boolean,
+              onClick: () -> Unit,
+              detail: String? = null,
+              enabled: Boolean = true,
+          ) {
+              val reduce = rememberReduceMotion()''')
+          replace(page,
+              '''        detail = detail,
+                  onClick = onClick,
+                  trailing = { Icon(Icons.Rounded.Check, null, tint = color, modifier = Modifier.size(22.dp)) },''',
+              '''        detail = detail,
+                  onClick = onClick,
+                  enabled = enabled,
+                  trailing = { Icon(Icons.Rounded.Check, null, tint = color, modifier = Modifier.size(22.dp)) },''')
+
+          for lang, labels in (
+              ("values", (
+                  "Outro loop",
+                  "For suitable transitions with Beat Blend, Segue, Orpheon and DJ EQ enabled.",
+                  "Loop and beat entry",
+                  "Repeats two beats once, then brings the next track in on the beat.",
+              )),
+              ("values-el", (
+                  "Loop στο τέλος του τραγουδιού",
+                  "Για κατάλληλες μεταβάσεις με μίξη στον ρυθμό, Segue, Orpheon και DJ EQ ενεργά.",
+                  "Loop και είσοδος στο beat",
+                  "Επαναλαμβάνει δύο beats μία φορά και φέρνει το επόμενο τραγούδι στον ρυθμό.",
+              )),
+          ):
+              keys = ("vn_automix_outro_modes", "vn_automix_outro_modes_detail",
+                      "vn_automix_outro_beat_entry", "vn_automix_outro_beat_entry_detail")
+              strings = "".join(f'    <string name="{key}">{label}</string>\n' for key, label in zip(keys, labels))
+              replace(app / "res" / lang / "vnera_automix_outro.xml", "</resources>", strings + "</resources>")
+
+          test = Path("automix/src/test/kotlin/app/myspoti/automix/segue/OrpheonPlannerTest.kt")
+          replace(test,
+              '''    @Test fun theOutgoingSongIsNotCutInTheMiddleOfALine() {''',
+              '''    @Test fun beatEntryRepeatsTwoBeatsAndKeepsTheIncomingMutedUntilTheHandover() {
+                  val style = OrpheonStyles.CATALOGUE.first { it.id == "hiphop-loop" }
+                  val shape = OrpheonLanes(t.copy(outroLoops = OutroLoops.BEAT_ENTRY))
+                      .shape(style, StylePlace(4.0, 10_000_000L, 4_000_000L, 0.5, 8), eq = true)
+                  val gesture = shape.gestures.single()
+                  assertEquals(GestureKind.LOOP, gesture.kind)
+                  assertEquals(12_000_000L, gesture.atUs)
+                  assertEquals(1_000_000, gesture.units)
+                  val incoming = shape.lanes.single { it.side == LaneSide.INCOMING && it.target == Target.LEVEL }
+                  assertTrue(incoming.knots.filter { it.t <= 960_000 }.all { it.valueMilli == null })
+                  assertEquals(0L, incoming.knots.last().valueMilli ?: Long.MIN_VALUE)
+              }
+
+              @Test fun theOutgoingSongIsNotCutInTheMiddleOfALine() {''')
+          VNERA_PYTHON
+
       - name: Build Debug APK
         run: |
           chmod +x gradlew
