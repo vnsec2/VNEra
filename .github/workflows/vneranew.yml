@@ -8431,6 +8431,56 @@ jobs:
           path.write_text(source[:start] + new + source[end:], encoding="utf-8")
           VNERA_PYTHON
 
+      - name: Prefer the next available bitrate on the same track
+        shell: bash
+        run: |
+          python3 <<'VNERA_PYTHON'
+          from pathlib import Path
+
+
+          def replace(path, old, new):
+              text = path.read_text(encoding="utf-8")
+              if text.count(old) != 1:
+                  raise SystemExit(f"Expected one match in {path}: {old[:120]!r}")
+              path.write_text(text.replace(old, new, 1), encoding="utf-8")
+
+
+          core = Path("engine/src/commonMain/kotlin/app/myspoti/engine")
+          resolver = core / "Resolver.kt"
+          replace(
+              resolver,
+              '''                known.filter { (file, _) -> file.bitrate!! <= bitrateLimit }
+                              .maxByOrNull { (file, _) -> file.bitrate!! }
+                              ?: known.minByOrNull { (file, _) -> file.bitrate!! }''',
+              '''                // Exact bitrate first, then the next available quality for this track.
+                          known.filter { (file, _) -> file.bitrate!! >= bitrateLimit }
+                              .minByOrNull { (file, _) -> file.bitrate!! }
+                              ?: known.maxByOrNull { (file, _) -> file.bitrate!! }''',
+          )
+
+          test = Path("engine/src/jvmTest/kotlin/app/myspoti/engine/MirrorModeTest.kt")
+          replace(
+              test, '    fun requested_bitrate_uses_only_supported_audio_and_falls_back_to_smallest() {',
+              '    fun requested_bitrate_uses_the_next_supported_quality_for_the_same_track() {',
+          )
+          replace(
+              test, '''        assertEquals(128_000, Resolver.chooseFile(withDual, filter, bitrateLimit = 160_000)!!.bitrate)
+                  assertEquals(256_000, Resolver.chooseFile(withDual, filter)!!.bitrate)''',
+              '''        assertEquals(256_000, Resolver.chooseFile(withDual, filter, bitrateLimit = 160_000)!!.bitrate)
+                  val withoutHigher = filter and (1L shl 11).inv()
+                  assertEquals(128_000, Resolver.chooseFile(withDual, withoutHigher, bitrateLimit = 160_000)!!.bitrate)
+                  val withoutExact = filter and (1L shl 3).inv()
+                  assertEquals(128_000, Resolver.chooseFile(withDual, withoutExact, bitrateLimit = 96_000)!!.bitrate)
+                  assertEquals(256_000, Resolver.chooseFile(withDual, filter)!!.bitrate)''',
+          )
+          for path in (resolver, core / "NativeEngine.kt", test,
+                       Path("app/src/main/java/com/music/spotui/di/NativeAudio.kt")):
+              text = path.read_text(encoding="utf-8")
+              assert "bitrateLimit" in text
+              updated = text.replace("bitrateLimit", "targetBitrate").replace("preferredBitrateLimit", "preferredBitrate")
+              path.write_text(updated, encoding="utf-8")
+          VNERA_PYTHON
+
       - name: Build Debug APK
         run: |
           chmod +x gradlew
