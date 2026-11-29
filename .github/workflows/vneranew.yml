@@ -8156,8 +8156,10 @@ jobs:
 
           replace(
               player,
-              '    @Volatile var audioQuality: String = "auto"',
               '''    @Volatile var audioQuality: String = "auto"
+                  private set''',
+              '''    @Volatile var audioQuality: String = "auto"
+                  private set
               @Volatile private var lowAccepted = false
               private val lowQualityLock = kotlinx.coroutines.sync.Mutex()''',
           )
