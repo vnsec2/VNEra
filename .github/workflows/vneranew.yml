@@ -194,6 +194,7 @@ jobs:
               private const val KEY_MANUAL_QUEUE_BADGE = "manual_queue_badge"
               const val PLAYER_FOCUS_AVAILABLE = false
               private const val KEY_PLAYER_FOCUS_CANVAS = "player_focus_canvas"
+              private const val KEY_CLIP_BUTTON_FOCUS_ONLY = "clip_button_focus_only"
               private const val KEY_PLAYER_FOCUS_ENABLED = "player_focus_enabled"
               const val PLAYER_DURATION_SETTING_AVAILABLE = false
               private const val KEY_PLAYER_SHOW_TOTAL_DURATION = "player_show_total_duration"
@@ -245,6 +246,8 @@ jobs:
               var playbackAlertsEnabled by mutableStateOf(false); private set
               var playerVolumeHoldMuteEnabled by mutableStateOf(false); private set
               var playerFocusCanvas by mutableStateOf(false)
+                  private set
+              var clipButtonFocusOnly by mutableStateOf(false)
                   private set
               var playerFocusEnabled by mutableStateOf(false)
                   private set
@@ -454,6 +457,7 @@ jobs:
                   playbackAlertsEnabled = false
                   playerVolumeHoldMuteEnabled = sp.getBoolean(KEY_PLAYER_VOLUME_HOLD_MUTE, false)
                   playerFocusCanvas = sp.getBoolean(KEY_PLAYER_FOCUS_CANVAS, false)
+                  clipButtonFocusOnly = sp.getBoolean(KEY_CLIP_BUTTON_FOCUS_ONLY, false)
                   playerFocusEnabled = sp.getBoolean(KEY_PLAYER_FOCUS_ENABLED, false)
                   playerShowTotalDuration = sp.getBoolean(KEY_PLAYER_SHOW_TOTAL_DURATION, false)
                   homeCustomBackground = sp.getBoolean(KEY_HOME_CUSTOM_BACKGROUND, false)
@@ -534,6 +538,10 @@ jobs:
               fun updatePlayerFocusCanvas(c: Context, enabled: Boolean) {
                   playerFocusCanvas = enabled
                   prefs(c).edit().putBoolean(KEY_PLAYER_FOCUS_CANVAS, enabled).apply()
+              }
+              fun updateClipButtonFocusOnly(c: Context, enabled: Boolean) {
+                  clipButtonFocusOnly = enabled
+                  prefs(c).edit().putBoolean(KEY_CLIP_BUTTON_FOCUS_ONLY, enabled).apply()
               }
               fun updatePlayerFocusEnabled(c: Context, enabled: Boolean) {
                   playerFocusEnabled = enabled
@@ -758,6 +766,7 @@ jobs:
                   KEY_PLAYBACK_ALERTS,
                   KEY_PLAYER_VOLUME_HOLD_MUTE,
                   KEY_PLAYER_FOCUS_CANVAS,
+                  KEY_CLIP_BUTTON_FOCUS_ONLY,
                   KEY_PLAYER_FOCUS_ENABLED,
                   KEY_PLAYER_SHOW_TOTAL_DURATION,
                   KEY_HOME_CUSTOM_BACKGROUND,
@@ -1418,7 +1427,8 @@ jobs:
           }
 
           @Composable
-          fun VnVideoclipButton(modifier: Modifier = Modifier) {
+          fun VnVideoclipButton(modifier: Modifier = Modifier, inFocusView: Boolean = false) {
+              if (VnFpsPref.clipButtonFocusOnly && !inFocusView) return
               val controller = MusicVideoController
               val playingItem = SongPlayer.nowPlaying.value
               val trackId = SongPlayer.currentTrackId
@@ -2580,6 +2590,13 @@ jobs:
                               onCheckedChange = { VnFpsPref.updatePlayerFocusCanvas(c, it) }
                           )
                       }
+                      VnCardDivider()
+                      VnNativeSwitchRow(
+                          title = "Εμφάνισε το κουμπί Videoclip μόνο στην Καθαρή προβολή",
+                          subtitle = "Το κουμπί εμφανίζεται αφού ανοίξεις την Καθαρή προβολή, όταν υπάρχει διαθέσιμο βίντεο.",
+                          checked = VnFpsPref.clipButtonFocusOnly,
+                          onCheckedChange = { VnFpsPref.updateClipButtonFocusOnly(c, it) }
+                      )
                       VnCardDivider()
                   }
 
@@ -6176,7 +6193,7 @@ jobs:
                       modifier = Modifier.padding(top = 10.dp),
                       currentLineOnly = true,
                   )
-                  VnVideoclipButton(modifier = Modifier.padding(top = 6.dp))
+                  VnVideoclipButton(modifier = Modifier.padding(top = 6.dp), inFocusView = true)
               }
           }
           VNERA_KOTLIN
@@ -6657,7 +6674,7 @@ jobs:
               <string name="vn_clip_controls_stay">Never</string>
               <string name="vn_clip_seconds">s</string>
               <string name="vn_clip_cache">Videoclip cache</string>
-              <string name="vn_clip_cache_detail">%1$s used. Keeps recently played video for faster switching. Uses the shared cache limit and its clearing settings.</string>
+              <string name="vn_clip_cache_detail">%1$s used. Saved clips are kept between launches unless Clear media on startup is on. When more space is needed, the least recently used clips are removed first.</string>
           </resources>
           VNERA_XML
           cat > app/src/main/res/values-el/vnera_clip_options.xml <<'VNERA_XML'
@@ -6669,7 +6686,7 @@ jobs:
               <string name="vn_clip_controls_stay">Ποτέ</string>
               <string name="vn_clip_seconds">δ</string>
               <string name="vn_clip_cache">Cache Videoclip</string>
-              <string name="vn_clip_cache_detail">%1$s σε χρήση. Κρατά πρόσφατα βίντεο για γρήγορη εναλλαγή. Ισχύουν το κοινό όριο και η εκκαθάριση της cache.</string>
+              <string name="vn_clip_cache_detail">%1$s σε χρήση. Τα αποθηκευμένα βίντεο μένουν ανάμεσα στα ανοίγματα, εκτός αν καθαρίζεις τα πολυμέσα στην εκκίνηση. Όταν χρειάζεται χώρος, διαγράφονται πρώτα τα clips που έχουν χρησιμοποιηθεί λιγότερο πρόσφατα.</string>
           </resources>
           VNERA_XML
 
@@ -6838,6 +6855,225 @@ jobs:
               <string name="vn_automix_outro_loop_detail">Επαναλαμβάνει ένα μικρό μέρος του τραγουδιού στις κατάλληλες μεταβάσεις. Χρειάζεται μίξη στον ρυθμό, Segue, Orpheon και DJ EQ.</string>
           </resources>
           VNERA_XML
+
+      - name: Retain saved Videoclip cache entries
+        if: github.ref == 'refs/heads/VNERaBase1.0.10'
+        run: |
+          python3 <<'VNERA_PYTHON'
+          from pathlib import Path
+
+          root = Path("app/src/main/java/com/music/spotui")
+          changes = {}
+
+          def replace(file, old, new):
+              path = root / file
+              source = changes.get(path)
+              if source is None:
+                  source = path.read_text(encoding="utf-8")
+              if source.count(old) != 1:
+                  raise SystemExit(f"{file}: expected one occurrence of {old.splitlines()[0]}")
+              changes[path] = source.replace(old, new, 1)
+
+          startup = "data/MediaCacheStartup.kt"
+          replace(startup, "import androidx.media3.datasource.cache.LeastRecentlyUsedCacheEvictor\n", "")
+          replace(startup, "LeastRecentlyUsedCacheEvictor(limit)", "PlaybackCacheEvictor(limit)")
+
+          storage = "data/AppStorage.kt"
+          replace(storage, """    @androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
+              suspend fun usage""", """    @androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
+              internal fun clipStreamBytes(cache: androidx.media3.datasource.cache.Cache): Long =
+                  cache.keys.filter { it.startsWith(com.music.spotui.video.MusicVideoController.CLIP_CACHE_PREFIX) }.sumOf { key ->
+                      cache.getCachedSpans(key).sumOf { it.length }
+                  }
+
+              @androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
+              suspend fun usage""")
+          replace(storage, """            media.keys.filter { it.startsWith(clips.CLIP_CACHE_PREFIX) }.sumOf { key ->
+                          media.getCachedSpans(key).sumOf { it.length }
+                      }
+          """, """            clipStreamBytes(media)
+          """)
+
+          controller = "video/MusicVideoController.kt"
+          replace(controller, """                androidx.media3.datasource.cache.CacheDataSource.Factory()
+                              .setCache(SongPlayer.mediaCache(app))
+                              .setCacheKeyFactory { key }
+          """, """                val cache = SongPlayer.mediaCache(app)
+                          androidx.media3.datasource.cache.CacheDataSource.Factory()
+                              .setCache(cache)
+                              .setCacheKeyFactory { key }
+                              .setCacheWriteDataSinkFactory { com.music.spotui.data.ClipCacheWriteSink(cache, key) }
+          """)
+          replace(controller, """        recentAnswer(trackId)?.let { return@synchronized it }
+                  runCatching {""", """        recentAnswer(trackId)?.let { return@synchronized it }
+                  if (!ClipPreferences.cacheEnabled) return@synchronized null
+                  runCatching {""")
+          replace(controller, """            // A file that is read stays among the recent ones when old entries are pruned.
+                      if (System.currentTimeMillis() - f.lastModified() > 86_400_000L) f.setLastModified(System.currentTimeMillis())
+          """, "")
+          replace(controller, """    private fun writeCache(trackId: String, s: State) {
+                  synchronized(cacheLock) {""", """    private fun writeCache(trackId: String, s: State) {
+                  synchronized(cacheLock) {
+                      if (!ClipPreferences.cacheEnabled) {
+                          remember(trackId, s)
+                          return
+                      }""")
+          replace(controller, """    // Disk and cache folder stay small: old answers go, and clip files a killed run left behind.
+              private const val KEEP_FILES = 300
+              private const val KEEP_MS = 60 * 86_400_000L
+          """, """    // Expire negative lookups and orphaned analysis files; keep successful matches until a cache clear.
+          """)
+          replace(controller, """            val kept = (cacheDir.listFiles() ?: return).filter { f ->
+                          val expired = !f.isFile || now - f.lastModified() > KEEP_MS || (f.name.endsWith(".json") && runCatching {
+                              JSONObject(f.readText()).let { it.optBoolean("none") && now - it.optLong("at") >= NONE_TTL_MS }
+                          }.getOrDefault(false))
+                          if (expired && f.isFile) f.delete()
+                          !expired
+                      }
+                      kept.sortedByDescending { it.lastModified() }.drop(KEEP_FILES).forEach { it.delete() }
+          """, """            cacheDir.listFiles { f -> f.isFile && f.name.endsWith(".json") }?.forEach { f ->
+                          val expiredMiss = runCatching {
+                              val answer = JSONObject(f.readText())
+                              answer.optBoolean("none") && now - answer.optLong("at") >= NONE_TTL_MS
+                          }.getOrDefault(false)
+                          if (expiredMiss) f.delete()
+                      }
+          """)
+
+          for path, source in changes.items():
+              path.write_text(source, encoding="utf-8")
+          VNERA_PYTHON
+          cat > app/src/main/java/com/music/spotui/data/PlaybackCacheEvictor.kt <<'VNERA_KOTLIN'
+          package com.music.spotui.data
+
+          import androidx.media3.common.util.UnstableApi
+          import androidx.media3.datasource.cache.Cache
+          import androidx.media3.datasource.cache.CacheEvictor
+          import androidx.media3.datasource.cache.CacheSpan
+          import com.music.spotui.video.MusicVideoController.CLIP_CACHE_PREFIX
+          import java.util.TreeSet
+
+          /** Group the cached resolutions of one clip; URL-only keys retain their full identity. */
+          internal fun clipCacheGroup(key: String): String? {
+              if (!key.startsWith(CLIP_CACHE_PREFIX)) return null
+              val identity = key.removePrefix(CLIP_CACHE_PREFIX)
+              return if ("://" in identity) key else identity.substringBefore(':')
+          }
+
+          /** Give new clips space by removing least recently used clips, keeping all spans of the current clip. */
+          @UnstableApi
+          internal class PlaybackCacheEvictor(private val limit: Long) : CacheEvictor {
+              private val ordinary = TreeSet(compareBy<CacheSpan>({ it.lastTouchTimestamp }, { it.key }, { it.position }))
+              private val clips = mutableMapOf<String, MutableSet<CacheSpan>>()
+              private var initialized = false
+
+              override fun requiresCacheSpanTouches() = true
+
+              override fun onCacheInitialized() {
+                  initialized = true
+              }
+
+              override fun onStartFile(cache: Cache, key: String, position: Long, length: Long) {
+                  trim(cache, length.coerceIn(0L, limit), clipCacheGroup(key))
+              }
+
+              override fun onSpanAdded(cache: Cache, span: CacheSpan) {
+                  add(span)
+                  trim(cache, 0L, if (initialized) clipCacheGroup(span.key) else null)
+              }
+
+              override fun onSpanRemoved(cache: Cache, span: CacheSpan) = remove(span)
+
+              override fun onSpanTouched(cache: Cache, oldSpan: CacheSpan, newSpan: CacheSpan) {
+                  remove(oldSpan)
+                  add(newSpan)
+              }
+
+              private fun add(span: CacheSpan) {
+                  val group = clipCacheGroup(span.key)
+                  if (group == null) ordinary.add(span)
+                  else clips.getOrPut(group) { mutableSetOf() }.add(span)
+              }
+
+              private fun remove(span: CacheSpan) {
+                  val group = clipCacheGroup(span.key)
+                  if (group == null) {
+                      ordinary.remove(span)
+                  } else {
+                      val entries = clips[group] ?: return
+                      entries.remove(span)
+                      if (entries.isEmpty()) clips.remove(group)
+                  }
+              }
+
+              private fun trim(cache: Cache, incomingBytes: Long, currentClip: String?) {
+                  while (cache.cacheSpace > limit - incomingBytes) {
+                      val oldestClip = if (currentClip == null) null else clips.entries
+                          .filter { it.key != currentClip }
+                          .minWithOrNull(compareBy({ it.value.maxOf(CacheSpan::lastTouchTimestamp) }, { it.key }))
+                      if (oldestClip != null) {
+                          val keys = oldestClip.value.mapTo(mutableSetOf(), CacheSpan::key)
+                          clips.remove(oldestClip.key)
+                          keys.forEach(cache::removeResource)
+                      } else {
+                          val oldestMedia = ordinary.pollFirst() ?: break
+                          cache.removeSpan(oldestMedia)
+                      }
+                  }
+              }
+          }
+          VNERA_KOTLIN
+          cat > app/src/main/java/com/music/spotui/data/ClipCacheWriteSink.kt <<'VNERA_KOTLIN'
+          package com.music.spotui.data
+
+          import androidx.media3.common.util.UnstableApi
+          import androidx.media3.datasource.DataSink
+          import androidx.media3.datasource.DataSpec
+          import androidx.media3.datasource.cache.Cache
+          import androidx.media3.datasource.cache.CacheDataSink
+
+          /** Limit the current clip's writes while allowing the evictor to free space from older clips. */
+          @UnstableApi
+          internal class ClipCacheWriteSink(
+              private val cache: Cache,
+              private val clipKey: String,
+          ) : DataSink {
+              private var sink: DataSink? = null
+              private var remaining = 0L
+
+              override fun open(dataSpec: DataSpec) {
+                  val limit = (AppStorage.mediaCacheMbOpen ?: AppStorage.mediaCacheMb) * 1024L * 1024L
+                  val group = clipCacheGroup(clipKey) ?: return
+                  val currentBytes = cache.keys.filter { clipCacheGroup(it) == group }.sumOf { key ->
+                      cache.getCachedSpans(key).sumOf { it.length }
+                  }
+                  val available = (limit - currentBytes).coerceAtLeast(0L)
+                  val requested = dataSpec.length.takeIf { it > 0 } ?: UNKNOWN_LENGTH_BUDGET
+                  remaining = minOf(requested, available)
+                  if (remaining == 0L) return
+                  sink = CacheDataSink.Factory().setCache(cache).createDataSink()
+                  sink?.open(dataSpec.subrange(0, remaining))
+              }
+
+              override fun write(buffer: ByteArray, offset: Int, length: Int) {
+                  val count = minOf(remaining, length.toLong()).toInt()
+                  if (count == 0) return
+                  sink?.write(buffer, offset, count)
+                  remaining -= count
+              }
+
+              override fun close() {
+                  val current = sink
+                  sink = null
+                  remaining = 0
+                  current?.close()
+              }
+
+              private companion object {
+                  const val UNKNOWN_LENGTH_BUDGET = 5L * 1024L * 1024L
+              }
+          }
+          VNERA_KOTLIN
 
       - name: Build Debug APK
         run: |
