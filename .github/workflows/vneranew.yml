@@ -6802,6 +6802,21 @@ jobs:
           }
          VNERA_PATCH
 
+      - name: Ignore empty audio buffers in the native volume processor
+        run: |1
+         git apply <<'VNERA_PATCH'
+         diff --git a/engine-android/src/main/kotlin/app/myspoti/engine/android/SteadyVolumeProcessor.kt b/engine-android/src/main/kotlin/app/myspoti/engine/android/SteadyVolumeProcessor.kt
+         index 130f9d3..63648a9 100644
+         --- a/engine-android/src/main/kotlin/app/myspoti/engine/android/SteadyVolumeProcessor.kt
+         +++ b/engine-android/src/main/kotlin/app/myspoti/engine/android/SteadyVolumeProcessor.kt
+         @@ -153,4 +153,5 @@ class SteadyVolumeProcessor(private val mode: () -> SteadyVolumeMode) : BaseAudi
+          
+              override fun queueInput(inputBuffer: ByteBuffer) {
+         +        if (!inputBuffer.hasRemaining()) return
+                  motion.observe(inputBuffer, sampleRate, frame.size, floating)
+                  val out = replaceOutputBuffer(inputBuffer.remaining())
+         VNERA_PATCH
+
       - name: Build Debug APK
         run: |
           chmod +x gradlew
