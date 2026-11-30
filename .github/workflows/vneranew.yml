@@ -8134,6 +8134,58 @@ jobs:
           """)
           VNERA_PYTHON
 
+      - name: Fix narrow Immersive Genius notes
+        if: github.ref == 'refs/heads/VNERaBase1.0.10'
+        shell: bash
+        run: |
+          python3 <<'VNERA_PYTHON'
+          from pathlib import Path
+
+          path = Path("app/src/main/java/com/music/spotui/ui/immersive/sheets/ImmersiveMeaningSheet.kt")
+          source = path.read_text()
+
+          def replace(old, new):
+              global source
+              if source.count(old) != 1:
+                  raise SystemExit(f"Expected one matching block in {path}: {old[:100]}")
+              source = source.replace(old, new, 1)
+
+          replace("import androidx.compose.foundation.layout.Column\n", """import androidx.compose.foundation.layout.Column
+          import androidx.compose.foundation.layout.ExperimentalLayoutApi
+          import androidx.compose.foundation.layout.FlowRow
+          """)
+          replace("@Composable\nprivate fun MeaningFooter(", "@OptIn(ExperimentalLayoutApi::class)\n@Composable\nprivate fun MeaningFooter(")
+          replace("""    Row(
+                  Modifier.fillMaxWidth().padding(start = 22.dp, end = 12.dp, top = 10.dp),
+                  verticalAlignment = Alignment.CenterVertically,
+              ) {
+                  Column(Modifier.weight(1f)) {
+                      Text(stringResource(R.string.immersive_genius_source), style = Immersive.Caption.copy(color = Immersive.TextSecondary))
+                      if (votes != null && votes > 0) {
+                          Text(pluralStringResource(R.plurals.immersive_genius_upvotes, votes, votes), style = Immersive.Caption.copy(color = Immersive.TextTertiary))
+                      }
+                  }
+                  when {""", """    Column(Modifier.fillMaxWidth().padding(start = 22.dp, end = 22.dp, top = 10.dp)) {
+                  Text(stringResource(R.string.immersive_genius_source), style = Immersive.Caption.copy(color = Immersive.TextSecondary))
+                  if (votes != null && votes > 0) {
+                      Text(pluralStringResource(R.plurals.immersive_genius_upvotes, votes, votes), style = Immersive.Caption.copy(color = Immersive.TextTertiary))
+                  }
+              }
+              FlowRow(
+                  modifier = Modifier.fillMaxWidth().padding(horizontal = 22.dp, vertical = 8.dp),
+                  horizontalArrangement = Arrangement.spacedBy(6.dp),
+                  verticalArrangement = Arrangement.spacedBy(6.dp),
+              ) {
+                  when {""")
+          replace("""        Modifier
+                      .padding(start = 6.dp)
+                      .clip(RoundedCornerShape(50))""", """        Modifier
+                      .clip(RoundedCornerShape(50))""")
+          replace("""        Text(label, style = Immersive.Subhead.copy(color = color, fontWeight = androidx.compose.ui.text.font.FontWeight.SemiBold), maxLines = 1)""",
+                  """        Text(label, style = Immersive.Subhead.copy(color = color, fontWeight = androidx.compose.ui.text.font.FontWeight.SemiBold))""")
+          path.write_text(source)
+          VNERA_PYTHON
+
       - name: Build Debug APK
         run: |
           chmod +x gradlew
