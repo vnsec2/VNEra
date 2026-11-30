@@ -4684,58 +4684,58 @@ jobs:
 
       - name: Honor both AutoMix outro loop choices
         shell: bash
-        run: |
-          python3 <<'VNERA_PYTHON'
-          from pathlib import Path
+        run: |1
+         python3 <<'VNERA_PYTHON'
+         from pathlib import Path
 
 
-          def replace_once(path, old, new):
-              source = path.read_text()
-              if source.count(old) != 1:
-                  raise SystemExit(f"Expected one matching block in {path}")
-              path.write_text(source.replace(old, new, 1))
+         def replace_once(path, old, new):
+             source = path.read_text()
+             if source.count(old) != 1:
+                 raise SystemExit(f"Expected one matching block in {path}")
+             path.write_text(source.replace(old, new, 1))
 
 
-          module = Path("automix/src")
-          policy = module / "main/kotlin/app/myspoti/automix/segue/OrpheonPolicy.kt"
-          replace_once(policy, """        val all = r.tuning
-                  val t = all.orpheon""", """        val all = r.tuning
-                  private val requestedLoop = all.outroLoops == OutroLoops.SHORT || all.outroLoops == OutroLoops.BEAT_ENTRY
-                  val t = all.orpheon""")
-          replace_once(policy,
-              "if (all.outroLoops == OutroLoops.BEAT_ENTRY && family == OrpheonFamily.LOCKED)",
-              "if (requestedLoop && family == OrpheonFamily.LOCKED)")
-          replace_once(policy, """            for (style in OrpheonStyles.of(OrpheonFamily.LOCKED, genre)) {""", """            val genreStyles = OrpheonStyles.of(OrpheonFamily.LOCKED, genre)
-                      val styles = if (requestedLoop && r.eq && genreStyles.none { it.sound == StyleSound.LOOP_OUT }) {
-                          // Use the single-slice loop for pairs whose genre has no dedicated loop style.
-                          genreStyles + OrpheonStyles.CATALOGUE.first { it.id == "hiphop-loop" }
-                      } else genreStyles
-                      for (style in styles) {""")
+         module = Path("automix/src")
+         policy = module / "main/kotlin/app/myspoti/automix/segue/OrpheonPolicy.kt"
+         replace_once(policy, """        val all = r.tuning
+                 val t = all.orpheon""", """        val all = r.tuning
+                 private val requestedLoop = all.outroLoops == OutroLoops.SHORT || all.outroLoops == OutroLoops.BEAT_ENTRY
+                 val t = all.orpheon""")
+         replace_once(policy,
+             "if (all.outroLoops == OutroLoops.BEAT_ENTRY && family == OrpheonFamily.LOCKED)",
+             "if (requestedLoop && family == OrpheonFamily.LOCKED)")
+         replace_once(policy, """            for (style in OrpheonStyles.of(OrpheonFamily.LOCKED, genre)) {""", """            val genreStyles = OrpheonStyles.of(OrpheonFamily.LOCKED, genre)
+                     val styles = if (requestedLoop && r.eq && genreStyles.none { it.sound == StyleSound.LOOP_OUT }) {
+                         // Use the single-slice loop for pairs whose genre has no dedicated loop style.
+                         genreStyles + OrpheonStyles.CATALOGUE.first { it.id == "hiphop-loop" }
+                     } else genreStyles
+                     for (style in styles) {""")
 
-          tests = module / "test/kotlin/app/myspoti/automix/segue/OrpheonPlannerTest.kt"
-          marker = "    @Test fun beatEntryRepeatsTwoBeatsAndKeepsTheIncomingMutedUntilTheHandover() {"
-          replace_once(tests, marker, """    @Test fun explicitOutroLoopsArePreferredForCompatibleSongsWithoutAGenreLoop() {
-                  val a = song("a", duration = 202.0, genre = GenreFamily.POP)
-                  val b = song("b", genre = GenreFamily.OTHER)
-                  for ((mode, sliceUs) in listOf(OutroLoops.SHORT to 500_000, OutroLoops.BEAT_ENTRY to 1_000_000)) {
-                      val result = OrpheonPolicy.plan(a, b, OrpheonRequest(tuning = t.copy(outroLoops = mode)))
-                      val p = requireNotNull(result.decision.plan)
-                      validated(a, b, p)
-                      val loop = p.gestures.single()
-                      assertEquals(GestureKind.LOOP, loop.kind)
-                      assertEquals(sliceUs, loop.units)
-                  }
-                  for (request in listOf(
-                      OrpheonRequest(tuning = t.copy(outroLoops = OutroLoops.OFF)),
-                      OrpheonRequest(eq = false, tuning = t.copy(outroLoops = OutroLoops.BEAT_ENTRY)),
-                  )) {
-                      val p = requireNotNull(OrpheonPolicy.plan(a, b, request).decision.plan)
-                      assertTrue(p.gestures.isEmpty())
-                  }
-              }
+         tests = module / "test/kotlin/app/myspoti/automix/segue/OrpheonPlannerTest.kt"
+         marker = "    @Test fun beatEntryRepeatsTwoBeatsAndKeepsTheIncomingMutedUntilTheHandover() {"
+         replace_once(tests, marker, """    @Test fun explicitOutroLoopsArePreferredForCompatibleSongsWithoutAGenreLoop() {
+                 val a = song("a", duration = 202.0, genre = GenreFamily.POP)
+                 val b = song("b", genre = GenreFamily.OTHER)
+                 for ((mode, sliceUs) in listOf(OutroLoops.SHORT to 500_000, OutroLoops.BEAT_ENTRY to 1_000_000)) {
+                     val result = OrpheonPolicy.plan(a, b, OrpheonRequest(tuning = t.copy(outroLoops = mode)))
+                     val p = requireNotNull(result.decision.plan)
+                     validated(a, b, p)
+                     val loop = p.gestures.single()
+                     assertEquals(GestureKind.LOOP, loop.kind)
+                     assertEquals(sliceUs, loop.units)
+                 }
+                 for (request in listOf(
+                     OrpheonRequest(tuning = t.copy(outroLoops = OutroLoops.OFF)),
+                     OrpheonRequest(eq = false, tuning = t.copy(outroLoops = OutroLoops.BEAT_ENTRY)),
+                 )) {
+                     val p = requireNotNull(OrpheonPolicy.plan(a, b, request).decision.plan)
+                     assertTrue(p.gestures.isEmpty())
+                 }
+             }
 
-          """ + marker)
-          VNERA_PYTHON
+         """ + marker)
+         VNERA_PYTHON
 
       - name: Smooth the two AutoMix loop handovers
         shell: bash
@@ -4859,416 +4859,416 @@ jobs:
 
       - name: Preserve audio when AutoMix starts
         shell: bash
-        run: |
-          python3 <<'VNERA_PYTHON'
-          from pathlib import Path
+        run: |1
+         python3 <<'VNERA_PYTHON'
+         from pathlib import Path
 
 
-          def replace_once(path, old, new):
-              source = path.read_text()
-              if source.count(old) != 1:
-                  raise SystemExit(f"Expected one matching block in {path}: {old[:100]}")
-              path.write_text(source.replace(old, new, 1))
+         def replace_once(path, old, new):
+             source = path.read_text()
+             if source.count(old) != 1:
+                 raise SystemExit(f"Expected one matching block in {path}: {old[:100]}")
+             path.write_text(source.replace(old, new, 1))
 
 
-          app = Path("app/src/main")
-          src = app / "java/com/music/spotui"
-          pref = src / "automix/AutoMix.kt"
-          marker = '    private const val OUTRO_LOOP_MODE = "automix_outro_loop_mode"'
-          replace_once(pref, marker, """    private const val PROTECT_MIX_AUDIO = "automix_protect_audio"
-              var protectMixAudio by mutableStateOf(
-                  Graph.app.getSharedPreferences(PREFS, 0).getBoolean(PROTECT_MIX_AUDIO, true),
-              )
-                  private set
+         app = Path("app/src/main")
+         src = app / "java/com/music/spotui"
+         pref = src / "automix/AutoMix.kt"
+         marker = '    private const val OUTRO_LOOP_MODE = "automix_outro_loop_mode"'
+         replace_once(pref, marker, """    private const val PROTECT_MIX_AUDIO = "automix_protect_audio"
+             var protectMixAudio by mutableStateOf(
+                 Graph.app.getSharedPreferences(PREFS, 0).getBoolean(PROTECT_MIX_AUDIO, true),
+             )
+                 private set
 
-              fun changeProtectMixAudio(value: Boolean) {
-                  if (value == protectMixAudio) return
-                  protectMixAudio = value
-                  Graph.app.getSharedPreferences(PREFS, 0).edit().putBoolean(PROTECT_MIX_AUDIO, value).apply()
-                  com.music.spotui.di.LocalPlayer.autoMixSettingsChanged()
-              }
+             fun changeProtectMixAudio(value: Boolean) {
+                 if (value == protectMixAudio) return
+                 protectMixAudio = value
+                 Graph.app.getSharedPreferences(PREFS, 0).edit().putBoolean(PROTECT_MIX_AUDIO, value).apply()
+                 com.music.spotui.di.LocalPlayer.autoMixSettingsChanged()
+             }
 
-          """ + marker)
+         """ + marker)
 
-          local = src / "di/LocalPlayer.kt"
-          replace_once(local, """        val skip: Boolean = false,
-              ) {""", """        val skip: Boolean = false,
-                  /** With audio protection on, the deck has the queue before its muted run-up. */
-                  val preparedQueue: List<MediaItem>? = null,
-              ) {""")
-          replace_once(local, """        val run = MixRun(plan, next, nextId, deck, (if (plan.segue == null && com.music.spotui.automix.AutoMix.djEq) com.music.spotui.automix.DeckEq.attach(deck.audioSessionId) else null), start, skip)""", """        val preparedQueue = if (com.music.spotui.automix.AutoMix.protectMixAudio)
-                      (0 until p.mediaItemCount).map(p::getMediaItemAt) else null
-                  val eq = if (plan.segue == null && com.music.spotui.automix.AutoMix.djEq)
-                      com.music.spotui.automix.DeckEq.attach(deck.audioSessionId) else null
-                  val run = MixRun(plan, next, nextId, deck, eq, start, skip, preparedQueue)""")
-          replace_once(local, """        deck.setMediaItem(item(t), start)
-                  deck.prepare()""", """        if (preparedQueue != null) {
-                      deck.pauseAtEndOfMediaItems = true
-                      deck.setMediaItems(preparedQueue, next, start)
-                  } else deck.setMediaItem(item(t), start)
-                  deck.prepare()""")
-          replace_once(local, """        val err = run.errors.lastOrNull() ?: 0.0
-                  val items = (0 until a.mediaItemCount).map(a::getMediaItemAt)
-                  if (run.toIndex > 0) d.addMediaItems(0, items.subList(0, run.toIndex))
-                  if (run.toIndex + 1 < items.size) d.addMediaItems(items.subList(run.toIndex + 1, items.size))
-                  d.repeatMode = a.repeatMode
-                  d.shuffleModeEnabled = false
-                  mainListener?.let(a::removeListener)
-                  // The old player keeps its own song alone: at its end it stops there (with the queue it went
-                  // on to the next song, the one the deck plays, from 0:00, heard at full volume).
-                  val own = a.currentMediaItemIndex
-                  if (own + 1 < a.mediaItemCount) a.removeMediaItems(own + 1, a.mediaItemCount)
-                  if (own > 0) a.removeMediaItems(0, own)
-                  a.repeatMode = Player.REPEAT_MODE_OFF""", """        val items = (0 until a.mediaItemCount).map(a::getMediaItemAt)
-                  val preparedQueue = run.preparedQueue
-                  if (preparedQueue != null) {
-                      if (preparedQueue != items || d.currentMediaItemIndex != run.toIndex)
-                          return cancelMix("the prepared queue changed; replanning", again = true)
-                      d.pauseAtEndOfMediaItems = LocalRepeat.loopsSong(repeat, d.mediaItemCount)
-                  } else {
-                      if (run.toIndex > 0) d.addMediaItems(0, items.subList(0, run.toIndex))
-                      if (run.toIndex + 1 < items.size) d.addMediaItems(items.subList(run.toIndex + 1, items.size))
-                  }
-                  val err = run.errors.lastOrNull() ?: 0.0
-                  d.repeatMode = a.repeatMode
-                  d.shuffleModeEnabled = false
-                  mainListener?.let(a::removeListener)
-                  if (preparedQueue != null) {
-                      // Do not rebuild the outgoing player's timeline while its sound is still heard.
-                      a.pauseAtEndOfMediaItems = true
-                  } else {
-                      val own = a.currentMediaItemIndex
-                      if (own + 1 < a.mediaItemCount) a.removeMediaItems(own + 1, a.mediaItemCount)
-                      if (own > 0) a.removeMediaItems(0, own)
-                  }
-                  a.repeatMode = Player.REPEAT_MODE_OFF""")
-          replace_once(local, """        if (run.state == MixState.MIXING && a != null) {
-                      if (d.playWhenReady""", """        if (run.state == MixState.MIXING && a != null) {
-                      val protectAudio = run.preparedQueue != null
-                      val outgoingStalled = protectAudio && a.playbackState == Player.STATE_BUFFERING && d.isPlaying
-                      if (outgoingStalled) {
-                          // A's clock has stopped. Let B play instead of waiting at a muted point in the fade.
-                          run.recoveryAbort = true
-                          com.music.spotui.automix.AutoMix.journal("outgoing deck buffering: playing the incoming song")
-                      }
-                      if (d.playWhenReady""")
-          replace_once(local, """            if (run.recoveryAbort || x >= 1.0 + tail || a.playbackState == Player.STATE_ENDED || a.playbackState == Player.STATE_IDLE) {
-                          // A is gone.
-                          if (run.recoveryAbort) com.music.spotui.automix.AutoMix.journal("mix ended early after incoming buffer recovery")
-                          else com.music.spotui.automix.AutoMix.journal(String.format("mix done, largest gap %.0f ms", run.worstMs))
-                          handler.removeCallbacks(tick)
-                          outgoing?.let { it.stop(); it.release() }""", """            val stoppedAtBoundary = protectAudio && !a.playWhenReady && d.isPlaying
-                      if (run.recoveryAbort || stoppedAtBoundary || x >= 1.0 + tail ||
-                          a.playbackState == Player.STATE_ENDED || a.playbackState == Player.STATE_IDLE) {
-                          if (run.recoveryAbort && !outgoingStalled) com.music.spotui.automix.AutoMix.journal("mix ended early after incoming buffer recovery")
-                          if (!run.recoveryAbort) com.music.spotui.automix.AutoMix.journal(String.format("mix done, largest gap %.0f ms", run.worstMs))
-                          handler.removeCallbacks(tick)
-                          if (protectAudio) {
-                              // Queue B's audible gain before release, which can wait for the audio thread.
-                              segueStages[d]?.disarm()
-                              d.volume = if (run.recoveryAbort) 1f else plan.gainAfter(d.currentPosition / 1000.0).toFloat()
-                              outgoing?.release()
-                          } else outgoing?.let { it.stop(); it.release() }""")
+         local = src / "di/LocalPlayer.kt"
+         replace_once(local, """        val skip: Boolean = false,
+             ) {""", """        val skip: Boolean = false,
+                 /** With audio protection on, the deck has the queue before its muted run-up. */
+                 val preparedQueue: List<MediaItem>? = null,
+             ) {""")
+         replace_once(local, """        val run = MixRun(plan, next, nextId, deck, (if (plan.segue == null && com.music.spotui.automix.AutoMix.djEq) com.music.spotui.automix.DeckEq.attach(deck.audioSessionId) else null), start, skip)""", """        val preparedQueue = if (com.music.spotui.automix.AutoMix.protectMixAudio)
+                     (0 until p.mediaItemCount).map(p::getMediaItemAt) else null
+                 val eq = if (plan.segue == null && com.music.spotui.automix.AutoMix.djEq)
+                     com.music.spotui.automix.DeckEq.attach(deck.audioSessionId) else null
+                 val run = MixRun(plan, next, nextId, deck, eq, start, skip, preparedQueue)""")
+         replace_once(local, """        deck.setMediaItem(item(t), start)
+                 deck.prepare()""", """        if (preparedQueue != null) {
+                     deck.pauseAtEndOfMediaItems = true
+                     deck.setMediaItems(preparedQueue, next, start)
+                 } else deck.setMediaItem(item(t), start)
+                 deck.prepare()""")
+         replace_once(local, """        val err = run.errors.lastOrNull() ?: 0.0
+                 val items = (0 until a.mediaItemCount).map(a::getMediaItemAt)
+                 if (run.toIndex > 0) d.addMediaItems(0, items.subList(0, run.toIndex))
+                 if (run.toIndex + 1 < items.size) d.addMediaItems(items.subList(run.toIndex + 1, items.size))
+                 d.repeatMode = a.repeatMode
+                 d.shuffleModeEnabled = false
+                 mainListener?.let(a::removeListener)
+                 // The old player keeps its own song alone: at its end it stops there (with the queue it went
+                 // on to the next song, the one the deck plays, from 0:00, heard at full volume).
+                 val own = a.currentMediaItemIndex
+                 if (own + 1 < a.mediaItemCount) a.removeMediaItems(own + 1, a.mediaItemCount)
+                 if (own > 0) a.removeMediaItems(0, own)
+                 a.repeatMode = Player.REPEAT_MODE_OFF""", """        val items = (0 until a.mediaItemCount).map(a::getMediaItemAt)
+                 val preparedQueue = run.preparedQueue
+                 if (preparedQueue != null) {
+                     if (preparedQueue != items || d.currentMediaItemIndex != run.toIndex)
+                         return cancelMix("the prepared queue changed; replanning", again = true)
+                     d.pauseAtEndOfMediaItems = LocalRepeat.loopsSong(repeat, d.mediaItemCount)
+                 } else {
+                     if (run.toIndex > 0) d.addMediaItems(0, items.subList(0, run.toIndex))
+                     if (run.toIndex + 1 < items.size) d.addMediaItems(items.subList(run.toIndex + 1, items.size))
+                 }
+                 val err = run.errors.lastOrNull() ?: 0.0
+                 d.repeatMode = a.repeatMode
+                 d.shuffleModeEnabled = false
+                 mainListener?.let(a::removeListener)
+                 if (preparedQueue != null) {
+                     // Do not rebuild the outgoing player's timeline while its sound is still heard.
+                     a.pauseAtEndOfMediaItems = true
+                 } else {
+                     val own = a.currentMediaItemIndex
+                     if (own + 1 < a.mediaItemCount) a.removeMediaItems(own + 1, a.mediaItemCount)
+                     if (own > 0) a.removeMediaItems(0, own)
+                 }
+                 a.repeatMode = Player.REPEAT_MODE_OFF""")
+         replace_once(local, """        if (run.state == MixState.MIXING && a != null) {
+                     if (d.playWhenReady""", """        if (run.state == MixState.MIXING && a != null) {
+                     val protectAudio = run.preparedQueue != null
+                     val outgoingStalled = protectAudio && a.playbackState == Player.STATE_BUFFERING && d.isPlaying
+                     if (outgoingStalled) {
+                         // A's clock has stopped. Let B play instead of waiting at a muted point in the fade.
+                         run.recoveryAbort = true
+                         com.music.spotui.automix.AutoMix.journal("outgoing deck buffering: playing the incoming song")
+                     }
+                     if (d.playWhenReady""")
+         replace_once(local, """            if (run.recoveryAbort || x >= 1.0 + tail || a.playbackState == Player.STATE_ENDED || a.playbackState == Player.STATE_IDLE) {
+                         // A is gone.
+                         if (run.recoveryAbort) com.music.spotui.automix.AutoMix.journal("mix ended early after incoming buffer recovery")
+                         else com.music.spotui.automix.AutoMix.journal(String.format("mix done, largest gap %.0f ms", run.worstMs))
+                         handler.removeCallbacks(tick)
+                         outgoing?.let { it.stop(); it.release() }""", """            val stoppedAtBoundary = protectAudio && !a.playWhenReady && d.isPlaying
+                     if (run.recoveryAbort || stoppedAtBoundary || x >= 1.0 + tail ||
+                         a.playbackState == Player.STATE_ENDED || a.playbackState == Player.STATE_IDLE) {
+                         if (run.recoveryAbort && !outgoingStalled) com.music.spotui.automix.AutoMix.journal("mix ended early after incoming buffer recovery")
+                         if (!run.recoveryAbort) com.music.spotui.automix.AutoMix.journal(String.format("mix done, largest gap %.0f ms", run.worstMs))
+                         handler.removeCallbacks(tick)
+                         if (protectAudio) {
+                             // Queue B's audible gain before release, which can wait for the audio thread.
+                             segueStages[d]?.disarm()
+                             d.volume = if (run.recoveryAbort) 1f else plan.gainAfter(d.currentPosition / 1000.0).toFloat()
+                             outgoing?.release()
+                         } else outgoing?.let { it.stop(); it.release() }""")
 
-          classic = src / "ui/screens/SettingsScreen.kt"
-          marker = "        // Each Orpheon idea on its own switch, only in the Mix Lab build, so their text is not translated."
-          replace_once(classic, marker, """        OptionRow(stringResource(R.string.vn_automix_protect_audio), stringResource(R.string.vn_automix_protect_audio_detail),
-                      checked = automix.protectMixAudio, onChecked = automix::changeProtectMixAudio)
-          """ + marker)
+         classic = src / "ui/screens/SettingsScreen.kt"
+         marker = "        // Each Orpheon idea on its own switch, only in the Mix Lab build, so their text is not translated."
+         replace_once(classic, marker, """        OptionRow(stringResource(R.string.vn_automix_protect_audio), stringResource(R.string.vn_automix_protect_audio_detail),
+                     checked = automix.protectMixAudio, onChecked = automix::changeProtectMixAudio)
+         """ + marker)
 
-          immersive = src / "ui/immersive/pages/ImmersiveSettingsScreen.kt"
-          marker = '        if (mode == TransitionMode.AUTOMIX) immersiveGroup("automix", headerRes = R.string.settings_automix_options, footerRes = R.string.settings_automix_detail) {'
-          replace_once(immersive, marker, marker + """
-                      row {
-                          ImmersiveSwitchRow(stringResource(R.string.vn_automix_protect_audio), checked = automix.protectMixAudio,
-                              onChecked = automix::changeProtectMixAudio, detail = stringResource(R.string.vn_automix_protect_audio_detail))
-                      }""")
+         immersive = src / "ui/immersive/pages/ImmersiveSettingsScreen.kt"
+         marker = '        if (mode == TransitionMode.AUTOMIX) immersiveGroup("automix", headerRes = R.string.settings_automix_options, footerRes = R.string.settings_automix_detail) {'
+         replace_once(immersive, marker, marker + """
+                     row {
+                         ImmersiveSwitchRow(stringResource(R.string.vn_automix_protect_audio), checked = automix.protectMixAudio,
+                             onChecked = automix::changeProtectMixAudio, detail = stringResource(R.string.vn_automix_protect_audio_detail))
+                     }""")
 
-          for locale, title, detail in (
-              ("values", "Protect against audio gaps", "Prepares the next song earlier and keeps playback going if one song buffers during an AutoMix transition."),
-              ("values-el", "Προστασία από κενά ήχου", "Προετοιμάζει το επόμενο κομμάτι νωρίτερα και κρατά την αναπαραγωγή σε εξέλιξη αν καθυστερήσει η φόρτωση κατά τη μίξη."),
-          ):
-              resources = app / "res" / locale / "vnera_automix_outro.xml"
-              replace_once(resources, "</resources>", f"""    <string name="vn_automix_protect_audio">{title}</string>
-              <string name="vn_automix_protect_audio_detail">{detail}</string>
-          </resources>""")
-          VNERA_PYTHON
+         for locale, title, detail in (
+             ("values", "Protect against audio gaps", "Prepares the next song earlier and keeps playback going if one song buffers during an AutoMix transition."),
+             ("values-el", "Προστασία από κενά ήχου", "Προετοιμάζει το επόμενο κομμάτι νωρίτερα και κρατά την αναπαραγωγή σε εξέλιξη αν καθυστερήσει η φόρτωση κατά τη μίξη."),
+         ):
+             resources = app / "res" / locale / "vnera_automix_outro.xml"
+             replace_once(resources, "</resources>", f"""    <string name="vn_automix_protect_audio">{title}</string>
+             <string name="vn_automix_protect_audio_detail">{detail}</string>
+         </resources>""")
+         VNERA_PYTHON
 
       - name: Queue device files with extension tracks
         shell: bash
-        run: |
-          python3 <<'VNERA_PYTHON'
-          from pathlib import Path
+        run: |1
+         python3 <<'VNERA_PYTHON'
+         from pathlib import Path
 
 
-          def repl(path, old, new):
-              source = path.read_text()
-              if source.count(old) != 1:
-                  raise SystemExit(f"Expected one match in {path}: {old[:100]}")
-              path.write_text(source.replace(old, new, 1))
+         def repl(path, old, new):
+             source = path.read_text()
+             if source.count(old) != 1:
+                 raise SystemExit(f"Expected one match in {path}: {old[:100]}")
+             path.write_text(source.replace(old, new, 1))
 
 
-          app = Path("app/src/main")
-          src = app / "java/com/music/spotui"
-          pref = src / "data/preferences/MixedFilesPref.kt"
-          assert not pref.exists()
-          pref.write_text("""package com.music.spotui.data.preferences
+         app = Path("app/src/main")
+         src = app / "java/com/music/spotui"
+         pref = src / "data/preferences/MixedFilesPref.kt"
+         assert not pref.exists()
+         pref.write_text("""package com.music.spotui.data.preferences
 
-          import androidx.compose.runtime.getValue
-          import androidx.compose.runtime.mutableStateOf
-          import androidx.compose.runtime.setValue
-          import com.music.spotui.di.Graph
-          import com.music.spotui.di.LocalPlayer
+         import androidx.compose.runtime.getValue
+         import androidx.compose.runtime.mutableStateOf
+         import androidx.compose.runtime.setValue
+         import com.music.spotui.di.Graph
+         import com.music.spotui.di.LocalPlayer
 
-          object MixedFilesPref {
-              private const val KEY = "mixed_device_files"
-              private val prefs get() = Graph.app.getSharedPreferences("myspoti_prefs", 0)
+         object MixedFilesPref {
+             private const val KEY = "mixed_device_files"
+             private val prefs get() = Graph.app.getSharedPreferences("myspoti_prefs", 0)
 
-              var enabled by mutableStateOf(prefs.getBoolean(KEY, false))
-                  private set
+             var enabled by mutableStateOf(prefs.getBoolean(KEY, false))
+                 private set
 
-              fun set(value: Boolean) {
-                  if (enabled == value) return
-                  enabled = value
-                  prefs.edit().putBoolean(KEY, value).apply()
-                  LocalPlayer.mixedFilesSettingChanged()
-              }
-          }
-          """)
+             fun set(value: Boolean) {
+                 if (enabled == value) return
+                 enabled = value
+                 prefs.edit().putBoolean(KEY, value).apply()
+                 LocalPlayer.mixedFilesSettingChanged()
+             }
+         }
+         """)
 
-          settings = src / "ui/screens/VnFrameRateManager.kt"
-          marker = "        if (VnFpsPref.PLAYER_VOLUME_HOLD_MUTE_AVAILABLE) VnNativeSwitchRow("
-          repl(settings, marker, """        VnNativeSwitchRow(
-                      title = stringResource(R.string.vn_mixed_files),
-                      subtitle = stringResource(R.string.vn_mixed_files_detail),
-                      checked = com.music.spotui.data.preferences.MixedFilesPref.enabled,
-                      onCheckedChange = com.music.spotui.data.preferences.MixedFilesPref::set,
-                  )
-                  VnCardDivider()
-          """ + marker)
+         settings = src / "ui/screens/VnFrameRateManager.kt"
+         marker = "        if (VnFpsPref.PLAYER_VOLUME_HOLD_MUTE_AVAILABLE) VnNativeSwitchRow("
+         repl(settings, marker, """        VnNativeSwitchRow(
+                     title = stringResource(R.string.vn_mixed_files),
+                     subtitle = stringResource(R.string.vn_mixed_files_detail),
+                     checked = com.music.spotui.data.preferences.MixedFilesPref.enabled,
+                     onCheckedChange = com.music.spotui.data.preferences.MixedFilesPref::set,
+                 )
+                 VnCardDivider()
+         """ + marker)
 
-          for locale, title, detail in (
-              ("values", "Mix local files and streaming", "Queue device files with extension tracks and fade between sources, even with AutoMix off."),
-              ("values-el", "Τοπικά αρχεία και streaming", "Βάζει τοπικά αρχεία στην ίδια ουρά με κομμάτια από extensions και σβήνει απαλά κατά την αλλαγή πηγής, ακόμα και με το AutoMix κλειστό."),
-          ):
-              path = app / "res" / locale / "vnera_mixed_files.xml"
-              assert not path.exists()
-              path.write_text(f"""<resources>
-              <string name="vn_mixed_files">{title}</string>
-              <string name="vn_mixed_files_detail">{detail}</string>
-          </resources>
-          """)
+         for locale, title, detail in (
+             ("values", "Mix local files and streaming", "Queue device files with extension tracks and fade between sources, even with AutoMix off."),
+             ("values-el", "Τοπικά αρχεία και streaming", "Βάζει τοπικά αρχεία στην ίδια ουρά με κομμάτια από extensions και σβήνει απαλά κατά την αλλαγή πηγής, ακόμα και με το AutoMix κλειστό."),
+         ):
+             path = app / "res" / locale / "vnera_mixed_files.xml"
+             assert not path.exists()
+             path.write_text(f"""<resources>
+             <string name="vn_mixed_files">{title}</string>
+             <string name="vn_mixed_files_detail">{detail}</string>
+         </resources>
+         """)
 
-          sheet = src / "ui/screens/LibraryExtras.kt"
-          marker = """                Text(stringResource(R.string.context_menu_add_to_playlist), color = AppText, fontSize = 20.sp, fontWeight = FontWeight.Bold,
-                              modifier = Modifier.padding(20.dp, 4.dp, 20.dp, 4.dp))
-                          Text(stringResource(R.string.local_add_note)"""
-          repl(sheet, marker, """                if (LocalPlayer.canQueueDeviceFiles()) {
-                              SheetRow(Icons.AutoMirrored.Filled.PlaylistAdd, stringResource(R.string.context_menu_play_next)) {
-                                  if (LocalPlayer.queueDeviceFile(track, next = true)) onDismiss()
-                              }
-                              SheetRow(Icons.AutoMirrored.Filled.PlaylistAdd, stringResource(R.string.context_menu_add_to_queue)) {
-                                  if (LocalPlayer.queueDeviceFile(track, next = false)) {
-                                      Toast.makeText(context, R.string.snackbar_added_to_queue, Toast.LENGTH_SHORT).show()
-                                      onDismiss()
-                                  }
-                              }
-                          }
-          """ + marker)
+         sheet = src / "ui/screens/LibraryExtras.kt"
+         marker = """                Text(stringResource(R.string.context_menu_add_to_playlist), color = AppText, fontSize = 20.sp, fontWeight = FontWeight.Bold,
+                             modifier = Modifier.padding(20.dp, 4.dp, 20.dp, 4.dp))
+                         Text(stringResource(R.string.local_add_note)"""
+         repl(sheet, marker, """                if (LocalPlayer.canQueueDeviceFiles()) {
+                             SheetRow(Icons.AutoMirrored.Filled.PlaylistAdd, stringResource(R.string.context_menu_play_next)) {
+                                 if (LocalPlayer.queueDeviceFile(track, next = true)) onDismiss()
+                             }
+                             SheetRow(Icons.AutoMirrored.Filled.PlaylistAdd, stringResource(R.string.context_menu_add_to_queue)) {
+                                 if (LocalPlayer.queueDeviceFile(track, next = false)) {
+                                     Toast.makeText(context, R.string.snackbar_added_to_queue, Toast.LENGTH_SHORT).show()
+                                     onDismiss()
+                                 }
+                             }
+                         }
+         """ + marker)
 
-          p = src / "di/LocalPlayer.kt"
-          repl(p, "import androidx.media3.common.MediaItem\n", "import androidx.media3.common.MediaItem\nimport com.music.spotui.data.preferences.MixedFilesPref\n")
-          repl(p, """        override fun onTimelineChanged(timeline: androidx.media3.common.Timeline, reason: Int) = applyRepeat(p)""", """        override fun onTimelineChanged(timeline: androidx.media3.common.Timeline, reason: Int) {
-                      applyRepeat(p)
-                      if (reason == Player.TIMELINE_CHANGE_REASON_PLAYLIST_CHANGED && MixedFilesPref.enabled && exo === p && p.isPlaying) {
-                          handler.removeCallbacks(tick)
-                          handler.post(tick)
-                      }
-                  }""")
-          repl(p, """            // Anything but the transition the fade itself makes (a skip, a tap in the queue) ends the fade.
-                      if (!startingFade) endFade()""", """            val fadeInFile = !startingFade && reason == Player.MEDIA_ITEM_TRANSITION_REASON_AUTO &&
-                          mixedFileTarget?.let { it === current() } == true && MixedFilesPref.enabled
-                      // A skip, seek or natural transition clears the outgoing fade.
-                      if (!startingFade) endFade()""")
-          repl(p, """            if (skipHidden(p, reason)) return
-                      prefetchNext(p); continueIfLast(p)""", """            if (skipHidden(p, reason)) return
-                      if (fadeInFile && exo === p) {
-                          mixedFileFadeIn = true
-                          p.volume = CrossfadeRamp.incomingGain(CrossfadeRamp.progress(p.currentPosition, MIXED_FILE_FADE_IN_MS))
-                          handler.removeCallbacks(tick)
-                          handler.post(tick)
-                      }
-                      prefetchNext(p); continueIfLast(p)""")
-          marker = "    private val tick: Runnable = object : Runnable {"
-          repl(p, marker, """    private const val MIXED_FILE_FADE_SECONDS = 1
-              private const val MIXED_FILE_FADE_IN_MS = 350L
-              private var mixedFileTarget: LocalTrack? = null
-              private var mixedFileFadeIn = false
+         p = src / "di/LocalPlayer.kt"
+         repl(p, "import androidx.media3.common.MediaItem\n", "import androidx.media3.common.MediaItem\nimport com.music.spotui.data.preferences.MixedFilesPref\n")
+         repl(p, """        override fun onTimelineChanged(timeline: androidx.media3.common.Timeline, reason: Int) = applyRepeat(p)""", """        override fun onTimelineChanged(timeline: androidx.media3.common.Timeline, reason: Int) {
+                     applyRepeat(p)
+                     if (reason == Player.TIMELINE_CHANGE_REASON_PLAYLIST_CHANGED && MixedFilesPref.enabled && exo === p && p.isPlaying) {
+                         handler.removeCallbacks(tick)
+                         handler.post(tick)
+                     }
+                 }""")
+         repl(p, """            // Anything but the transition the fade itself makes (a skip, a tap in the queue) ends the fade.
+                     if (!startingFade) endFade()""", """            val fadeInFile = !startingFade && reason == Player.MEDIA_ITEM_TRANSITION_REASON_AUTO &&
+                         mixedFileTarget?.let { it === current() } == true && MixedFilesPref.enabled
+                     // A skip, seek or natural transition clears the outgoing fade.
+                     if (!startingFade) endFade()""")
+         repl(p, """            if (skipHidden(p, reason)) return
+                     prefetchNext(p); continueIfLast(p)""", """            if (skipHidden(p, reason)) return
+                     if (fadeInFile && exo === p) {
+                         mixedFileFadeIn = true
+                         p.volume = CrossfadeRamp.incomingGain(CrossfadeRamp.progress(p.currentPosition, MIXED_FILE_FADE_IN_MS))
+                         handler.removeCallbacks(tick)
+                         handler.post(tick)
+                     }
+                     prefetchNext(p); continueIfLast(p)""")
+         marker = "    private val tick: Runnable = object : Runnable {"
+         repl(p, marker, """    private const val MIXED_FILE_FADE_SECONDS = 1
+             private const val MIXED_FILE_FADE_IN_MS = 350L
+             private var mixedFileTarget: LocalTrack? = null
+             private var mixedFileFadeIn = false
 
-              private fun clearMixedFileFade(p: ExoPlayer?) {
-                  if (mixedFileTarget != null || mixedFileFadeIn) p?.volume = 1f
-                  mixedFileTarget = null
-                  mixedFileFadeIn = false
-              }
+             private fun clearMixedFileFade(p: ExoPlayer?) {
+                 if (mixedFileTarget != null || mixedFileFadeIn) p?.volume = 1f
+                 mixedFileTarget = null
+                 mixedFileFadeIn = false
+             }
 
-              internal fun mixedFilesSettingChanged() {
-                  val p = exo ?: return
-                  clearMixedFileFade(p)
-                  if (active.value && p.isPlaying) {
-                      handler.removeCallbacks(tick)
-                      handler.post(tick)
-                  }
-              }
+             internal fun mixedFilesSettingChanged() {
+                 val p = exo ?: return
+                 clearMixedFileFade(p)
+                 if (active.value && p.isPlaying) {
+                     handler.removeCallbacks(tick)
+                     handler.post(tick)
+                 }
+             }
 
-              private fun isDeviceMusic(track: LocalTrack): Boolean =
-                  (track.uri.scheme == "content" || track.uri.scheme == "file") && spotifyId(track).isBlank()
+             private fun isDeviceMusic(track: LocalTrack): Boolean =
+                 (track.uri.scheme == "content" || track.uri.scheme == "file") && spotifyId(track).isBlank()
 
-              /** Fade across the Media3 item boundary using one player and the next item's existing buffer. */
-              private fun mixedFileFadeTick(p: ExoPlayer): Boolean {
-                  if (!MixedFilesPref.enabled || CastPlayback.active) {
-                      clearMixedFileFade(p)
-                      return false
-                  }
-                  if (mixedFileFadeIn) {
-                      val progress = CrossfadeRamp.progress(p.currentPosition, MIXED_FILE_FADE_IN_MS)
-                      p.volume = CrossfadeRamp.incomingGain(progress)
-                      if (progress >= 1f) mixedFileFadeIn = false
-                      else {
-                          if (p.isPlaying) handler.postDelayed(tick, 30L)
-                          return true
-                      }
-                  }
-                  val a = current()
-                  val b = tracks.getOrNull(p.nextMediaItemIndex)
-                  val crossing = a != null && b != null && !a.isRadio && !b.isRadio && !a.speech && !b.speech &&
-                      !LocalRepeat.loopsSong(repeat, p.mediaItemCount) &&
-                      (isDeviceMusic(a) && spotifyId(b).isNotBlank() || isDeviceMusic(b) && spotifyId(a).isNotBlank())
-                  if (!crossing) {
-                      clearMixedFileFade(p)
-                      return false
-                  }
-                  if (!p.isPlaying) return true
-                  cancelMix("using the local-file transition", again = true)
-                  val length = p.duration
-                  val at = p.currentPosition
-                  if (CrossfadeRamp.shouldStart(MIXED_FILE_FADE_SECONDS, length, at)) {
-                      val fade = CrossfadeRamp.fadeMs(MIXED_FILE_FADE_SECONDS, length)
-                      mixedFileTarget = b
-                      p.volume = CrossfadeRamp.outgoingGain(CrossfadeRamp.progress(at - (length - fade), fade))
-                      handler.postDelayed(tick, 30L)
-                  } else {
-                      clearMixedFileFade(p)
-                      CrossfadeRamp.nextLookMs(MIXED_FILE_FADE_SECONDS, length, at, p.playbackParameters.speed)
-                          ?.let { handler.postDelayed(tick, it) }
-                  }
-                  return true
-              }
+             /** Fade across the Media3 item boundary using one player and the next item's existing buffer. */
+             private fun mixedFileFadeTick(p: ExoPlayer): Boolean {
+                 if (!MixedFilesPref.enabled || CastPlayback.active) {
+                     clearMixedFileFade(p)
+                     return false
+                 }
+                 if (mixedFileFadeIn) {
+                     val progress = CrossfadeRamp.progress(p.currentPosition, MIXED_FILE_FADE_IN_MS)
+                     p.volume = CrossfadeRamp.incomingGain(progress)
+                     if (progress >= 1f) mixedFileFadeIn = false
+                     else {
+                         if (p.isPlaying) handler.postDelayed(tick, 30L)
+                         return true
+                     }
+                 }
+                 val a = current()
+                 val b = tracks.getOrNull(p.nextMediaItemIndex)
+                 val crossing = a != null && b != null && !a.isRadio && !b.isRadio && !a.speech && !b.speech &&
+                     !LocalRepeat.loopsSong(repeat, p.mediaItemCount) &&
+                     (isDeviceMusic(a) && spotifyId(b).isNotBlank() || isDeviceMusic(b) && spotifyId(a).isNotBlank())
+                 if (!crossing) {
+                     clearMixedFileFade(p)
+                     return false
+                 }
+                 if (!p.isPlaying) return true
+                 cancelMix("using the local-file transition", again = true)
+                 val length = p.duration
+                 val at = p.currentPosition
+                 if (CrossfadeRamp.shouldStart(MIXED_FILE_FADE_SECONDS, length, at)) {
+                     val fade = CrossfadeRamp.fadeMs(MIXED_FILE_FADE_SECONDS, length)
+                     mixedFileTarget = b
+                     p.volume = CrossfadeRamp.outgoingGain(CrossfadeRamp.progress(at - (length - fade), fade))
+                     handler.postDelayed(tick, 30L)
+                 } else {
+                     clearMixedFileFade(p)
+                     CrossfadeRamp.nextLookMs(MIXED_FILE_FADE_SECONDS, length, at, p.playbackParameters.speed)
+                         ?.let { handler.postDelayed(tick, it) }
+                 }
+                 return true
+             }
 
-          """ + marker)
-          repl(p, """            if (mix != null || (com.music.spotui.automix.AutoMix.on && !CastPlayback.active)) {""", """            if (mix?.state?.let { it >= MixState.MIXING } != true && mixedFileFadeTick(p)) return
-                      if (mix != null || (com.music.spotui.automix.AutoMix.on && !CastPlayback.active)) {""")
-          repl(p, """    private fun endFade() {
-                  handler.removeCallbacks(tick)""", """    private fun endFade() {
-                  handler.removeCallbacks(tick)
-                  clearMixedFileFade(exo)""")
-          repl(p, """    fun enqueue(t: LocalTrack, next: Boolean) {""", """    internal fun canQueueDeviceFiles(): Boolean =
-                  MixedFilesPref.enabled && active.value && !CastPlayback.active && current()?.isRadio == false && !MixedPlaylistQueue.active
+         """ + marker)
+         repl(p, """            if (mix != null || (com.music.spotui.automix.AutoMix.on && !CastPlayback.active)) {""", """            if (mix?.state?.let { it >= MixState.MIXING } != true && mixedFileFadeTick(p)) return
+                     if (mix != null || (com.music.spotui.automix.AutoMix.on && !CastPlayback.active)) {""")
+         repl(p, """    private fun endFade() {
+                 handler.removeCallbacks(tick)""", """    private fun endFade() {
+                 handler.removeCallbacks(tick)
+                 clearMixedFileFade(exo)""")
+         repl(p, """    fun enqueue(t: LocalTrack, next: Boolean) {""", """    internal fun canQueueDeviceFiles(): Boolean =
+                 MixedFilesPref.enabled && active.value && !CastPlayback.active && current()?.isRadio == false && !MixedPlaylistQueue.active
 
-              internal fun queueDeviceFile(track: LocalTrack, next: Boolean): Boolean {
-                  if (!canQueueDeviceFiles()) return false
-                  enqueue(track, next)
-                  mixedFilesSettingChanged()
-                  return true
-              }
+             internal fun queueDeviceFile(track: LocalTrack, next: Boolean): Boolean {
+                 if (!canQueueDeviceFiles()) return false
+                 enqueue(track, next)
+                 mixedFilesSettingChanged()
+                 return true
+             }
 
-              fun enqueue(t: LocalTrack, next: Boolean) {""")
-          # Avoid stealing volume from a mixed-file fade for the sleep timer, as with every other fade.
-          repl(p, """    fun setGain(gain: Float) { if (outgoing == null && mix == null) exo?.volume = gain }""", """    fun setGain(gain: Float) {
-                  if (outgoing == null && mix == null && mixedFileTarget == null && !mixedFileFadeIn) exo?.volume = gain
-              }""")
+             fun enqueue(t: LocalTrack, next: Boolean) {""")
+         # Avoid stealing volume from a mixed-file fade for the sleep timer, as with every other fade.
+         repl(p, """    fun setGain(gain: Float) { if (outgoing == null && mix == null) exo?.volume = gain }""", """    fun setGain(gain: Float) {
+                 if (outgoing == null && mix == null && mixedFileTarget == null && !mixedFileFadeIn) exo?.volume = gain
+             }""")
 
-          ext = src / "extensions/ExtensionAudio.kt"
-          repl(ext, "import com.music.spotui.data.local.LocalTrack\n", """import com.music.spotui.data.local.LocalFileMatch
-          import com.music.spotui.data.local.LocalFileMatch.isDeviceFile
-          import com.music.spotui.data.local.LocalFileMatch.isUnmatchedLocal
-          import com.music.spotui.data.local.LocalMusic
-          import com.music.spotui.data.local.LocalTrack
-          import com.music.spotui.data.preferences.MixedFilesPref
-          """)
-          repl(ext, """        if (picked.spotifyTrackId.isBlank() || !Extensions.hasAudioSource()) return false
-                  // Another Spotify Connect device plays: the song goes there, played by Spotify.
-                  if (com.music.spotui.di.SongPlayer.activeDevice.value != null) return false""", """        if (!Extensions.hasAudioSource()) return false
-                  // Another Spotify Connect device plays: the song goes there, played by Spotify.
-                  if (com.music.spotui.di.SongPlayer.activeDevice.value != null) return false
-                  val mixed = MixedFilesPref.enabled && songs.any { it.isDeviceFile && it.spotifyTrackId.isBlank() }
-                  if (picked.isDeviceFile && picked.spotifyTrackId.isBlank()) {
-                      if (!mixed) return false
-                      val (tracks, at) = queueWithDeviceFiles(songs, picked)
-                      if (at < 0) return false
-                      return withContext(Dispatchers.Main) {
-                          if (isLatest()) LocalPlayer.play(tracks, at, shuffle = shuffle, context = context, contextUri = contextUri, continues = true)
-                          true
-                      }
-                  }
-                  if (picked.spotifyTrackId.isBlank()) return false""")
-          repl(ext, """        val (list, at) = withContext(Dispatchers.Default) { AudioRoute.queue(songs, picked) }
-                  val tracks = withContext(Dispatchers.Default) { list.map(::localTrack) }
-                  return withContext(Dispatchers.Main) {""", """        val (tracks, at) = if (mixed) queueWithDeviceFiles(songs, picked) else withContext(Dispatchers.Default) {
-                      val (list, index) = AudioRoute.queue(songs, picked)
-                      list.map(::localTrack) to index
-                  }
-                  if (at < 0) return false
-                  return withContext(Dispatchers.Main) {""")
-          marker = "    /** The rest of the list [uri] came after it was picked: see [LocalPlayer.listGrew]. */"
-          repl(ext, marker, """    private suspend fun queueWithDeviceFiles(songs: List<SongsModel>, picked: SongsModel?): Pair<List<LocalTrack>, Int> {
-                  val files = LocalMusic.tracks(Graph.app).associateBy(LocalFileMatch::key)
-                  return withContext(Dispatchers.Default) {
-                      val selected = songs.indexOfFirst { it === picked }.takeIf { it >= 0 } ?: songs.indexOfFirst { it == picked }
-                      val tracks = ArrayList<LocalTrack>()
-                      var at = -1
-                      for ((index, song) in songs.withIndex()) {
-                          if (song.isUnmatchedLocal || (!song.playable && index != selected)) continue
-                          // A streamed row from the local player can also use a "local:" display key.
-                          val entry = files[song.url] ?: song.spotifyTrackId.takeIf { it.isNotBlank() }?.let { localTrack(song) }
-                          if (entry == null) continue
-                          if (index == selected) at = tracks.size
-                          tracks += entry
-                      }
-                      tracks to at
-                  }
-              }
+         ext = src / "extensions/ExtensionAudio.kt"
+         repl(ext, "import com.music.spotui.data.local.LocalTrack\n", """import com.music.spotui.data.local.LocalFileMatch
+         import com.music.spotui.data.local.LocalFileMatch.isDeviceFile
+         import com.music.spotui.data.local.LocalFileMatch.isUnmatchedLocal
+         import com.music.spotui.data.local.LocalMusic
+         import com.music.spotui.data.local.LocalTrack
+         import com.music.spotui.data.preferences.MixedFilesPref
+         """)
+         repl(ext, """        if (picked.spotifyTrackId.isBlank() || !Extensions.hasAudioSource()) return false
+                 // Another Spotify Connect device plays: the song goes there, played by Spotify.
+                 if (com.music.spotui.di.SongPlayer.activeDevice.value != null) return false""", """        if (!Extensions.hasAudioSource()) return false
+                 // Another Spotify Connect device plays: the song goes there, played by Spotify.
+                 if (com.music.spotui.di.SongPlayer.activeDevice.value != null) return false
+                 val mixed = MixedFilesPref.enabled && songs.any { it.isDeviceFile && it.spotifyTrackId.isBlank() }
+                 if (picked.isDeviceFile && picked.spotifyTrackId.isBlank()) {
+                     if (!mixed) return false
+                     val (tracks, at) = queueWithDeviceFiles(songs, picked)
+                     if (at < 0) return false
+                     return withContext(Dispatchers.Main) {
+                         if (isLatest()) LocalPlayer.play(tracks, at, shuffle = shuffle, context = context, contextUri = contextUri, continues = true)
+                         true
+                     }
+                 }
+                 if (picked.spotifyTrackId.isBlank()) return false""")
+         repl(ext, """        val (list, at) = withContext(Dispatchers.Default) { AudioRoute.queue(songs, picked) }
+                 val tracks = withContext(Dispatchers.Default) { list.map(::localTrack) }
+                 return withContext(Dispatchers.Main) {""", """        val (tracks, at) = if (mixed) queueWithDeviceFiles(songs, picked) else withContext(Dispatchers.Default) {
+                     val (list, index) = AudioRoute.queue(songs, picked)
+                     list.map(::localTrack) to index
+                 }
+                 if (at < 0) return false
+                 return withContext(Dispatchers.Main) {""")
+         marker = "    /** The rest of the list [uri] came after it was picked: see [LocalPlayer.listGrew]. */"
+         repl(ext, marker, """    private suspend fun queueWithDeviceFiles(songs: List<SongsModel>, picked: SongsModel?): Pair<List<LocalTrack>, Int> {
+                 val files = LocalMusic.tracks(Graph.app).associateBy(LocalFileMatch::key)
+                 return withContext(Dispatchers.Default) {
+                     val selected = songs.indexOfFirst { it === picked }.takeIf { it >= 0 } ?: songs.indexOfFirst { it == picked }
+                     val tracks = ArrayList<LocalTrack>()
+                     var at = -1
+                     for ((index, song) in songs.withIndex()) {
+                         if (song.isUnmatchedLocal || (!song.playable && index != selected)) continue
+                         // A streamed row from the local player can also use a "local:" display key.
+                         val entry = files[song.url] ?: song.spotifyTrackId.takeIf { it.isNotBlank() }?.let { localTrack(song) }
+                         if (entry == null) continue
+                         if (index == selected) at = tracks.size
+                         tracks += entry
+                     }
+                     tracks to at
+                 }
+             }
 
-          """ + marker)
-          repl(ext, """        val tracks = withContext(Dispatchers.Default) {
-                      songs.filter { it.spotifyTrackId.isNotBlank() && it.playable }.distinctBy { it.spotifyTrackId }.map(::localTrack)
-                  }""", """        val tracks = if (MixedFilesPref.enabled && songs.any { it.isDeviceFile && it.spotifyTrackId.isBlank() }) queueWithDeviceFiles(songs, null).first
-                  else withContext(Dispatchers.Default) {
-                      songs.filter { it.spotifyTrackId.isNotBlank() && it.playable }.distinctBy { it.spotifyTrackId }.map(::localTrack)
-                  }""")
-          repl(ext, "import com.music.spotui.di.LocalPlayer\n", "import com.music.spotui.di.Graph\nimport com.music.spotui.di.LocalPlayer\n")
+         """ + marker)
+         repl(ext, """        val tracks = withContext(Dispatchers.Default) {
+                     songs.filter { it.spotifyTrackId.isNotBlank() && it.playable }.distinctBy { it.spotifyTrackId }.map(::localTrack)
+                 }""", """        val tracks = if (MixedFilesPref.enabled && songs.any { it.isDeviceFile && it.spotifyTrackId.isBlank() }) queueWithDeviceFiles(songs, null).first
+                 else withContext(Dispatchers.Default) {
+                     songs.filter { it.spotifyTrackId.isNotBlank() && it.playable }.distinctBy { it.spotifyTrackId }.map(::localTrack)
+                 }""")
+         repl(ext, "import com.music.spotui.di.LocalPlayer\n", "import com.music.spotui.di.Graph\nimport com.music.spotui.di.LocalPlayer\n")
 
-          context = src / "ui/screens/ContextScreen.kt"
-          repl(context, """            if (song.isDeviceFile) {
-                          viewModelScope.launch {
-                              val files = com.music.spotui.data.local.LocalMusic.tracks(Graph.app).associateBy { key(it) }""", """            if (song.isDeviceFile) {
-                          val mixSources = !limited && com.music.spotui.data.preferences.MixedFilesPref.enabled &&
-                              com.music.spotui.extensions.Extensions.hasAudioSource() && com.music.spotui.di.MixedPlaylistQueue.isMixed(sorted)
-                          viewModelScope.launch {
-                              if (mixSources && com.music.spotui.extensions.ExtensionAudio.playList(sorted, song, p.name, state.shuffle.value, p.uri)) return@launch
-                              val files = com.music.spotui.data.local.LocalMusic.tracks(Graph.app).associateBy { key(it) }""")
-          repl(context, """            SongPlayer.playThroughExtensions(song.spotifyTrackId, song, p.name, { playOnSpotify(p, song, sort, forceOrder) }, songs = ordered, contextUri = p.uri) { isLatest, _ ->""", """            SongPlayer.playThroughExtensions(song.spotifyTrackId, song, p.name, {
-                          if (com.music.spotui.data.preferences.MixedFilesPref.enabled && com.music.spotui.di.MixedPlaylistQueue.isMixed(ordered)) {
-                              com.music.spotui.di.MixedPlaylistQueue.start(ordered, song, shuffle, p.name, p.uri)
-                          } else playOnSpotify(p, song, sort, forceOrder)
-                      }, songs = ordered, contextUri = p.uri) { isLatest, _ ->""")
+         context = src / "ui/screens/ContextScreen.kt"
+         repl(context, """            if (song.isDeviceFile) {
+                         viewModelScope.launch {
+                             val files = com.music.spotui.data.local.LocalMusic.tracks(Graph.app).associateBy { key(it) }""", """            if (song.isDeviceFile) {
+                         val mixSources = !limited && com.music.spotui.data.preferences.MixedFilesPref.enabled &&
+                             com.music.spotui.extensions.Extensions.hasAudioSource() && com.music.spotui.di.MixedPlaylistQueue.isMixed(sorted)
+                         viewModelScope.launch {
+                             if (mixSources && com.music.spotui.extensions.ExtensionAudio.playList(sorted, song, p.name, state.shuffle.value, p.uri)) return@launch
+                             val files = com.music.spotui.data.local.LocalMusic.tracks(Graph.app).associateBy { key(it) }""")
+         repl(context, """            SongPlayer.playThroughExtensions(song.spotifyTrackId, song, p.name, { playOnSpotify(p, song, sort, forceOrder) }, songs = ordered, contextUri = p.uri) { isLatest, _ ->""", """            SongPlayer.playThroughExtensions(song.spotifyTrackId, song, p.name, {
+                         if (com.music.spotui.data.preferences.MixedFilesPref.enabled && com.music.spotui.di.MixedPlaylistQueue.isMixed(ordered)) {
+                             com.music.spotui.di.MixedPlaylistQueue.start(ordered, song, shuffle, p.name, p.uri)
+                         } else playOnSpotify(p, song, sort, forceOrder)
+                     }, songs = ordered, contextUri = p.uri) { isLatest, _ ->""")
 
-          repl(p, """        val have = tracks.mapTo(HashSet(), ::spotifyId)
-                  val more = songs.filter { t -> spotifyId(t).let { it.isNotBlank() && have.add(it) } }""", """        fun key(track: LocalTrack): String = spotifyId(track).ifBlank {
-                      if (MixedFilesPref.enabled && isDeviceMusic(track)) "local:${track.uri}" else ""
-                  }
-                  val have = tracks.mapTo(HashSet(), ::key)
-                  val more = songs.filter { key(it).let { id -> id.isNotBlank() && have.add(id) } }""")
-          VNERA_PYTHON
+         repl(p, """        val have = tracks.mapTo(HashSet(), ::spotifyId)
+                 val more = songs.filter { t -> spotifyId(t).let { it.isNotBlank() && have.add(it) } }""", """        fun key(track: LocalTrack): String = spotifyId(track).ifBlank {
+                     if (MixedFilesPref.enabled && isDeviceMusic(track)) "local:${track.uri}" else ""
+                 }
+                 val have = tracks.mapTo(HashSet(), ::key)
+                 val more = songs.filter { key(it).let { id -> id.isNotBlank() && have.add(id) } }""")
+         VNERA_PYTHON
 
       - name: Reorder mixed queue and skip across sources
         shell: bash
@@ -5732,308 +5732,308 @@ jobs:
       - name: Add editable Home shortcut grid
         if: github.ref == 'refs/heads/VNERaBase1.0.10'
         shell: bash
-        run: |
-          cat > app/src/main/java/com/music/spotui/ui/components/HomeShortcutEditor.kt <<'VNERA_KOTLIN'
-          package com.music.spotui.ui.components
+        run: |1
+         cat > app/src/main/java/com/music/spotui/ui/components/HomeShortcutEditor.kt <<'VNERA_KOTLIN'
+         package com.music.spotui.ui.components
 
-          import androidx.compose.foundation.layout.Arrangement
-          import androidx.compose.foundation.layout.Column
-          import androidx.compose.foundation.layout.Row
-          import androidx.compose.foundation.layout.fillMaxWidth
-          import androidx.compose.foundation.layout.heightIn
-          import androidx.compose.foundation.layout.navigationBarsPadding
-          import androidx.compose.foundation.layout.padding
-          import androidx.compose.foundation.layout.size
-          import androidx.compose.foundation.lazy.LazyColumn
-          import androidx.compose.foundation.lazy.items
-          import androidx.compose.foundation.lazy.rememberLazyListState
-          import androidx.compose.material.icons.Icons
-          import androidx.compose.material.icons.rounded.Add
-          import androidx.compose.material.icons.rounded.Close
-          import androidx.compose.material.icons.rounded.DragHandle
-          import androidx.compose.material3.Button
-          import androidx.compose.material3.ExperimentalMaterial3Api
-          import androidx.compose.material3.Icon
-          import androidx.compose.material3.IconButton
-          import androidx.compose.material3.MaterialTheme
-          import androidx.compose.material3.OutlinedTextField
-          import androidx.compose.material3.Text
-          import androidx.compose.material3.TextButton
-          import androidx.compose.runtime.Composable
-          import androidx.compose.runtime.LaunchedEffect
-          import androidx.compose.runtime.getValue
-          import androidx.compose.runtime.mutableIntStateOf
-          import androidx.compose.runtime.mutableStateOf
-          import androidx.compose.runtime.remember
-          import androidx.compose.runtime.setValue
-          import androidx.compose.ui.Alignment
-          import androidx.compose.ui.Modifier
-          import androidx.compose.ui.res.stringResource
-          import androidx.compose.ui.text.style.TextOverflow
-          import androidx.compose.ui.unit.dp
-          import app.myspoti.engine.R
-          import com.music.spotui.data.DataSaver
-          import com.music.spotui.data.api.Response
-          import com.music.spotui.data.entity.HomeItem
-          import com.music.spotui.data.entity.HomeSection
-          import com.music.spotui.data.entity.HomeSubChips
-          import com.music.spotui.data.entity.withoutDj
-          import com.music.spotui.data.entity.withoutPodcastShows
-          import com.music.spotui.data.preferences.HideDjPref
-          import com.music.spotui.data.preferences.ProfilePrefs
-          import com.music.spotui.di.Graph
-          import kotlinx.coroutines.flow.collect
-          import kotlinx.serialization.builtins.ListSerializer
-          import kotlinx.serialization.json.Json
-          import sh.calvin.reorderable.ReorderableItem
-          import sh.calvin.reorderable.rememberReorderableLazyListState
+         import androidx.compose.foundation.layout.Arrangement
+         import androidx.compose.foundation.layout.Column
+         import androidx.compose.foundation.layout.Row
+         import androidx.compose.foundation.layout.fillMaxWidth
+         import androidx.compose.foundation.layout.heightIn
+         import androidx.compose.foundation.layout.navigationBarsPadding
+         import androidx.compose.foundation.layout.padding
+         import androidx.compose.foundation.layout.size
+         import androidx.compose.foundation.lazy.LazyColumn
+         import androidx.compose.foundation.lazy.items
+         import androidx.compose.foundation.lazy.rememberLazyListState
+         import androidx.compose.material.icons.Icons
+         import androidx.compose.material.icons.rounded.Add
+         import androidx.compose.material.icons.rounded.Close
+         import androidx.compose.material.icons.rounded.DragHandle
+         import androidx.compose.material3.Button
+         import androidx.compose.material3.ExperimentalMaterial3Api
+         import androidx.compose.material3.Icon
+         import androidx.compose.material3.IconButton
+         import androidx.compose.material3.MaterialTheme
+         import androidx.compose.material3.OutlinedTextField
+         import androidx.compose.material3.Text
+         import androidx.compose.material3.TextButton
+         import androidx.compose.runtime.Composable
+         import androidx.compose.runtime.LaunchedEffect
+         import androidx.compose.runtime.getValue
+         import androidx.compose.runtime.mutableIntStateOf
+         import androidx.compose.runtime.mutableStateOf
+         import androidx.compose.runtime.remember
+         import androidx.compose.runtime.setValue
+         import androidx.compose.ui.Alignment
+         import androidx.compose.ui.Modifier
+         import androidx.compose.ui.res.stringResource
+         import androidx.compose.ui.text.style.TextOverflow
+         import androidx.compose.ui.unit.dp
+         import app.myspoti.engine.R
+         import com.music.spotui.data.DataSaver
+         import com.music.spotui.data.api.Response
+         import com.music.spotui.data.entity.HomeItem
+         import com.music.spotui.data.entity.HomeSection
+         import com.music.spotui.data.entity.HomeSubChips
+         import com.music.spotui.data.entity.withoutDj
+         import com.music.spotui.data.entity.withoutPodcastShows
+         import com.music.spotui.data.preferences.HideDjPref
+         import com.music.spotui.data.preferences.ProfilePrefs
+         import com.music.spotui.di.Graph
+         import kotlinx.coroutines.flow.collect
+         import kotlinx.serialization.builtins.ListSerializer
+         import kotlinx.serialization.json.Json
+         import sh.calvin.reorderable.ReorderableItem
+         import sh.calvin.reorderable.rememberReorderableLazyListState
 
-          private const val MAX_SHORTCUTS = 8
+         private const val MAX_SHORTCUTS = 8
 
-          internal object HomeShortcutSettings {
-              private val serializer = ListSerializer(HomeItem.serializer())
-              private val prefs get() = Graph.app.getSharedPreferences("vnera_home_shortcuts", 0)
-              private const val ENABLED = "enabled"
-              private const val TILES = "tiles"
-              private var revision by mutableIntStateOf(0)
+         internal object HomeShortcutSettings {
+             private val serializer = ListSerializer(HomeItem.serializer())
+             private val prefs get() = Graph.app.getSharedPreferences("vnera_home_shortcuts", 0)
+             private const val ENABLED = "enabled"
+             private const val TILES = "tiles"
+             private var revision by mutableIntStateOf(0)
 
-              internal class Layout(val enabled: Boolean, val tiles: List<HomeItem>?, val canEdit: Boolean) {
-                  fun visible(defaults: List<HomeItem>?): List<HomeItem>? = if (canEdit && tiles != null) {
-                      val sections = listOf(HomeSection("", tiles)).withoutPodcastShows()
-                      (if (HideDjPref.hidden) sections.withoutDj() else sections).firstOrNull()?.items.orEmpty()
-                  } else defaults
-              }
+             internal class Layout(val enabled: Boolean, val tiles: List<HomeItem>?, val canEdit: Boolean) {
+                 fun visible(defaults: List<HomeItem>?): List<HomeItem>? = if (canEdit && tiles != null) {
+                     val sections = listOf(HomeSection("", tiles)).withoutPodcastShows()
+                     (if (HideDjPref.hidden) sections.withoutDj() else sections).firstOrNull()?.items.orEmpty()
+                 } else defaults
+             }
 
-              @Composable
-              fun layout(facet: String = ""): Layout {
-                  val enabledKey = ProfilePrefs.key(ENABLED)
-                  val tilesKey = ProfilePrefs.key(TILES)
-                  val version = revision
-                  val (enabled, tiles) = remember(enabledKey, tilesKey, version) {
-                      val saved = prefs.getString(tilesKey, null)
-                      prefs.getBoolean(enabledKey, false) to saved?.let {
-                          runCatching { Json.decodeFromString(serializer, it) }.getOrNull()?.take(MAX_SHORTCUTS)
-                      }
-                  }
-                  val parent = HomeSubChips.parentOf(facet) ?: facet
-                  return Layout(enabled, tiles, enabled && (parent.isEmpty() || parent.startsWith("music")))
-              }
+             @Composable
+             fun layout(facet: String = ""): Layout {
+                 val enabledKey = ProfilePrefs.key(ENABLED)
+                 val tilesKey = ProfilePrefs.key(TILES)
+                 val version = revision
+                 val (enabled, tiles) = remember(enabledKey, tilesKey, version) {
+                     val saved = prefs.getString(tilesKey, null)
+                     prefs.getBoolean(enabledKey, false) to saved?.let {
+                         runCatching { Json.decodeFromString(serializer, it) }.getOrNull()?.take(MAX_SHORTCUTS)
+                     }
+                 }
+                 val parent = HomeSubChips.parentOf(facet) ?: facet
+                 return Layout(enabled, tiles, enabled && (parent.isEmpty() || parent.startsWith("music")))
+             }
 
-              fun setEnabled(enabled: Boolean) {
-                  prefs.edit().putBoolean(ProfilePrefs.key(ENABLED), enabled).apply()
-                  revision++
-              }
+             fun setEnabled(enabled: Boolean) {
+                 prefs.edit().putBoolean(ProfilePrefs.key(ENABLED), enabled).apply()
+                 revision++
+             }
 
-              fun save(tiles: List<HomeItem>?) {
-                  val key = ProfilePrefs.key(TILES)
-                  val editor = prefs.edit()
-                  if (tiles == null) editor.remove(key)
-                  else editor.putString(key, Json.encodeToString(serializer, tiles.take(MAX_SHORTCUTS)))
-                  editor.apply()
-                  revision++
-              }
-          }
+             fun save(tiles: List<HomeItem>?) {
+                 val key = ProfilePrefs.key(TILES)
+                 val editor = prefs.edit()
+                 if (tiles == null) editor.remove(key)
+                 else editor.putString(key, Json.encodeToString(serializer, tiles.take(MAX_SHORTCUTS)))
+                 editor.apply()
+                 revision++
+             }
+         }
 
-          private fun HomeItem.shortcutKey(): String = when (this) {
-              is HomeItem.Album -> "album:" + id.ifBlank { "$name:$artists" }
-              is HomeItem.Artist -> "artist:" + id.ifBlank { name }
-              is HomeItem.Playlist -> "playlist:" + id.ifBlank { name }
-              is HomeItem.Show -> "show:" + uri.ifBlank { id.ifBlank { name } }
-          }
+         private fun HomeItem.shortcutKey(): String = when (this) {
+             is HomeItem.Album -> "album:" + id.ifBlank { "$name:$artists" }
+             is HomeItem.Artist -> "artist:" + id.ifBlank { name }
+             is HomeItem.Playlist -> "playlist:" + id.ifBlank { name }
+             is HomeItem.Show -> "show:" + uri.ifBlank { id.ifBlank { name } }
+         }
 
-          @Composable
-          internal fun HomeShortcutEditButton(
-              selected: List<HomeItem>,
-              suggestions: List<HomeItem>,
-              hasCustomLayout: Boolean,
-          ) {
-              var open by remember { mutableStateOf(false) }
-              Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp), horizontalArrangement = Arrangement.End) {
-                  TextButton(onClick = { open = true }) { Text(stringResource(R.string.vn_home_shortcuts_edit)) }
-              }
-              if (open) HomeShortcutEditSheet(selected, suggestions, hasCustomLayout) { open = false }
-          }
+         @Composable
+         internal fun HomeShortcutEditButton(
+             selected: List<HomeItem>,
+             suggestions: List<HomeItem>,
+             hasCustomLayout: Boolean,
+         ) {
+             var open by remember { mutableStateOf(false) }
+             Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp), horizontalArrangement = Arrangement.End) {
+                 TextButton(onClick = { open = true }) { Text(stringResource(R.string.vn_home_shortcuts_edit)) }
+             }
+             if (open) HomeShortcutEditSheet(selected, suggestions, hasCustomLayout) { open = false }
+         }
 
-          @OptIn(ExperimentalMaterial3Api::class)
-          @Composable
-          private fun HomeShortcutEditSheet(
-              selected: List<HomeItem>,
-              suggestions: List<HomeItem>,
-              hasCustomLayout: Boolean,
-              dismiss: () -> Unit,
-          ) {
-              var draft by remember { mutableStateOf(selected.distinctBy { it.shortcutKey() }.take(MAX_SHORTCUTS)) }
-              var query by remember { mutableStateOf("") }
-              var library by remember { mutableStateOf<List<HomeItem>>(emptyList()) }
-              LaunchedEffect(Unit) {
-                  if (DataSaver.active) return@LaunchedEffect
-                  Graph.api.getLibrary().collect { result ->
-                      if (result is Response.Success) library = result.data.filter { !it.isFolder && it.spotifyId.isNotBlank() }.map {
-                          if (it.isPlaylist) HomeItem.Playlist(it.name, it.coverUri, it.subtitle, it.spotifyId)
-                          else HomeItem.Album(it.spotifyId, it.name, it.coverUri, it.subtitle, it.artists)
-                      }
-                  }
-              }
-              val candidates = remember(draft, query, suggestions, library) {
-                  val selectedKeys = draft.mapTo(HashSet()) { it.shortcutKey() }
-                  (suggestions + library).distinctBy { it.shortcutKey() }.filter {
-                      it.shortcutKey() !in selectedKeys && matchesFind(query, it.name)
-                  }
-              }
-              val list = rememberLazyListState()
-              val reorder = rememberReorderableLazyListState(list) { from, to ->
-                  val source = draft.indexOfFirst { it.shortcutKey() == from.key }
-                  val target = draft.indexOfFirst { it.shortcutKey() == to.key }
-                  if (source >= 0 && target >= 0 && source != target) {
-                      draft = draft.toMutableList().apply { add(target, removeAt(source)) }
-                  }
-              }
-              LookSheet(onDismissRequest = dismiss, containerColor = MaterialTheme.colorScheme.surface) {
-                  Column(Modifier.fillMaxWidth().navigationBarsPadding().padding(horizontal = 20.dp)) {
-                      Text(stringResource(R.string.vn_home_shortcuts), style = MaterialTheme.typography.titleLarge)
-                      LazyColumn(state = list, modifier = Modifier.weight(1f, fill = false).heightIn(max = 460.dp)) {
-                          if (draft.isEmpty()) item("empty") {
-                              Text(stringResource(R.string.vn_home_shortcuts_empty), modifier = Modifier.padding(vertical = 12.dp))
-                          }
-                          items(draft, key = { it.shortcutKey() }) { entry ->
-                              val id = entry.shortcutKey()
-                              ReorderableItem(reorder, key = id, animateItemModifier = Modifier) {
-                                  Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                                      IconButton(onClick = { draft = draft.filterNot { it.shortcutKey() == id } }) {
-                                          Icon(Icons.Rounded.Close, stringResource(R.string.vn_home_shortcuts_remove, entry.name))
-                                      }
-                                      Text(entry.name, Modifier.weight(1f), maxLines = 2, overflow = TextOverflow.Ellipsis)
-                                      Icon(Icons.Rounded.DragHandle, stringResource(R.string.vn_home_shortcuts_move, entry.name),
-                                          modifier = Modifier.draggableHandle().size(44.dp).padding(10.dp))
-                                  }
-                              }
-                          }
-                          item("picker") {
-                              OutlinedTextField(value = query, onValueChange = { query = it }, singleLine = true,
-                                  label = { Text(stringResource(R.string.vn_home_shortcuts_find)) },
-                                  modifier = Modifier.fillMaxWidth().padding(vertical = 6.dp))
-                              if (draft.size >= MAX_SHORTCUTS) Text(stringResource(R.string.vn_home_shortcuts_full))
-                          }
-                          items(candidates, key = { "candidate:" + it.shortcutKey() }) { entry ->
-                              Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                                  Text(entry.name, Modifier.weight(1f), maxLines = 2, overflow = TextOverflow.Ellipsis)
-                                  IconButton(enabled = draft.size < MAX_SHORTCUTS, onClick = {
-                                      if (draft.size < MAX_SHORTCUTS && draft.none { it.shortcutKey() == entry.shortcutKey() }) draft = draft + entry
-                                  }) {
-                                      Icon(Icons.Rounded.Add, stringResource(R.string.vn_home_shortcuts_add, entry.name))
-                                  }
-                              }
-                          }
-                      }
-                      Row(Modifier.fillMaxWidth().padding(top = 8.dp, bottom = 12.dp), horizontalArrangement = Arrangement.SpaceBetween) {
-                          TextButton(enabled = hasCustomLayout, onClick = { HomeShortcutSettings.save(null); dismiss() }) {
-                              Text(stringResource(R.string.vn_home_shortcuts_reset))
-                          }
-                          Button(onClick = { HomeShortcutSettings.save(draft); dismiss() }) {
-                              Text(stringResource(R.string.vn_home_shortcuts_save))
-                          }
-                      }
-                  }
-              }
-          }
-          VNERA_KOTLIN
-          cat > app/src/main/res/values/vnera_home_shortcuts.xml <<'VNERA_XML'
-          <resources>
-              <string name="vn_home_shortcuts">Home shortcuts</string>
-              <string name="vn_home_shortcuts_detail">Reorder, add or remove shortcuts at the top of Home.</string>
-              <string name="vn_home_shortcuts_edit">Edit shortcuts</string>
-              <string name="vn_home_shortcuts_find">Search Home and Library</string>
-              <string name="vn_home_shortcuts_full">Up to 8 shortcuts. Remove one to add another.</string>
-              <string name="vn_home_shortcuts_empty">No shortcuts selected</string>
-              <string name="vn_home_shortcuts_remove">Remove %1$s</string>
-              <string name="vn_home_shortcuts_move">Move %1$s</string>
-              <string name="vn_home_shortcuts_add">Add %1$s</string>
-              <string name="vn_home_shortcuts_reset">Restore defaults</string>
-              <string name="vn_home_shortcuts_save">Save</string>
-          </resources>
-          VNERA_XML
-          cat > app/src/main/res/values-el/vnera_home_shortcuts.xml <<'VNERA_XML'
-          <resources>
-              <string name="vn_home_shortcuts">Συντομεύσεις Αρχικής</string>
-              <string name="vn_home_shortcuts_detail">Άλλαξε τη σειρά, πρόσθεσε ή αφαίρεσε συντομεύσεις στην κορυφή της Αρχικής.</string>
-              <string name="vn_home_shortcuts_edit">Επεξεργασία συντομεύσεων</string>
-              <string name="vn_home_shortcuts_find">Αναζήτηση στην Αρχική και τη Βιβλιοθήκη</string>
-              <string name="vn_home_shortcuts_full">Μπορείς να έχεις έως 8 συντομεύσεις. Αφαίρεσε μία για να προσθέσεις άλλη.</string>
-              <string name="vn_home_shortcuts_empty">Δεν έχεις επιλέξει συντομεύσεις</string>
-              <string name="vn_home_shortcuts_remove">Αφαίρεση %1$s</string>
-              <string name="vn_home_shortcuts_move">Μετακίνηση %1$s</string>
-              <string name="vn_home_shortcuts_add">Προσθήκη %1$s</string>
-              <string name="vn_home_shortcuts_reset">Επαναφορά προεπιλογών</string>
-              <string name="vn_home_shortcuts_save">Αποθήκευση</string>
-          </resources>
-          VNERA_XML
-          python3 <<'VNERA_PYTHON'
-          from pathlib import Path
+         @OptIn(ExperimentalMaterial3Api::class)
+         @Composable
+         private fun HomeShortcutEditSheet(
+             selected: List<HomeItem>,
+             suggestions: List<HomeItem>,
+             hasCustomLayout: Boolean,
+             dismiss: () -> Unit,
+         ) {
+             var draft by remember { mutableStateOf(selected.distinctBy { it.shortcutKey() }.take(MAX_SHORTCUTS)) }
+             var query by remember { mutableStateOf("") }
+             var library by remember { mutableStateOf<List<HomeItem>>(emptyList()) }
+             LaunchedEffect(Unit) {
+                 if (DataSaver.active) return@LaunchedEffect
+                 Graph.api.getLibrary().collect { result ->
+                     if (result is Response.Success) library = result.data.filter { !it.isFolder && it.spotifyId.isNotBlank() }.map {
+                         if (it.isPlaylist) HomeItem.Playlist(it.name, it.coverUri, it.subtitle, it.spotifyId)
+                         else HomeItem.Album(it.spotifyId, it.name, it.coverUri, it.subtitle, it.artists)
+                     }
+                 }
+             }
+             val candidates = remember(draft, query, suggestions, library) {
+                 val selectedKeys = draft.mapTo(HashSet()) { it.shortcutKey() }
+                 (suggestions + library).distinctBy { it.shortcutKey() }.filter {
+                     it.shortcutKey() !in selectedKeys && matchesFind(query, it.name)
+                 }
+             }
+             val list = rememberLazyListState()
+             val reorder = rememberReorderableLazyListState(list) { from, to ->
+                 val source = draft.indexOfFirst { it.shortcutKey() == from.key }
+                 val target = draft.indexOfFirst { it.shortcutKey() == to.key }
+                 if (source >= 0 && target >= 0 && source != target) {
+                     draft = draft.toMutableList().apply { add(target, removeAt(source)) }
+                 }
+             }
+             LookSheet(onDismissRequest = dismiss, containerColor = MaterialTheme.colorScheme.surface) {
+                 Column(Modifier.fillMaxWidth().navigationBarsPadding().padding(horizontal = 20.dp)) {
+                     Text(stringResource(R.string.vn_home_shortcuts), style = MaterialTheme.typography.titleLarge)
+                     LazyColumn(state = list, modifier = Modifier.weight(1f, fill = false).heightIn(max = 460.dp)) {
+                         if (draft.isEmpty()) item("empty") {
+                             Text(stringResource(R.string.vn_home_shortcuts_empty), modifier = Modifier.padding(vertical = 12.dp))
+                         }
+                         items(draft, key = { it.shortcutKey() }) { entry ->
+                             val id = entry.shortcutKey()
+                             ReorderableItem(reorder, key = id, animateItemModifier = Modifier) {
+                                 Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                                     IconButton(onClick = { draft = draft.filterNot { it.shortcutKey() == id } }) {
+                                         Icon(Icons.Rounded.Close, stringResource(R.string.vn_home_shortcuts_remove, entry.name))
+                                     }
+                                     Text(entry.name, Modifier.weight(1f), maxLines = 2, overflow = TextOverflow.Ellipsis)
+                                     Icon(Icons.Rounded.DragHandle, stringResource(R.string.vn_home_shortcuts_move, entry.name),
+                                         modifier = Modifier.draggableHandle().size(44.dp).padding(10.dp))
+                                 }
+                             }
+                         }
+                         item("picker") {
+                             OutlinedTextField(value = query, onValueChange = { query = it }, singleLine = true,
+                                 label = { Text(stringResource(R.string.vn_home_shortcuts_find)) },
+                                 modifier = Modifier.fillMaxWidth().padding(vertical = 6.dp))
+                             if (draft.size >= MAX_SHORTCUTS) Text(stringResource(R.string.vn_home_shortcuts_full))
+                         }
+                         items(candidates, key = { "candidate:" + it.shortcutKey() }) { entry ->
+                             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                                 Text(entry.name, Modifier.weight(1f), maxLines = 2, overflow = TextOverflow.Ellipsis)
+                                 IconButton(enabled = draft.size < MAX_SHORTCUTS, onClick = {
+                                     if (draft.size < MAX_SHORTCUTS && draft.none { it.shortcutKey() == entry.shortcutKey() }) draft = draft + entry
+                                 }) {
+                                     Icon(Icons.Rounded.Add, stringResource(R.string.vn_home_shortcuts_add, entry.name))
+                                 }
+                             }
+                         }
+                     }
+                     Row(Modifier.fillMaxWidth().padding(top = 8.dp, bottom = 12.dp), horizontalArrangement = Arrangement.SpaceBetween) {
+                         TextButton(enabled = hasCustomLayout, onClick = { HomeShortcutSettings.save(null); dismiss() }) {
+                             Text(stringResource(R.string.vn_home_shortcuts_reset))
+                         }
+                         Button(onClick = { HomeShortcutSettings.save(draft); dismiss() }) {
+                             Text(stringResource(R.string.vn_home_shortcuts_save))
+                         }
+                     }
+                 }
+             }
+         }
+         VNERA_KOTLIN
+         cat > app/src/main/res/values/vnera_home_shortcuts.xml <<'VNERA_XML'
+         <resources>
+             <string name="vn_home_shortcuts">Home shortcuts</string>
+             <string name="vn_home_shortcuts_detail">Reorder, add or remove shortcuts at the top of Home.</string>
+             <string name="vn_home_shortcuts_edit">Edit shortcuts</string>
+             <string name="vn_home_shortcuts_find">Search Home and Library</string>
+             <string name="vn_home_shortcuts_full">Up to 8 shortcuts. Remove one to add another.</string>
+             <string name="vn_home_shortcuts_empty">No shortcuts selected</string>
+             <string name="vn_home_shortcuts_remove">Remove %1$s</string>
+             <string name="vn_home_shortcuts_move">Move %1$s</string>
+             <string name="vn_home_shortcuts_add">Add %1$s</string>
+             <string name="vn_home_shortcuts_reset">Restore defaults</string>
+             <string name="vn_home_shortcuts_save">Save</string>
+         </resources>
+         VNERA_XML
+         cat > app/src/main/res/values-el/vnera_home_shortcuts.xml <<'VNERA_XML'
+         <resources>
+             <string name="vn_home_shortcuts">Συντομεύσεις Αρχικής</string>
+             <string name="vn_home_shortcuts_detail">Άλλαξε τη σειρά, πρόσθεσε ή αφαίρεσε συντομεύσεις στην κορυφή της Αρχικής.</string>
+             <string name="vn_home_shortcuts_edit">Επεξεργασία συντομεύσεων</string>
+             <string name="vn_home_shortcuts_find">Αναζήτηση στην Αρχική και τη Βιβλιοθήκη</string>
+             <string name="vn_home_shortcuts_full">Μπορείς να έχεις έως 8 συντομεύσεις. Αφαίρεσε μία για να προσθέσεις άλλη.</string>
+             <string name="vn_home_shortcuts_empty">Δεν έχεις επιλέξει συντομεύσεις</string>
+             <string name="vn_home_shortcuts_remove">Αφαίρεση %1$s</string>
+             <string name="vn_home_shortcuts_move">Μετακίνηση %1$s</string>
+             <string name="vn_home_shortcuts_add">Προσθήκη %1$s</string>
+             <string name="vn_home_shortcuts_reset">Επαναφορά προεπιλογών</string>
+             <string name="vn_home_shortcuts_save">Αποθήκευση</string>
+         </resources>
+         VNERA_XML
+         python3 <<'VNERA_PYTHON'
+         from pathlib import Path
 
-          root = Path("app/src/main/java/com/music/spotui")
+         root = Path("app/src/main/java/com/music/spotui")
 
-          def replace(relative, old, new):
-              path = root / relative
-              source = path.read_text()
-              if source.count(old) != 1:
-                  raise SystemExit(f"Expected one matching block in {relative}: {old[:120]}")
-              path.write_text(source.replace(old, new, 1))
+         def replace(relative, old, new):
+             path = root / relative
+             source = path.read_text()
+             if source.count(old) != 1:
+                 raise SystemExit(f"Expected one matching block in {relative}: {old[:120]}")
+             path.write_text(source.replace(old, new, 1))
 
-          settings = "ui/screens/VnFrameRateManager.kt"
-          marker = '    VnSectionBlock(sectionTitle = "VNERA · ΕΜΦΑΝΙΣΗ", modifier = modifier) {'
-          replace(settings, marker, """    val shortcutSettings = com.music.spotui.ui.components.HomeShortcutSettings.layout()
-          """ + marker + """
-                  VnNativeSwitchRow(
-                      title = stringResource(R.string.vn_home_shortcuts),
-                      subtitle = stringResource(R.string.vn_home_shortcuts_detail),
-                      checked = shortcutSettings.enabled,
-                      onCheckedChange = com.music.spotui.ui.components.HomeShortcutSettings::setEnabled,
-                  )
-                  VnCardDivider()
-          """.rstrip())
+         settings = "ui/screens/VnFrameRateManager.kt"
+         marker = '    VnSectionBlock(sectionTitle = "VNERA · ΕΜΦΑΝΙΣΗ", modifier = modifier) {'
+         replace(settings, marker, """    val shortcutSettings = com.music.spotui.ui.components.HomeShortcutSettings.layout()
+         """ + marker + """
+                 VnNativeSwitchRow(
+                     title = stringResource(R.string.vn_home_shortcuts),
+                     subtitle = stringResource(R.string.vn_home_shortcuts_detail),
+                     checked = shortcutSettings.enabled,
+                     onCheckedChange = com.music.spotui.ui.components.HomeShortcutSettings::setEnabled,
+                 )
+                 VnCardDivider()
+         """.rstrip())
 
-          common = """    val shortcuts = remember(gridSection, sections, facet, likedName) { homeShortcuts(gridSection?.items, sections.isEmpty(), facet, likedName) }"""
-          for home in ("ui/screens/HomeScreen.kt", "ui/immersive/screens/ImmersiveHomeScreen.kt"):
-              replace(home, common, """    val defaultShortcuts = remember(gridSection, sections, facet, likedName) {
-                  homeShortcuts(gridSection?.items, sections.isEmpty(), facet, likedName)
-              }
-              val shortcutSettings = com.music.spotui.ui.components.HomeShortcutSettings.layout(facet)
-              val shortcuts = shortcutSettings.visible(defaultShortcuts)
-              val shortcutSuggestions = remember(sections, defaultShortcuts, shortcutSettings.canEdit) {
-                  if (shortcutSettings.canEdit) defaultShortcuts.orEmpty() + sections.flatMap { it.items } else emptyList()
-              }""")
+         common = """    val shortcuts = remember(gridSection, sections, facet, likedName) { homeShortcuts(gridSection?.items, sections.isEmpty(), facet, likedName) }"""
+         for home in ("ui/screens/HomeScreen.kt", "ui/immersive/screens/ImmersiveHomeScreen.kt"):
+             replace(home, common, """    val defaultShortcuts = remember(gridSection, sections, facet, likedName) {
+                 homeShortcuts(gridSection?.items, sections.isEmpty(), facet, likedName)
+             }
+             val shortcutSettings = com.music.spotui.ui.components.HomeShortcutSettings.layout(facet)
+             val shortcuts = shortcutSettings.visible(defaultShortcuts)
+             val shortcutSuggestions = remember(sections, defaultShortcuts, shortcutSettings.canEdit) {
+                 if (shortcutSettings.canEdit) defaultShortcuts.orEmpty() + sections.flatMap { it.items } else emptyList()
+             }""")
 
-          classic = "ui/screens/HomeScreen.kt"
-          replace(classic, """        shortcuts?.let { tiles ->
-          """ , """        if (shortcutSettings.canEdit) item(key = "home:edit-shortcuts") {
-                      com.music.spotui.ui.components.HomeShortcutEditButton(shortcuts.orEmpty(), shortcutSuggestions, shortcutSettings.tiles != null)
-                  }
-                  shortcuts?.takeIf { it.isNotEmpty() }?.let { tiles ->
-          """)
+         classic = "ui/screens/HomeScreen.kt"
+         replace(classic, """        shortcuts?.let { tiles ->
+         """ , """        if (shortcutSettings.canEdit) item(key = "home:edit-shortcuts") {
+                     com.music.spotui.ui.components.HomeShortcutEditButton(shortcuts.orEmpty(), shortcutSuggestions, shortcutSettings.tiles != null)
+                 }
+                 shortcuts?.takeIf { it.isNotEmpty() }?.let { tiles ->
+         """)
 
-          immersive = "ui/immersive/screens/ImmersiveHomeScreen.kt"
-          replace(immersive, """            when {
-                          feed != null && feed.sections.isNotEmpty() -> {
-                              shortcuts?.let { tiles ->
-                                  item(key = "home:shortcuts") {
-                                      // The feed fades in over its placeholder (see immersiveFeedSkeleton).
-                                      Box(arrivingRow()) {
-                                          ShortcutGrid(navController, tiles, playingContext)
-                                      }
-                                  }
-                              }
-          """, """            if (shortcutSettings.canEdit) item(key = "home:edit-shortcuts") {
-                          com.music.spotui.ui.components.HomeShortcutEditButton(shortcuts.orEmpty(), shortcutSuggestions, shortcutSettings.tiles != null)
-                      }
-                      shortcuts?.takeIf { it.isNotEmpty() }?.let { tiles ->
-                          item(key = "home:shortcuts") {
-                              Box(arrivingRow()) { ShortcutGrid(navController, tiles, playingContext) }
-                          }
-                      }
-                      when {
-                          feed != null && feed.sections.isNotEmpty() -> {
-          """)
-          VNERA_PYTHON
+         immersive = "ui/immersive/screens/ImmersiveHomeScreen.kt"
+         replace(immersive, """            when {
+                         feed != null && feed.sections.isNotEmpty() -> {
+                             shortcuts?.let { tiles ->
+                                 item(key = "home:shortcuts") {
+                                     // The feed fades in over its placeholder (see immersiveFeedSkeleton).
+                                     Box(arrivingRow()) {
+                                         ShortcutGrid(navController, tiles, playingContext)
+                                     }
+                                 }
+                             }
+         """, """            if (shortcutSettings.canEdit) item(key = "home:edit-shortcuts") {
+                         com.music.spotui.ui.components.HomeShortcutEditButton(shortcuts.orEmpty(), shortcutSuggestions, shortcutSettings.tiles != null)
+                     }
+                     shortcuts?.takeIf { it.isNotEmpty() }?.let { tiles ->
+                         item(key = "home:shortcuts") {
+                             Box(arrivingRow()) { ShortcutGrid(navController, tiles, playingContext) }
+                         }
+                     }
+                     when {
+                         feed != null && feed.sections.isNotEmpty() -> {
+         """)
+         VNERA_PYTHON
 
       - name: Fix narrow Immersive Genius notes
         if: github.ref == 'refs/heads/VNERaBase1.0.10'
@@ -6219,589 +6219,589 @@ jobs:
       - name: Add personal ordering to playlists and local files
         if: github.ref == 'refs/heads/VNERaBase1.0.10'
         shell: bash
-        run: |
-          git apply <<'VNERA_PERSONAL_ORDER'
-          --- a/app/src/main/java/com/music/spotui/ui/screens/ContextScreen.kt
-          +++ b/app/src/main/java/com/music/spotui/ui/screens/ContextScreen.kt
-          @@ -684,2 +684,5 @@
-               var sort by remember(p.uri) { mutableStateOf(TrackOrder.load(ctx, p.uri)) }
-          +    val personalMenu = p.type == "playlist" || p.type == "liked"
-          +    var moving by remember(p.uri) { mutableStateOf(false) }
-          +    var selectedGenre by remember(p.uri) { mutableStateOf<com.music.spotui.data.api.LikedGenre?>(null) }
-               var askRemoveDownloads by remember { mutableStateOf(false) }
-          @@ -800,3 +803,2 @@
-               }
-          -    var selectedGenre by remember(p.uri) { mutableStateOf<com.music.spotui.data.api.LikedGenre?>(null) }
-               var playedGenre by remember(p.uri) { mutableStateOf<com.music.spotui.data.api.LikedGenre?>(null) }
-          @@ -813,4 +815,4 @@
-               // "Move" is on (asked on Discord).
-          -    var moving by remember(p.uri) { mutableStateOf(false) }
-          -    val canMove = remember(p, vm.editableContext.value, sort, find) {
-          +    val rowKeys = remember(all, sort.isPersonal) { if (sort.isPersonal) playlistKeys(all) else emptyMap() }
-          +    val canMove = if (sort.isPersonal) p.complete && selectedGenre == null && find.isBlank() && all.size > 1 else remember(p, vm.editableContext.value, sort, find) {
-                   PlaylistReorder.allowed(p.type, vm.editableContext.value, p.isBlend, sort.isCustom, p.complete, find, p.tracks.map { it.rowUid })
-          @@ -826,3 +828,5 @@
-                       val found = if (findable) playTracks.filter { com.music.spotui.ui.components.matchesFind(find, it.title, it.singer, it.album) } else playTracks
-          -            com.music.spotui.ui.components.withRowKeys(if (findable) sort.apply(found) else found) { if (reordering) PlaylistReorder.key(it) else it.id.toString() }
-          +            com.music.spotui.ui.components.withRowKeys(if (sort.isPersonal) sort.arrange(found) { rowKeys.getValue(it) } else if (findable) sort.apply(found) else found) {
-          +                if (reordering) "row:" + (if (sort.isPersonal) rowKeys.getValue(it) else it.rowUid) else it.id.toString()
-          +            }
-                   }
-          @@ -834,3 +838,10 @@
-               drag.rows = rows
-          -    drag.onDrop = { move ->
-          +    drag.rowId = { if (sort.isPersonal) rowKeys[it] ?: playlistKey(it) else it.rowUid }
-          +    drag.onDrop = drop@ { move ->
-          +        if (sort.isPersonal) {
-          +            val ordered = PlaylistReorder.applied(rows, move, drag.rowId) ?: return@drop false
-          +            sort = sort.withPersonalOrder(ordered.map(drag.rowId))
-          +            TrackOrder.save(ctx, p.uri, sort)
-          +            return@drop true
-          +        }
-                   vm.moveRow(move) { ok ->
-          @@ -840,3 +851,3 @@
-               // The page has the new order (or had it put back): its own rows are shown again.
-          -    LaunchedEffect(p, reordering) { drag.settle() }
-          +    LaunchedEffect(p, reordering, sort) { drag.settle() }
-               val pullState = androidx.compose.material3.pulltorefresh.rememberPullToRefreshState()
-          @@ -1064,3 +1075,11 @@
-                                       if (findable && all.isNotEmpty()) {
-          -                                TrackSortButton(sort) { sort = it; TrackOrder.save(ctx, p.uri, it) }
-          +                                TrackSortButton(sort, personalMenu) {
-          +                                    sort = it
-          +                                    moving = it.isPersonal
-          +                                    if (moving) {
-          +                                        find = ""
-          +                                        selectedGenre = null
-          +                                    }
-          +                                    TrackOrder.save(ctx, p.uri, it)
-          +                                }
-                                       }
-          @@ -1239,3 +1258,3 @@
-                   // While a song is moved: the rows in the order under the finger.
-          -        val (listed, keys) = drag.order?.takeIf { reordering }?.let { o -> o to o.map(PlaylistReorder::key) } ?: shown
-          +        val (listed, keys) = drag.order?.takeIf { reordering }?.let { o -> o to o.map(drag::key) } ?: shown
-                   itemsIndexed(listed, key = { i, _ -> keys[i] }) { _, song ->
-          @@ -1251,3 +1270,3 @@
-                           onSaved = { savedInSong = song },
-          -                handle = if (reordering) drag.handle(song.rowUid) else null,
-          +                handle = if (reordering) drag.handle(drag.rowId(song)) else null,
-                       ) }
-          @@ -1750,2 +1769,3 @@
-           enum class TrackSort(val label: Int) {
-          +    PERSONAL(R.string.your_library_sort_order_custom),
-               CUSTOM(R.string.your_library_sort_order_custom),
-          @@ -1761,3 +1781,3 @@
-                   return when (this) {
-          -            CUSTOM -> songs
-          +            PERSONAL, CUSTOM -> songs
-                       TITLE -> songs.sortedWith { a, b -> text.compare(a.title, b.title) }
-          @@ -1776,6 +1796,29 @@
-            */
-          -data class TrackOrder(val sort: TrackSort = TrackSort.CUSTOM, val reversed: Boolean = false) {
-          +data class TrackOrder(
-          +    val sort: TrackSort = TrackSort.CUSTOM,
-          +    val reversed: Boolean = false,
-          +    val personalKeys: List<String> = emptyList(),
-          +) {
-          +    val isPersonal get() = sort == TrackSort.PERSONAL
-          +
-          +    fun choose(option: TrackSort, personalMenu: Boolean): TrackOrder =
-          +        copy(sort = option, reversed = option == sort && !reversed &&
-          +            !(personalMenu && (option == TrackSort.PERSONAL || option == TrackSort.CUSTOM)))
-               val isCustom get() = sort == TrackSort.CUSTOM && !reversed
-           
-          -    fun apply(songs: List<SongsModel>): List<SongsModel> = sort.natural(songs).let { if (reversed) it.asReversed() else it }
-          +    fun apply(songs: List<SongsModel>): List<SongsModel> =
-          +        if (isPersonal) arrange(songs, playlistKeys(songs)::getValue)
-          +        else sort.natural(songs).let { if (reversed) it.asReversed() else it }
-          +
-          +    internal fun <T> arrange(rows: List<T>, key: (T) -> String): List<T> {
-          +        if (personalKeys.isEmpty()) return rows
-          +        val ranks = personalKeys.withIndex().associate { it.value to it.index }
-          +        return rows.sortedBy { ranks[key(it)] ?: Int.MAX_VALUE }
-          +    }
-          +
-          +    internal fun withPersonalOrder(keys: List<String>): TrackOrder {
-          +        val visible = keys.toHashSet()
-          +        val moved = keys.iterator()
-          +        return copy(personalKeys = (personalKeys + keys).distinct().map { if (it in visible) moved.next() else it })
-          +    }
-           
-          @@ -1784,2 +1827,3 @@
-                   val ordered = when (sort) {
-          +            TrackSort.PERSONAL -> arrange(tracks) { it.id.toString() }
-                       TrackSort.CUSTOM -> tracks
-          @@ -1798,5 +1842,7 @@
-                   fun load(context: android.content.Context, uri: String): TrackOrder {
-          -            val v = context.getSharedPreferences(PREFS, android.content.Context.MODE_PRIVATE).getString(uri, null) ?: return TrackOrder()
-          -            val sort = TrackSort.entries.firstOrNull { it.name == v.substringBefore(':') } ?: return TrackOrder()
-          -            return TrackOrder(sort, v.endsWith(":reversed"))
-          +            val prefs = context.getSharedPreferences(PREFS, android.content.Context.MODE_PRIVATE)
-          +            val v = prefs.getString(uri, "").orEmpty()
-          +            val sort = TrackSort.entries.firstOrNull { it.name == v.substringBefore(':') } ?: TrackSort.CUSTOM
-          +            val keys = prefs.getString("personal:$uri", "").orEmpty().lineSequence().filter { it.isNotEmpty() }.toList()
-          +            return TrackOrder(sort, v.endsWith(":reversed"), keys)
-                   }
-          @@ -1805,3 +1851,5 @@
-                       context.getSharedPreferences(PREFS, android.content.Context.MODE_PRIVATE).edit().apply {
-          -                if (order == TrackOrder()) remove(uri) else putString(uri, order.sort.name + if (order.reversed) ":reversed" else "")
-          +                if (order.isCustom) remove(uri) else putString(uri, order.sort.name + if (order.reversed) ":reversed" else "")
-          +                if (order.personalKeys.isEmpty()) remove("personal:$uri")
-          +                else putString("personal:$uri", order.personalKeys.joinToString("\n"))
-                       }.apply()
-          @@ -1813,3 +1861,3 @@
-           @Composable
-          -private fun TrackSortButton(sort: TrackOrder, onSort: (TrackOrder) -> Unit) {
-          +internal fun TrackSortButton(sort: TrackOrder, personalMenu: Boolean = false, onSort: (TrackOrder) -> Unit) {
-               var open by remember { mutableStateOf(false) }
-          @@ -1823,6 +1871,6 @@
-                           modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp))
-          -            TrackSort.entries.forEach { option ->
-          +            sortOptions(personalMenu).forEach { option ->
-                           androidx.compose.material3.DropdownMenuItem(
-          -                    text = { Text(stringResource(option.label), color = if (option == sort.sort) SpotifyGreen else AppText) },
-          -                    trailingIcon = if (option == sort.sort) { {
-          +                    text = { Text(stringResource(sortLabel(option, personalMenu)), color = if (option == sort.sort) SpotifyGreen else AppText) },
-          +                    trailingIcon = if (option == sort.sort && sortHasDirection(option, personalMenu)) { {
-                                   Icon(if (sort.reversed) Icons.Default.ArrowUpward else Icons.Default.ArrowDownward,
-          @@ -1830,3 +1878,3 @@
-                               } } else null,
-          -                    onClick = { open = false; onSort(if (option == sort.sort) sort.copy(reversed = !sort.reversed) else TrackOrder(option)) },
-          +                    onClick = { open = false; onSort(sort.choose(option, personalMenu)) },
-                           )
-          --- a/app/src/main/java/com/music/spotui/ui/screens/PlaylistReorder.kt
-          +++ b/app/src/main/java/com/music/spotui/ui/screens/PlaylistReorder.kt
-          @@ -69,5 +69,2 @@
-               }
-          -
-          -    /** A row's key in the list while its rows can move: its own id, so it keeps its key wherever it goes. */
-          -    fun key(song: SongsModel) = "row:" + song.rowUid
-           }
-          @@ -90,2 +87,5 @@
-               /** Set at every composition by the page: the rows it shows now, and what a drop does. */
-          +    var rowId: (SongsModel) -> String = SongsModel::rowUid
-          +    fun key(song: SongsModel) = "row:" + rowId(song)
-          +
-               var rows: List<SongsModel> = emptyList()
-          @@ -95,3 +95,3 @@
-                   order = rows
-          -        start = rows.map { it.rowUid }
-          +        start = rows.map(rowId)
-                   dragged = uid
-          @@ -103,10 +103,10 @@
-               fun follow() {
-          -        val key = "row:" + (dragged ?: return)
-          +        val draggedKey = "row:" + (dragged ?: return)
-                   val info = listState.layoutInfo.visibleItemsInfo
-          -        val item = info.firstOrNull { it.key == key } ?: return
-          +        val item = info.firstOrNull { it.key == draggedKey } ?: return
-                   val centre = item.offset + offset + item.size / 2f
-          -        val target = info.firstOrNull { it.key != key && (it.key as? String)?.startsWith("row:") == true && centre.toInt() in it.offset until it.offset + it.size } ?: return
-          +        val target = info.firstOrNull { it.key != draggedKey && (it.key as? String)?.startsWith("row:") == true && centre.toInt() in it.offset until it.offset + it.size } ?: return
-                   val current = order ?: return
-          -        val from = current.indexOfFirst { PlaylistReorder.key(it) == key }
-          -        val to = current.indexOfFirst { PlaylistReorder.key(it) == target.key }
-          +        val from = current.indexOfFirst { key(it) == draggedKey }
-          +        val to = current.indexOfFirst { key(it) == target.key }
-                   if (from < 0 || to < 0) return
-          @@ -124,3 +124,3 @@
-                   haptic.performHapticFeedback(HapticFeedbackType.GestureEnd)
-          -        val move = order?.let { PlaylistReorder.rowMove(start, it.map(SongsModel::rowUid), uid) }
-          +        val move = order?.let { PlaylistReorder.rowMove(start, it.map(rowId), uid) }
-                   // Back where it was, or the page could not take it: the rows as the page has them.
-          @@ -189,3 +189,3 @@
-           fun LazyItemScope.movableRow(drag: PlaylistDrag, song: SongsModel, lifted: Color): Modifier {
-          -    val held = drag.dragged == song.rowUid
-          +    val held = drag.dragged == drag.rowId(song)
-               val still = com.music.spotui.ui.look.rememberReduceMotion()
-          @@ -198 +198,22 @@
-           }
-          +
-          +/** Provider row IDs keep duplicates distinct. Some providers only supply track identities. */
-          +internal fun playlistKey(song: SongsModel): String =
-          +    android.net.Uri.encode(song.rowUid.takeIf(String::isNotBlank)?.let { "uid:$it" }
-          +        ?: "track:" + song.url.substringBefore('|').ifBlank { song.id.toString() })
-          +
-          +internal fun playlistKeys(songs: List<SongsModel>): Map<SongsModel, String> {
-          +    val keys = com.music.spotui.ui.components.withRowKeys(songs, ::playlistKey).second
-          +    return java.util.IdentityHashMap<SongsModel, String>().apply {
-          +        songs.forEachIndexed { index, song -> put(song, keys[index]) }
-          +    }
-          +}
-          +
-          +internal fun sortOptions(personalMenu: Boolean) =
-          +    TrackSort.entries.filter { personalMenu || it != TrackSort.PERSONAL }
-          +
-          +internal fun sortHasDirection(option: TrackSort, personalMenu: Boolean) =
-          +    !personalMenu || (option != TrackSort.PERSONAL && option != TrackSort.CUSTOM)
-          +
-          +internal fun sortLabel(option: TrackSort, personalMenu: Boolean) =
-          +    if (personalMenu && option == TrackSort.CUSTOM) app.myspoti.engine.R.string.vn_local_sort_default else option.label
-          --- /dev/null
-          +++ b/app/src/main/java/com/music/spotui/ui/screens/PhonePlaylistOrder.kt
-          @@ -0,0 +1,84 @@
-          +package com.music.spotui.ui.screens
-          +
-          +import android.content.Context
-          +import androidx.compose.foundation.lazy.LazyListState
-          +import androidx.compose.foundation.lazy.LazyItemScope
-          +import androidx.compose.material.icons.Icons
-          +import androidx.compose.material.icons.rounded.DragHandle
-          +import androidx.compose.material3.Icon
-          +import androidx.compose.foundation.layout.padding
-          +import androidx.compose.foundation.layout.size
-          +import androidx.compose.runtime.Composable
-          +import androidx.compose.runtime.getValue
-          +import androidx.compose.runtime.mutableStateOf
-          +import androidx.compose.runtime.rememberUpdatedState
-          +import androidx.compose.runtime.setValue
-          +import androidx.compose.ui.Modifier
-          +import androidx.compose.ui.res.stringResource
-          +import androidx.compose.ui.unit.dp
-          +import app.myspoti.engine.R
-          +import com.music.spotui.data.local.LocalItem
-          +import sh.calvin.reorderable.ReorderableItem
-          +import sh.calvin.reorderable.rememberReorderableLazyListState
-          +
-          +internal class PhonePlaylistOrder(private val context: Context, private val key: String) {
-          +    var sort by mutableStateOf(TrackOrder.load(context, key))
-          +        private set
-          +    var editing by mutableStateOf(false)
-          +        private set
-          +
-          +    fun choose(order: TrackOrder) {
-          +        editing = order.isPersonal
-          +        save(order)
-          +    }
-          +
-          +    fun done() { editing = false }
-          +
-          +    fun move(keys: List<String>) = save(sort.withPersonalOrder(keys))
-          +
-          +    private fun save(order: TrackOrder) {
-          +        sort = order
-          +        TrackOrder.save(context, key, order)
-          +    }
-          +
-          +    fun items(items: List<LocalItem>): List<LocalItem> {
-          +        if (sort.isPersonal) return sort.arrange(items, LocalItem::key)
-          +        if (sort.isCustom) return items
-          +        val tracks = items.mapIndexed { index, item ->
-          +            item.toTrack().copy(id = index.toLong(), dateAddedSeconds = index.toLong())
-          +        }
-          +        return sort.applyLocal(tracks).map { items[it.id.toInt()] }
-          +    }
-          +}
-          +
-          +@Composable
-          +internal fun rememberPhoneOrderRows(
-          +    listState: LazyListState,
-          +    order: PhonePlaylistOrder,
-          +    keys: List<String>,
-          +    enabled: Boolean = order.editing,
-          +): @Composable LazyItemScope.(String, @Composable (Modifier?) -> Unit) -> Unit {
-          +    val liveKeys by rememberUpdatedState(keys)
-          +    val canEdit by rememberUpdatedState(enabled)
-          +    val reorder = rememberReorderableLazyListState(listState) { from, to ->
-          +        if (canEdit) {
-          +            val ids = liveKeys.toMutableList()
-          +            val source = (from.key as? String)?.let(ids::indexOf) ?: -1
-          +            val target = (to.key as? String)?.let(ids::indexOf) ?: -1
-          +            if (source >= 0 && target >= 0 && source != target) {
-          +                ids.add(target, ids.removeAt(source))
-          +                order.move(ids)
-          +            }
-          +        }
-          +    }
-          +    return { key, row ->
-          +        if (enabled) ReorderableItem(reorder, key = key) { row(Modifier.draggableHandle()) }
-          +        else row(null)
-          +    }
-          +}
-          +
-          +@Composable
-          +internal fun PhoneOrderHandle(handle: Modifier) {
-          +    Icon(Icons.Rounded.DragHandle, stringResource(R.string.edit_playlist_items_move_chip),
-          +        modifier = handle.size(40.dp).padding(8.dp))
-          +}
-          --- a/app/src/main/java/com/music/spotui/ui/screens/LibraryExtras.kt
-          +++ b/app/src/main/java/com/music/spotui/ui/screens/LibraryExtras.kt
-          @@ -435,3 +435,3 @@
-           @Composable
-          -private fun LocalItemRow(item: LocalItem, current: Boolean, onClick: () -> Unit) {
-          +private fun LocalItemRow(item: LocalItem, current: Boolean, handle: Modifier? = null, onClick: () -> Unit) {
-               Row(
-          @@ -449,2 +449,3 @@
-                   }
-          +        if (handle != null) PhoneOrderHandle(handle)
-               }
-          @@ -476,2 +477,8 @@
-               }
-          +    val context = LocalContext.current
-          +    val order = remember(context, id) { PhonePlaylistOrder(context, "vnera:phone-playlist:$id") }
-          +    val items = remember(playlist.items, order.sort) { order.items(playlist.items) }
-          +    val tracks = remember(items) { items.map { it.toTrack() } }
-          +    val listState = androidx.compose.foundation.lazy.rememberLazyListState()
-          +    val orderRow = rememberPhoneOrderRows(listState, order, items.map { it.key })
-               if (menu) com.music.spotui.ui.components.LookSheet(onDismissRequest = { menu = false }, containerColor = SheetColor) {
-          @@ -494,3 +501,3 @@
-                       modifier = Modifier.padding(20.dp))
-          -        else LazyColumn(contentPadding = PaddingValues(bottom = com.music.spotui.ui.components.bottomBarsSpace()), modifier = Modifier.fillMaxSize()) {
-          +        else LazyColumn(state = listState, contentPadding = PaddingValues(bottom = com.music.spotui.ui.components.bottomBarsSpace()), modifier = Modifier.fillMaxSize()) {
-                       item {
-          @@ -498,2 +505,5 @@
-                               Spacer(Modifier.weight(1f))
-          +                    if (order.editing) androidx.compose.material3.TextButton(onClick = order::done) {
-          +                        Text(stringResource(R.string.done))
-          +                    } else TrackSortButton(order.sort, personalMenu = true, onSort = order::choose)
-                               Box(
-          @@ -501,3 +511,3 @@
-                                   modifier = Modifier.size(52.dp).pressable(0.92f) {
-          -                            LocalPlayer.play(playlist.items.map { it.toTrack() }, 0, context = playlist.name)
-          +                            LocalPlayer.play(tracks, 0, context = playlist.name)
-                                   }.clip(CircleShape).background(Green),
-          @@ -508,3 +518,12 @@
-                       }
-          -            localItems(playlist.items, playlist.name) { LocalPlaylists.remove(id, it.key) }
-          +            itemsIndexed(items, key = { _, item -> item.key }) { index, item ->
-          +                orderRow(item.key) { handle ->
-          +                    val np = SongPlayer.nowPlaying.value
-          +                    SwipeToRemove(item.key, onRemove = { LocalPlaylists.remove(id, item.key) }) {
-          +                        LocalItemRow(item, LocalPlayer.active.value && np.uri == "local:${tracks[index].id}", handle) {
-          +                            LocalPlayer.play(tracks, index, context = playlist.name)
-          +                        }
-          +                    }
-          +                }
-          +            }
-                   }
-          --- a/app/src/main/java/com/music/spotui/ui/immersive/screens/ImmersiveContextScreen.kt
-          +++ b/app/src/main/java/com/music/spotui/ui/immersive/screens/ImmersiveContextScreen.kt
-          @@ -55,2 +55,3 @@
-           import androidx.compose.material.icons.rounded.SwapVert
-          +import androidx.compose.material.icons.rounded.Check
-           import androidx.compose.material.icons.rounded.ArrowDownward
-          @@ -144,3 +145,7 @@
-           import com.music.spotui.ui.screens.TrackOrder
-          -import com.music.spotui.ui.screens.TrackSort
-          +import com.music.spotui.ui.screens.playlistKey
-          +import com.music.spotui.ui.screens.playlistKeys
-          +import com.music.spotui.ui.screens.sortOptions
-          +import com.music.spotui.ui.screens.sortHasDirection
-          +import com.music.spotui.ui.screens.sortLabel
-           import com.music.spotui.ui.viewmodel.PlayerViewModel
-          @@ -272,2 +277,5 @@
-               var sort by remember(p.uri) { mutableStateOf(TrackOrder.load(context, p.uri)) }
-          +    val personalMenu = p.type == "playlist" || p.type == "liked"
-          +    var moving by remember(p.uri) { mutableStateOf(false) }
-          +    var selectedGenre by remember(p.uri) { mutableStateOf<com.music.spotui.data.api.LikedGenre?>(null) }
-               var sortMenu by remember { mutableStateOf(false) }
-          @@ -348,4 +356,11 @@
-                   onDismiss = { sortMenu = false },
-          +        manualOrder = personalMenu,
-                   onSort = {
-                       sort = it
-          +            moving = it.isPersonal
-          +            if (moving) {
-          +                finding = false
-          +                find = ""
-          +                selectedGenre = null
-          +            }
-                       TrackOrder.save(context, p.uri, it)
-          @@ -404,3 +419,2 @@
-               }
-          -    var selectedGenre by remember(p.uri) { mutableStateOf<com.music.spotui.data.api.LikedGenre?>(null) }
-               var playedGenre by remember(p.uri) { mutableStateOf<com.music.spotui.data.api.LikedGenre?>(null) }
-          @@ -417,4 +431,4 @@
-               // "Move" is on, as on the Classic page.
-          -    var moving by remember(p.uri) { mutableStateOf(false) }
-          -    val canMove = remember(p, vm.editableContext.value, sort, find) {
-          +    val rowKeys = remember(all, sort.isPersonal) { if (sort.isPersonal) playlistKeys(all) else emptyMap() }
-          +    val canMove = if (sort.isPersonal) p.complete && selectedGenre == null && find.isBlank() && all.size > 1 else remember(p, vm.editableContext.value, sort, find) {
-                   PlaylistReorder.allowed(p.type, vm.editableContext.value, p.isBlend, sort.isCustom, p.complete, find, p.tracks.map { it.rowUid })
-          @@ -429,3 +443,5 @@
-                       val found = if (findable) playTracks.filter { matchesFind(find, it.title, it.singer, it.album) } else playTracks
-          -            withRowKeys(if (findable) sort.apply(found) else found) { if (reordering) PlaylistReorder.key(it) else it.id.toString() }
-          +            withRowKeys(if (sort.isPersonal) sort.arrange(found) { rowKeys.getValue(it) } else if (findable) sort.apply(found) else found) {
-          +                if (reordering) "row:" + (if (sort.isPersonal) rowKeys.getValue(it) else it.rowUid) else it.id.toString()
-          +            }
-                   }
-          @@ -471,3 +487,10 @@
-               drag.rows = rows
-          -    drag.onDrop = { move ->
-          +    drag.rowId = { if (sort.isPersonal) rowKeys[it] ?: playlistKey(it) else it.rowUid }
-          +    drag.onDrop = drop@ { move ->
-          +        if (sort.isPersonal) {
-          +            val ordered = PlaylistReorder.applied(rows, move, drag.rowId) ?: return@drop false
-          +            sort = sort.withPersonalOrder(ordered.map(drag.rowId))
-          +            TrackOrder.save(context, p.uri, sort)
-          +            return@drop true
-          +        }
-                   vm.moveRow(move) { ok ->
-          @@ -477,3 +500,3 @@
-               // The page has the new order (or had it put back): its own rows are shown again.
-          -    LaunchedEffect(p, reordering) { drag.settle() }
-          +    LaunchedEffect(p, reordering, sort) { drag.settle() }
-               val findFocus = remember { FocusRequester() }
-          @@ -588,3 +611,3 @@
-                       // While a song is moved: the rows in the order under the finger.
-          -            val (listed, keys) = drag.order?.takeIf { reordering }?.let { o -> o to o.map(PlaylistReorder::key) } ?: shown
-          +            val (listed, keys) = drag.order?.takeIf { reordering }?.let { o -> o to o.map(drag::key) } ?: shown
-                       itemsIndexed(listed, key = { i, _ -> keys[i] }) { index, song ->
-          @@ -616,3 +639,3 @@
-                                                   tint = Immersive.TextSecondary,
-          -                                        modifier = Modifier.padding(start = if (m != null) 8.dp else 0.dp).then(drag.handle(song.rowUid)).size(28.dp),
-          +                                        modifier = Modifier.padding(start = if (m != null) 8.dp else 0.dp).then(drag.handle(drag.rowId(song))).size(28.dp),
-                                               )
-          @@ -689,3 +712,8 @@
-                               )
-          -                    if (findable) ImmersiveBarAction(
-          +                    if (sort.isPersonal && reordering) ImmersiveBarAction(
-          +                        icon = Icons.Rounded.Check,
-          +                        contentDescription = stringResource(R.string.done),
-          +                        onClick = { moving = false },
-          +                        tint = Immersive.Accent,
-          +                    ) else if (findable) ImmersiveBarAction(
-                                   icon = Icons.Rounded.SwapVert,
-          @@ -991,3 +1019,3 @@
-           @Composable
-          -internal fun TrackSortSheet(sort: TrackOrder, onDismiss: () -> Unit, customLabel: Int = TrackSort.CUSTOM.label, onSort: (TrackOrder) -> Unit) {
-          +internal fun TrackSortSheet(sort: TrackOrder, onDismiss: () -> Unit, manualOrder: Boolean = false, onSort: (TrackOrder) -> Unit) {
-               ImmersiveGlassSheet(onDismiss) {
-          @@ -999,4 +1027,5 @@
-                       )
-          -            for (option in TrackSort.entries) {
-          +            for (option in sortOptions(manualOrder)) {
-                           val selected = option == sort.sort
-          +                val directional = sortHasDirection(option, manualOrder)
-                           Row(
-          @@ -1006,3 +1035,3 @@
-                                   .clickable(role = Role.Button) {
-          -                            onSort(if (selected) sort.copy(reversed = !sort.reversed) else TrackOrder(option))
-          +                            onSort(sort.choose(option, manualOrder))
-                                       onDismiss()
-          @@ -1012,3 +1041,3 @@
-                               Text(
-          -                        text = stringResource(if (option == TrackSort.CUSTOM) customLabel else option.label),
-          +                        text = stringResource(sortLabel(option, manualOrder)),
-                                   style = Immersive.Body.copy(color = if (selected) Immersive.Accent else Immersive.Text),
-          @@ -1016,3 +1045,3 @@
-                               )
-          -                    if (selected) {
-          +                    if (selected && directional) {
-                                   Icon(
-          --- a/app/src/main/java/com/music/spotui/ui/immersive/pages/ImmersiveActivityScreens.kt
-          +++ b/app/src/main/java/com/music/spotui/ui/immersive/pages/ImmersiveActivityScreens.kt
-          @@ -98,3 +98,5 @@
-           import com.music.spotui.ui.screens.LocalFoldersSheet
-          -import com.music.spotui.ui.screens.TrackOrder
-          +import com.music.spotui.ui.screens.PhonePlaylistOrder
-          +import com.music.spotui.ui.screens.PhoneOrderHandle
-          +import com.music.spotui.ui.screens.rememberPhoneOrderRows
-           import com.music.spotui.ui.screens.VnFpsPref
-          @@ -208,5 +210,6 @@
-               val sorting = VnFpsPref.localFileSort
-          -    val sortKey = "vnera:local-files"
-          -    var sort by remember(context) { mutableStateOf(TrackOrder.load(context, sortKey)) }
-          +    val order = remember(context) { PhonePlaylistOrder(context, "vnera:local-files") }
-          +    val sort = order.sort
-               var sortOpen by remember { mutableStateOf(false) }
-          +    val canEdit = sorting && order.editing
-               val ordered = remember(tracks, sorting, sort) {
-          @@ -214,7 +217,9 @@
-               }
-          +    val listState = rememberLazyListState()
-          +    val orderRow = rememberPhoneOrderRows(listState, order, ordered.map { it.id.toString() }, canEdit)
-               if (sorting && sortOpen) TrackSortSheet(
-          -        sort, onDismiss = { sortOpen = false }, customLabel = R.string.vn_local_sort_default,
-          +        sort, onDismiss = { sortOpen = false }, manualOrder = true,
-               ) {
-          -        sort = it
-          -        TrackOrder.save(context, sortKey, it)
-          +        order.choose(it)
-          +        if (order.editing) find = ""
-               }
-          @@ -225,2 +230,3 @@
-                   title = title,
-          +        listState = listState,
-                   subtitle = if (granted && tracks != null) pluralStringResource(R.plurals.local_files_count, n, n) else null,
-          @@ -229,3 +235,6 @@
-                       {
-          -                if (sorting && n > 0) ImmersiveBarAction(
-          +                if (canEdit) ImmersiveBarAction(
-          +                    Icons.Rounded.Check, stringResource(R.string.done), onClick = order::done,
-          +                    tint = Immersive.Accent,
-          +                ) else if (sorting && n > 0) ImmersiveBarAction(
-                               Icons.Rounded.SwapVert, stringResource(R.string.filter_and_sort_sort_section_title),
-          @@ -267,3 +276,6 @@
-                           }
-          -                item(key = "find") {
-          +                if (canEdit) item(key = "reorder-hint") {
-          +                    SectionHeader(stringResource(R.string.playlist_reorder_hint))
-          +                }
-          +                if (!canEdit) item(key = "find") {
-                               ImmersiveSearchField(
-          @@ -278,5 +290,5 @@
-                           }
-          -                items(shown, key = { it.id }) { t ->
-          +                items(shown, key = { it.id.toString() }) { t ->
-                               val current = playingLocal && np.uri == "local:${t.id}"
-          -                    Column(immersiveItemPlacement()) {
-          +                    val row: @Composable (Modifier?) -> Unit = { handle ->
-                                   com.music.spotui.ui.components.LocalFileSwipeToQueue(t, strip = Immersive.Accent, iconTint = Color.White, background = Immersive.Page) {
-          @@ -288,2 +300,3 @@
-                                           onMore = { adding = t },
-          +                                trailing = if (handle == null) null else ({ PhoneOrderHandle(handle) }),
-                                       )
-          @@ -291,2 +304,4 @@
-                               }
-          +                    if (canEdit) orderRow(t.id.toString(), row)
-          +                    else Column(immersiveItemPlacement()) { row(null) }
-                           }
-          --- a/app/src/main/java/com/music/spotui/ui/immersive/pages/ImmersiveLibraryPages.kt
-          +++ b/app/src/main/java/com/music/spotui/ui/immersive/pages/ImmersiveLibraryPages.kt
-          @@ -8,2 +8,8 @@
-           import androidx.compose.foundation.lazy.rememberLazyListState
-          +import androidx.compose.material.icons.rounded.Check
-          +import androidx.compose.material.icons.rounded.SwapVert
-          +import com.music.spotui.ui.immersive.screens.TrackSortSheet
-          +import com.music.spotui.ui.screens.PhonePlaylistOrder
-          +import com.music.spotui.ui.screens.PhoneOrderHandle
-          +import com.music.spotui.ui.screens.rememberPhoneOrderRows
-           import androidx.compose.material.icons.Icons
-          @@ -207,5 +213,12 @@
-               val playingHere = LocalPlayer.active.value && LocalPlayer.contextName == playlist.name
-          -    val tracks = playlist.items.map { it.toTrack() }
-          +    val order = remember(context, id) { PhonePlaylistOrder(context, "vnera:phone-playlist:$id") }
-          +    var sortOpen by remember { mutableStateOf(false) }
-          +    if (sortOpen) TrackSortSheet(order.sort, { sortOpen = false }, manualOrder = true, onSort = order::choose)
-          +    val items = remember(playlist.items, order.sort) { order.items(playlist.items) }
-          +    val tracks = remember(items) { items.map { it.toTrack() } }
-          +    val listState = rememberLazyListState()
-          +    val orderRow = rememberPhoneOrderRows(listState, order, items.map { it.key })
-               ImmersivePage(
-                   title = playlist.name,
-          +        listState = listState,
-                   subtitle = stringResource(R.string.local_playlist_subtitle) + " • " +
-          @@ -214,2 +227,5 @@
-                   actions = {
-          +            if (order.editing) ImmersiveBarAction(Icons.Rounded.Check, stringResource(R.string.done), onClick = order::done)
-          +            else if (items.isNotEmpty()) ImmersiveBarAction(Icons.Rounded.SwapVert,
-          +                stringResource(R.string.filter_and_sort_sort_section_title), onClick = { sortOpen = true })
-                       ImmersiveBarAction(Icons.Rounded.MoreHoriz, stringResource(R.string.content_description_context_menu), onClick = { menu = true })
-          @@ -234,5 +250,5 @@
-                   }
-          -        itemsIndexed(playlist.items, key = { _, item -> item.key }) { index, item ->
-          +        itemsIndexed(items, key = { _, item -> item.key }) { index, item ->
-                       val current = LocalPlayer.active.value && np.uri == "local:${tracks[index].id}"
-          -            Column(Modifier.animateItem()) {
-          +            orderRow(item.key) { handle ->
-                           ImmersiveSwipeToRemove(item.key, onRemove = { LocalPlaylists.remove(id, item.key) }) {
-          @@ -245,2 +261,3 @@
-                                   onClick = { LocalPlayer.play(tracks, index, context = playlist.name) },
-          +                        trailing = if (handle == null) null else ({ PhoneOrderHandle(handle) }),
-                               )
-          VNERA_PERSONAL_ORDER
+        run: |1
+         git apply <<'VNERA_PERSONAL_ORDER'
+         --- a/app/src/main/java/com/music/spotui/ui/screens/ContextScreen.kt
+         +++ b/app/src/main/java/com/music/spotui/ui/screens/ContextScreen.kt
+         @@ -684,2 +684,5 @@
+              var sort by remember(p.uri) { mutableStateOf(TrackOrder.load(ctx, p.uri)) }
+         +    val personalMenu = p.type == "playlist" || p.type == "liked"
+         +    var moving by remember(p.uri) { mutableStateOf(false) }
+         +    var selectedGenre by remember(p.uri) { mutableStateOf<com.music.spotui.data.api.LikedGenre?>(null) }
+              var askRemoveDownloads by remember { mutableStateOf(false) }
+         @@ -800,3 +803,2 @@
+              }
+         -    var selectedGenre by remember(p.uri) { mutableStateOf<com.music.spotui.data.api.LikedGenre?>(null) }
+              var playedGenre by remember(p.uri) { mutableStateOf<com.music.spotui.data.api.LikedGenre?>(null) }
+         @@ -813,4 +815,4 @@
+              // "Move" is on (asked on Discord).
+         -    var moving by remember(p.uri) { mutableStateOf(false) }
+         -    val canMove = remember(p, vm.editableContext.value, sort, find) {
+         +    val rowKeys = remember(all, sort.isPersonal) { if (sort.isPersonal) playlistKeys(all) else emptyMap() }
+         +    val canMove = if (sort.isPersonal) p.complete && selectedGenre == null && find.isBlank() && all.size > 1 else remember(p, vm.editableContext.value, sort, find) {
+                  PlaylistReorder.allowed(p.type, vm.editableContext.value, p.isBlend, sort.isCustom, p.complete, find, p.tracks.map { it.rowUid })
+         @@ -826,3 +828,5 @@
+                      val found = if (findable) playTracks.filter { com.music.spotui.ui.components.matchesFind(find, it.title, it.singer, it.album) } else playTracks
+         -            com.music.spotui.ui.components.withRowKeys(if (findable) sort.apply(found) else found) { if (reordering) PlaylistReorder.key(it) else it.id.toString() }
+         +            com.music.spotui.ui.components.withRowKeys(if (sort.isPersonal) sort.arrange(found) { rowKeys.getValue(it) } else if (findable) sort.apply(found) else found) {
+         +                if (reordering) "row:" + (if (sort.isPersonal) rowKeys.getValue(it) else it.rowUid) else it.id.toString()
+         +            }
+                  }
+         @@ -834,3 +838,10 @@
+              drag.rows = rows
+         -    drag.onDrop = { move ->
+         +    drag.rowId = { if (sort.isPersonal) rowKeys[it] ?: playlistKey(it) else it.rowUid }
+         +    drag.onDrop = drop@ { move ->
+         +        if (sort.isPersonal) {
+         +            val ordered = PlaylistReorder.applied(rows, move, drag.rowId) ?: return@drop false
+         +            sort = sort.withPersonalOrder(ordered.map(drag.rowId))
+         +            TrackOrder.save(ctx, p.uri, sort)
+         +            return@drop true
+         +        }
+                  vm.moveRow(move) { ok ->
+         @@ -840,3 +851,3 @@
+              // The page has the new order (or had it put back): its own rows are shown again.
+         -    LaunchedEffect(p, reordering) { drag.settle() }
+         +    LaunchedEffect(p, reordering, sort) { drag.settle() }
+              val pullState = androidx.compose.material3.pulltorefresh.rememberPullToRefreshState()
+         @@ -1064,3 +1075,11 @@
+                                      if (findable && all.isNotEmpty()) {
+         -                                TrackSortButton(sort) { sort = it; TrackOrder.save(ctx, p.uri, it) }
+         +                                TrackSortButton(sort, personalMenu) {
+         +                                    sort = it
+         +                                    moving = it.isPersonal
+         +                                    if (moving) {
+         +                                        find = ""
+         +                                        selectedGenre = null
+         +                                    }
+         +                                    TrackOrder.save(ctx, p.uri, it)
+         +                                }
+                                      }
+         @@ -1239,3 +1258,3 @@
+                  // While a song is moved: the rows in the order under the finger.
+         -        val (listed, keys) = drag.order?.takeIf { reordering }?.let { o -> o to o.map(PlaylistReorder::key) } ?: shown
+         +        val (listed, keys) = drag.order?.takeIf { reordering }?.let { o -> o to o.map(drag::key) } ?: shown
+                  itemsIndexed(listed, key = { i, _ -> keys[i] }) { _, song ->
+         @@ -1251,3 +1270,3 @@
+                          onSaved = { savedInSong = song },
+         -                handle = if (reordering) drag.handle(song.rowUid) else null,
+         +                handle = if (reordering) drag.handle(drag.rowId(song)) else null,
+                      ) }
+         @@ -1750,2 +1769,3 @@
+          enum class TrackSort(val label: Int) {
+         +    PERSONAL(R.string.your_library_sort_order_custom),
+              CUSTOM(R.string.your_library_sort_order_custom),
+         @@ -1761,3 +1781,3 @@
+                  return when (this) {
+         -            CUSTOM -> songs
+         +            PERSONAL, CUSTOM -> songs
+                      TITLE -> songs.sortedWith { a, b -> text.compare(a.title, b.title) }
+         @@ -1776,6 +1796,29 @@
+           */
+         -data class TrackOrder(val sort: TrackSort = TrackSort.CUSTOM, val reversed: Boolean = false) {
+         +data class TrackOrder(
+         +    val sort: TrackSort = TrackSort.CUSTOM,
+         +    val reversed: Boolean = false,
+         +    val personalKeys: List<String> = emptyList(),
+         +) {
+         +    val isPersonal get() = sort == TrackSort.PERSONAL
+         +
+         +    fun choose(option: TrackSort, personalMenu: Boolean): TrackOrder =
+         +        copy(sort = option, reversed = option == sort && !reversed &&
+         +            !(personalMenu && (option == TrackSort.PERSONAL || option == TrackSort.CUSTOM)))
+              val isCustom get() = sort == TrackSort.CUSTOM && !reversed
+          
+         -    fun apply(songs: List<SongsModel>): List<SongsModel> = sort.natural(songs).let { if (reversed) it.asReversed() else it }
+         +    fun apply(songs: List<SongsModel>): List<SongsModel> =
+         +        if (isPersonal) arrange(songs, playlistKeys(songs)::getValue)
+         +        else sort.natural(songs).let { if (reversed) it.asReversed() else it }
+         +
+         +    internal fun <T> arrange(rows: List<T>, key: (T) -> String): List<T> {
+         +        if (personalKeys.isEmpty()) return rows
+         +        val ranks = personalKeys.withIndex().associate { it.value to it.index }
+         +        return rows.sortedBy { ranks[key(it)] ?: Int.MAX_VALUE }
+         +    }
+         +
+         +    internal fun withPersonalOrder(keys: List<String>): TrackOrder {
+         +        val visible = keys.toHashSet()
+         +        val moved = keys.iterator()
+         +        return copy(personalKeys = (personalKeys + keys).distinct().map { if (it in visible) moved.next() else it })
+         +    }
+          
+         @@ -1784,2 +1827,3 @@
+                  val ordered = when (sort) {
+         +            TrackSort.PERSONAL -> arrange(tracks) { it.id.toString() }
+                      TrackSort.CUSTOM -> tracks
+         @@ -1798,5 +1842,7 @@
+                  fun load(context: android.content.Context, uri: String): TrackOrder {
+         -            val v = context.getSharedPreferences(PREFS, android.content.Context.MODE_PRIVATE).getString(uri, null) ?: return TrackOrder()
+         -            val sort = TrackSort.entries.firstOrNull { it.name == v.substringBefore(':') } ?: return TrackOrder()
+         -            return TrackOrder(sort, v.endsWith(":reversed"))
+         +            val prefs = context.getSharedPreferences(PREFS, android.content.Context.MODE_PRIVATE)
+         +            val v = prefs.getString(uri, "").orEmpty()
+         +            val sort = TrackSort.entries.firstOrNull { it.name == v.substringBefore(':') } ?: TrackSort.CUSTOM
+         +            val keys = prefs.getString("personal:$uri", "").orEmpty().lineSequence().filter { it.isNotEmpty() }.toList()
+         +            return TrackOrder(sort, v.endsWith(":reversed"), keys)
+                  }
+         @@ -1805,3 +1851,5 @@
+                      context.getSharedPreferences(PREFS, android.content.Context.MODE_PRIVATE).edit().apply {
+         -                if (order == TrackOrder()) remove(uri) else putString(uri, order.sort.name + if (order.reversed) ":reversed" else "")
+         +                if (order.isCustom) remove(uri) else putString(uri, order.sort.name + if (order.reversed) ":reversed" else "")
+         +                if (order.personalKeys.isEmpty()) remove("personal:$uri")
+         +                else putString("personal:$uri", order.personalKeys.joinToString("\n"))
+                      }.apply()
+         @@ -1813,3 +1861,3 @@
+          @Composable
+         -private fun TrackSortButton(sort: TrackOrder, onSort: (TrackOrder) -> Unit) {
+         +internal fun TrackSortButton(sort: TrackOrder, personalMenu: Boolean = false, onSort: (TrackOrder) -> Unit) {
+              var open by remember { mutableStateOf(false) }
+         @@ -1823,6 +1871,6 @@
+                          modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp))
+         -            TrackSort.entries.forEach { option ->
+         +            sortOptions(personalMenu).forEach { option ->
+                          androidx.compose.material3.DropdownMenuItem(
+         -                    text = { Text(stringResource(option.label), color = if (option == sort.sort) SpotifyGreen else AppText) },
+         -                    trailingIcon = if (option == sort.sort) { {
+         +                    text = { Text(stringResource(sortLabel(option, personalMenu)), color = if (option == sort.sort) SpotifyGreen else AppText) },
+         +                    trailingIcon = if (option == sort.sort && sortHasDirection(option, personalMenu)) { {
+                                  Icon(if (sort.reversed) Icons.Default.ArrowUpward else Icons.Default.ArrowDownward,
+         @@ -1830,3 +1878,3 @@
+                              } } else null,
+         -                    onClick = { open = false; onSort(if (option == sort.sort) sort.copy(reversed = !sort.reversed) else TrackOrder(option)) },
+         +                    onClick = { open = false; onSort(sort.choose(option, personalMenu)) },
+                          )
+         --- a/app/src/main/java/com/music/spotui/ui/screens/PlaylistReorder.kt
+         +++ b/app/src/main/java/com/music/spotui/ui/screens/PlaylistReorder.kt
+         @@ -69,5 +69,2 @@
+              }
+         -
+         -    /** A row's key in the list while its rows can move: its own id, so it keeps its key wherever it goes. */
+         -    fun key(song: SongsModel) = "row:" + song.rowUid
+          }
+         @@ -90,2 +87,5 @@
+              /** Set at every composition by the page: the rows it shows now, and what a drop does. */
+         +    var rowId: (SongsModel) -> String = SongsModel::rowUid
+         +    fun key(song: SongsModel) = "row:" + rowId(song)
+         +
+              var rows: List<SongsModel> = emptyList()
+         @@ -95,3 +95,3 @@
+                  order = rows
+         -        start = rows.map { it.rowUid }
+         +        start = rows.map(rowId)
+                  dragged = uid
+         @@ -103,10 +103,10 @@
+              fun follow() {
+         -        val key = "row:" + (dragged ?: return)
+         +        val draggedKey = "row:" + (dragged ?: return)
+                  val info = listState.layoutInfo.visibleItemsInfo
+         -        val item = info.firstOrNull { it.key == key } ?: return
+         +        val item = info.firstOrNull { it.key == draggedKey } ?: return
+                  val centre = item.offset + offset + item.size / 2f
+         -        val target = info.firstOrNull { it.key != key && (it.key as? String)?.startsWith("row:") == true && centre.toInt() in it.offset until it.offset + it.size } ?: return
+         +        val target = info.firstOrNull { it.key != draggedKey && (it.key as? String)?.startsWith("row:") == true && centre.toInt() in it.offset until it.offset + it.size } ?: return
+                  val current = order ?: return
+         -        val from = current.indexOfFirst { PlaylistReorder.key(it) == key }
+         -        val to = current.indexOfFirst { PlaylistReorder.key(it) == target.key }
+         +        val from = current.indexOfFirst { key(it) == draggedKey }
+         +        val to = current.indexOfFirst { key(it) == target.key }
+                  if (from < 0 || to < 0) return
+         @@ -124,3 +124,3 @@
+                  haptic.performHapticFeedback(HapticFeedbackType.GestureEnd)
+         -        val move = order?.let { PlaylistReorder.rowMove(start, it.map(SongsModel::rowUid), uid) }
+         +        val move = order?.let { PlaylistReorder.rowMove(start, it.map(rowId), uid) }
+                  // Back where it was, or the page could not take it: the rows as the page has them.
+         @@ -189,3 +189,3 @@
+          fun LazyItemScope.movableRow(drag: PlaylistDrag, song: SongsModel, lifted: Color): Modifier {
+         -    val held = drag.dragged == song.rowUid
+         +    val held = drag.dragged == drag.rowId(song)
+              val still = com.music.spotui.ui.look.rememberReduceMotion()
+         @@ -198 +198,22 @@
+          }
+         +
+         +/** Provider row IDs keep duplicates distinct. Some providers only supply track identities. */
+         +internal fun playlistKey(song: SongsModel): String =
+         +    android.net.Uri.encode(song.rowUid.takeIf(String::isNotBlank)?.let { "uid:$it" }
+         +        ?: "track:" + song.url.substringBefore('|').ifBlank { song.id.toString() })
+         +
+         +internal fun playlistKeys(songs: List<SongsModel>): Map<SongsModel, String> {
+         +    val keys = com.music.spotui.ui.components.withRowKeys(songs, ::playlistKey).second
+         +    return java.util.IdentityHashMap<SongsModel, String>().apply {
+         +        songs.forEachIndexed { index, song -> put(song, keys[index]) }
+         +    }
+         +}
+         +
+         +internal fun sortOptions(personalMenu: Boolean) =
+         +    TrackSort.entries.filter { personalMenu || it != TrackSort.PERSONAL }
+         +
+         +internal fun sortHasDirection(option: TrackSort, personalMenu: Boolean) =
+         +    !personalMenu || (option != TrackSort.PERSONAL && option != TrackSort.CUSTOM)
+         +
+         +internal fun sortLabel(option: TrackSort, personalMenu: Boolean) =
+         +    if (personalMenu && option == TrackSort.CUSTOM) app.myspoti.engine.R.string.vn_local_sort_default else option.label
+         --- /dev/null
+         +++ b/app/src/main/java/com/music/spotui/ui/screens/PhonePlaylistOrder.kt
+         @@ -0,0 +1,84 @@
+         +package com.music.spotui.ui.screens
+         +
+         +import android.content.Context
+         +import androidx.compose.foundation.lazy.LazyListState
+         +import androidx.compose.foundation.lazy.LazyItemScope
+         +import androidx.compose.material.icons.Icons
+         +import androidx.compose.material.icons.rounded.DragHandle
+         +import androidx.compose.material3.Icon
+         +import androidx.compose.foundation.layout.padding
+         +import androidx.compose.foundation.layout.size
+         +import androidx.compose.runtime.Composable
+         +import androidx.compose.runtime.getValue
+         +import androidx.compose.runtime.mutableStateOf
+         +import androidx.compose.runtime.rememberUpdatedState
+         +import androidx.compose.runtime.setValue
+         +import androidx.compose.ui.Modifier
+         +import androidx.compose.ui.res.stringResource
+         +import androidx.compose.ui.unit.dp
+         +import app.myspoti.engine.R
+         +import com.music.spotui.data.local.LocalItem
+         +import sh.calvin.reorderable.ReorderableItem
+         +import sh.calvin.reorderable.rememberReorderableLazyListState
+         +
+         +internal class PhonePlaylistOrder(private val context: Context, private val key: String) {
+         +    var sort by mutableStateOf(TrackOrder.load(context, key))
+         +        private set
+         +    var editing by mutableStateOf(false)
+         +        private set
+         +
+         +    fun choose(order: TrackOrder) {
+         +        editing = order.isPersonal
+         +        save(order)
+         +    }
+         +
+         +    fun done() { editing = false }
+         +
+         +    fun move(keys: List<String>) = save(sort.withPersonalOrder(keys))
+         +
+         +    private fun save(order: TrackOrder) {
+         +        sort = order
+         +        TrackOrder.save(context, key, order)
+         +    }
+         +
+         +    fun items(items: List<LocalItem>): List<LocalItem> {
+         +        if (sort.isPersonal) return sort.arrange(items, LocalItem::key)
+         +        if (sort.isCustom) return items
+         +        val tracks = items.mapIndexed { index, item ->
+         +            item.toTrack().copy(id = index.toLong(), dateAddedSeconds = index.toLong())
+         +        }
+         +        return sort.applyLocal(tracks).map { items[it.id.toInt()] }
+         +    }
+         +}
+         +
+         +@Composable
+         +internal fun rememberPhoneOrderRows(
+         +    listState: LazyListState,
+         +    order: PhonePlaylistOrder,
+         +    keys: List<String>,
+         +    enabled: Boolean = order.editing,
+         +): @Composable LazyItemScope.(String, @Composable (Modifier?) -> Unit) -> Unit {
+         +    val liveKeys by rememberUpdatedState(keys)
+         +    val canEdit by rememberUpdatedState(enabled)
+         +    val reorder = rememberReorderableLazyListState(listState) { from, to ->
+         +        if (canEdit) {
+         +            val ids = liveKeys.toMutableList()
+         +            val source = (from.key as? String)?.let(ids::indexOf) ?: -1
+         +            val target = (to.key as? String)?.let(ids::indexOf) ?: -1
+         +            if (source >= 0 && target >= 0 && source != target) {
+         +                ids.add(target, ids.removeAt(source))
+         +                order.move(ids)
+         +            }
+         +        }
+         +    }
+         +    return { key, row ->
+         +        if (enabled) ReorderableItem(reorder, key = key) { row(Modifier.draggableHandle()) }
+         +        else row(null)
+         +    }
+         +}
+         +
+         +@Composable
+         +internal fun PhoneOrderHandle(handle: Modifier) {
+         +    Icon(Icons.Rounded.DragHandle, stringResource(R.string.edit_playlist_items_move_chip),
+         +        modifier = handle.size(40.dp).padding(8.dp))
+         +}
+         --- a/app/src/main/java/com/music/spotui/ui/screens/LibraryExtras.kt
+         +++ b/app/src/main/java/com/music/spotui/ui/screens/LibraryExtras.kt
+         @@ -435,3 +435,3 @@
+          @Composable
+         -private fun LocalItemRow(item: LocalItem, current: Boolean, onClick: () -> Unit) {
+         +private fun LocalItemRow(item: LocalItem, current: Boolean, handle: Modifier? = null, onClick: () -> Unit) {
+              Row(
+         @@ -449,2 +449,3 @@
+                  }
+         +        if (handle != null) PhoneOrderHandle(handle)
+              }
+         @@ -476,2 +477,8 @@
+              }
+         +    val context = LocalContext.current
+         +    val order = remember(context, id) { PhonePlaylistOrder(context, "vnera:phone-playlist:$id") }
+         +    val items = remember(playlist.items, order.sort) { order.items(playlist.items) }
+         +    val tracks = remember(items) { items.map { it.toTrack() } }
+         +    val listState = androidx.compose.foundation.lazy.rememberLazyListState()
+         +    val orderRow = rememberPhoneOrderRows(listState, order, items.map { it.key })
+              if (menu) com.music.spotui.ui.components.LookSheet(onDismissRequest = { menu = false }, containerColor = SheetColor) {
+         @@ -494,3 +501,3 @@
+                      modifier = Modifier.padding(20.dp))
+         -        else LazyColumn(contentPadding = PaddingValues(bottom = com.music.spotui.ui.components.bottomBarsSpace()), modifier = Modifier.fillMaxSize()) {
+         +        else LazyColumn(state = listState, contentPadding = PaddingValues(bottom = com.music.spotui.ui.components.bottomBarsSpace()), modifier = Modifier.fillMaxSize()) {
+                      item {
+         @@ -498,2 +505,5 @@
+                              Spacer(Modifier.weight(1f))
+         +                    if (order.editing) androidx.compose.material3.TextButton(onClick = order::done) {
+         +                        Text(stringResource(R.string.done))
+         +                    } else TrackSortButton(order.sort, personalMenu = true, onSort = order::choose)
+                              Box(
+         @@ -501,3 +511,3 @@
+                                  modifier = Modifier.size(52.dp).pressable(0.92f) {
+         -                            LocalPlayer.play(playlist.items.map { it.toTrack() }, 0, context = playlist.name)
+         +                            LocalPlayer.play(tracks, 0, context = playlist.name)
+                                  }.clip(CircleShape).background(Green),
+         @@ -508,3 +518,12 @@
+                      }
+         -            localItems(playlist.items, playlist.name) { LocalPlaylists.remove(id, it.key) }
+         +            itemsIndexed(items, key = { _, item -> item.key }) { index, item ->
+         +                orderRow(item.key) { handle ->
+         +                    val np = SongPlayer.nowPlaying.value
+         +                    SwipeToRemove(item.key, onRemove = { LocalPlaylists.remove(id, item.key) }) {
+         +                        LocalItemRow(item, LocalPlayer.active.value && np.uri == "local:${tracks[index].id}", handle) {
+         +                            LocalPlayer.play(tracks, index, context = playlist.name)
+         +                        }
+         +                    }
+         +                }
+         +            }
+                  }
+         --- a/app/src/main/java/com/music/spotui/ui/immersive/screens/ImmersiveContextScreen.kt
+         +++ b/app/src/main/java/com/music/spotui/ui/immersive/screens/ImmersiveContextScreen.kt
+         @@ -55,2 +55,3 @@
+          import androidx.compose.material.icons.rounded.SwapVert
+         +import androidx.compose.material.icons.rounded.Check
+          import androidx.compose.material.icons.rounded.ArrowDownward
+         @@ -144,3 +145,7 @@
+          import com.music.spotui.ui.screens.TrackOrder
+         -import com.music.spotui.ui.screens.TrackSort
+         +import com.music.spotui.ui.screens.playlistKey
+         +import com.music.spotui.ui.screens.playlistKeys
+         +import com.music.spotui.ui.screens.sortOptions
+         +import com.music.spotui.ui.screens.sortHasDirection
+         +import com.music.spotui.ui.screens.sortLabel
+          import com.music.spotui.ui.viewmodel.PlayerViewModel
+         @@ -272,2 +277,5 @@
+              var sort by remember(p.uri) { mutableStateOf(TrackOrder.load(context, p.uri)) }
+         +    val personalMenu = p.type == "playlist" || p.type == "liked"
+         +    var moving by remember(p.uri) { mutableStateOf(false) }
+         +    var selectedGenre by remember(p.uri) { mutableStateOf<com.music.spotui.data.api.LikedGenre?>(null) }
+              var sortMenu by remember { mutableStateOf(false) }
+         @@ -348,4 +356,11 @@
+                  onDismiss = { sortMenu = false },
+         +        manualOrder = personalMenu,
+                  onSort = {
+                      sort = it
+         +            moving = it.isPersonal
+         +            if (moving) {
+         +                finding = false
+         +                find = ""
+         +                selectedGenre = null
+         +            }
+                      TrackOrder.save(context, p.uri, it)
+         @@ -404,3 +419,2 @@
+              }
+         -    var selectedGenre by remember(p.uri) { mutableStateOf<com.music.spotui.data.api.LikedGenre?>(null) }
+              var playedGenre by remember(p.uri) { mutableStateOf<com.music.spotui.data.api.LikedGenre?>(null) }
+         @@ -417,4 +431,4 @@
+              // "Move" is on, as on the Classic page.
+         -    var moving by remember(p.uri) { mutableStateOf(false) }
+         -    val canMove = remember(p, vm.editableContext.value, sort, find) {
+         +    val rowKeys = remember(all, sort.isPersonal) { if (sort.isPersonal) playlistKeys(all) else emptyMap() }
+         +    val canMove = if (sort.isPersonal) p.complete && selectedGenre == null && find.isBlank() && all.size > 1 else remember(p, vm.editableContext.value, sort, find) {
+                  PlaylistReorder.allowed(p.type, vm.editableContext.value, p.isBlend, sort.isCustom, p.complete, find, p.tracks.map { it.rowUid })
+         @@ -429,3 +443,5 @@
+                      val found = if (findable) playTracks.filter { matchesFind(find, it.title, it.singer, it.album) } else playTracks
+         -            withRowKeys(if (findable) sort.apply(found) else found) { if (reordering) PlaylistReorder.key(it) else it.id.toString() }
+         +            withRowKeys(if (sort.isPersonal) sort.arrange(found) { rowKeys.getValue(it) } else if (findable) sort.apply(found) else found) {
+         +                if (reordering) "row:" + (if (sort.isPersonal) rowKeys.getValue(it) else it.rowUid) else it.id.toString()
+         +            }
+                  }
+         @@ -471,3 +487,10 @@
+              drag.rows = rows
+         -    drag.onDrop = { move ->
+         +    drag.rowId = { if (sort.isPersonal) rowKeys[it] ?: playlistKey(it) else it.rowUid }
+         +    drag.onDrop = drop@ { move ->
+         +        if (sort.isPersonal) {
+         +            val ordered = PlaylistReorder.applied(rows, move, drag.rowId) ?: return@drop false
+         +            sort = sort.withPersonalOrder(ordered.map(drag.rowId))
+         +            TrackOrder.save(context, p.uri, sort)
+         +            return@drop true
+         +        }
+                  vm.moveRow(move) { ok ->
+         @@ -477,3 +500,3 @@
+              // The page has the new order (or had it put back): its own rows are shown again.
+         -    LaunchedEffect(p, reordering) { drag.settle() }
+         +    LaunchedEffect(p, reordering, sort) { drag.settle() }
+              val findFocus = remember { FocusRequester() }
+         @@ -588,3 +611,3 @@
+                      // While a song is moved: the rows in the order under the finger.
+         -            val (listed, keys) = drag.order?.takeIf { reordering }?.let { o -> o to o.map(PlaylistReorder::key) } ?: shown
+         +            val (listed, keys) = drag.order?.takeIf { reordering }?.let { o -> o to o.map(drag::key) } ?: shown
+                      itemsIndexed(listed, key = { i, _ -> keys[i] }) { index, song ->
+         @@ -616,3 +639,3 @@
+                                                  tint = Immersive.TextSecondary,
+         -                                        modifier = Modifier.padding(start = if (m != null) 8.dp else 0.dp).then(drag.handle(song.rowUid)).size(28.dp),
+         +                                        modifier = Modifier.padding(start = if (m != null) 8.dp else 0.dp).then(drag.handle(drag.rowId(song))).size(28.dp),
+                                              )
+         @@ -689,3 +712,8 @@
+                              )
+         -                    if (findable) ImmersiveBarAction(
+         +                    if (sort.isPersonal && reordering) ImmersiveBarAction(
+         +                        icon = Icons.Rounded.Check,
+         +                        contentDescription = stringResource(R.string.done),
+         +                        onClick = { moving = false },
+         +                        tint = Immersive.Accent,
+         +                    ) else if (findable) ImmersiveBarAction(
+                                  icon = Icons.Rounded.SwapVert,
+         @@ -991,3 +1019,3 @@
+          @Composable
+         -internal fun TrackSortSheet(sort: TrackOrder, onDismiss: () -> Unit, customLabel: Int = TrackSort.CUSTOM.label, onSort: (TrackOrder) -> Unit) {
+         +internal fun TrackSortSheet(sort: TrackOrder, onDismiss: () -> Unit, manualOrder: Boolean = false, onSort: (TrackOrder) -> Unit) {
+              ImmersiveGlassSheet(onDismiss) {
+         @@ -999,4 +1027,5 @@
+                      )
+         -            for (option in TrackSort.entries) {
+         +            for (option in sortOptions(manualOrder)) {
+                          val selected = option == sort.sort
+         +                val directional = sortHasDirection(option, manualOrder)
+                          Row(
+         @@ -1006,3 +1035,3 @@
+                                  .clickable(role = Role.Button) {
+         -                            onSort(if (selected) sort.copy(reversed = !sort.reversed) else TrackOrder(option))
+         +                            onSort(sort.choose(option, manualOrder))
+                                      onDismiss()
+         @@ -1012,3 +1041,3 @@
+                              Text(
+         -                        text = stringResource(if (option == TrackSort.CUSTOM) customLabel else option.label),
+         +                        text = stringResource(sortLabel(option, manualOrder)),
+                                  style = Immersive.Body.copy(color = if (selected) Immersive.Accent else Immersive.Text),
+         @@ -1016,3 +1045,3 @@
+                              )
+         -                    if (selected) {
+         +                    if (selected && directional) {
+                                  Icon(
+         --- a/app/src/main/java/com/music/spotui/ui/immersive/pages/ImmersiveActivityScreens.kt
+         +++ b/app/src/main/java/com/music/spotui/ui/immersive/pages/ImmersiveActivityScreens.kt
+         @@ -98,3 +98,5 @@
+          import com.music.spotui.ui.screens.LocalFoldersSheet
+         -import com.music.spotui.ui.screens.TrackOrder
+         +import com.music.spotui.ui.screens.PhonePlaylistOrder
+         +import com.music.spotui.ui.screens.PhoneOrderHandle
+         +import com.music.spotui.ui.screens.rememberPhoneOrderRows
+          import com.music.spotui.ui.screens.VnFpsPref
+         @@ -208,5 +210,6 @@
+              val sorting = VnFpsPref.localFileSort
+         -    val sortKey = "vnera:local-files"
+         -    var sort by remember(context) { mutableStateOf(TrackOrder.load(context, sortKey)) }
+         +    val order = remember(context) { PhonePlaylistOrder(context, "vnera:local-files") }
+         +    val sort = order.sort
+              var sortOpen by remember { mutableStateOf(false) }
+         +    val canEdit = sorting && order.editing
+              val ordered = remember(tracks, sorting, sort) {
+         @@ -214,7 +217,9 @@
+              }
+         +    val listState = rememberLazyListState()
+         +    val orderRow = rememberPhoneOrderRows(listState, order, ordered.map { it.id.toString() }, canEdit)
+              if (sorting && sortOpen) TrackSortSheet(
+         -        sort, onDismiss = { sortOpen = false }, customLabel = R.string.vn_local_sort_default,
+         +        sort, onDismiss = { sortOpen = false }, manualOrder = true,
+              ) {
+         -        sort = it
+         -        TrackOrder.save(context, sortKey, it)
+         +        order.choose(it)
+         +        if (order.editing) find = ""
+              }
+         @@ -225,2 +230,3 @@
+                  title = title,
+         +        listState = listState,
+                  subtitle = if (granted && tracks != null) pluralStringResource(R.plurals.local_files_count, n, n) else null,
+         @@ -229,3 +235,6 @@
+                      {
+         -                if (sorting && n > 0) ImmersiveBarAction(
+         +                if (canEdit) ImmersiveBarAction(
+         +                    Icons.Rounded.Check, stringResource(R.string.done), onClick = order::done,
+         +                    tint = Immersive.Accent,
+         +                ) else if (sorting && n > 0) ImmersiveBarAction(
+                              Icons.Rounded.SwapVert, stringResource(R.string.filter_and_sort_sort_section_title),
+         @@ -267,3 +276,6 @@
+                          }
+         -                item(key = "find") {
+         +                if (canEdit) item(key = "reorder-hint") {
+         +                    SectionHeader(stringResource(R.string.playlist_reorder_hint))
+         +                }
+         +                if (!canEdit) item(key = "find") {
+                              ImmersiveSearchField(
+         @@ -278,5 +290,5 @@
+                          }
+         -                items(shown, key = { it.id }) { t ->
+         +                items(shown, key = { it.id.toString() }) { t ->
+                              val current = playingLocal && np.uri == "local:${t.id}"
+         -                    Column(immersiveItemPlacement()) {
+         +                    val row: @Composable (Modifier?) -> Unit = { handle ->
+                                  com.music.spotui.ui.components.LocalFileSwipeToQueue(t, strip = Immersive.Accent, iconTint = Color.White, background = Immersive.Page) {
+         @@ -288,2 +300,3 @@
+                                          onMore = { adding = t },
+         +                                trailing = if (handle == null) null else ({ PhoneOrderHandle(handle) }),
+                                      )
+         @@ -291,2 +304,4 @@
+                              }
+         +                    if (canEdit) orderRow(t.id.toString(), row)
+         +                    else Column(immersiveItemPlacement()) { row(null) }
+                          }
+         --- a/app/src/main/java/com/music/spotui/ui/immersive/pages/ImmersiveLibraryPages.kt
+         +++ b/app/src/main/java/com/music/spotui/ui/immersive/pages/ImmersiveLibraryPages.kt
+         @@ -8,2 +8,8 @@
+          import androidx.compose.foundation.lazy.rememberLazyListState
+         +import androidx.compose.material.icons.rounded.Check
+         +import androidx.compose.material.icons.rounded.SwapVert
+         +import com.music.spotui.ui.immersive.screens.TrackSortSheet
+         +import com.music.spotui.ui.screens.PhonePlaylistOrder
+         +import com.music.spotui.ui.screens.PhoneOrderHandle
+         +import com.music.spotui.ui.screens.rememberPhoneOrderRows
+          import androidx.compose.material.icons.Icons
+         @@ -207,5 +213,12 @@
+              val playingHere = LocalPlayer.active.value && LocalPlayer.contextName == playlist.name
+         -    val tracks = playlist.items.map { it.toTrack() }
+         +    val order = remember(context, id) { PhonePlaylistOrder(context, "vnera:phone-playlist:$id") }
+         +    var sortOpen by remember { mutableStateOf(false) }
+         +    if (sortOpen) TrackSortSheet(order.sort, { sortOpen = false }, manualOrder = true, onSort = order::choose)
+         +    val items = remember(playlist.items, order.sort) { order.items(playlist.items) }
+         +    val tracks = remember(items) { items.map { it.toTrack() } }
+         +    val listState = rememberLazyListState()
+         +    val orderRow = rememberPhoneOrderRows(listState, order, items.map { it.key })
+              ImmersivePage(
+                  title = playlist.name,
+         +        listState = listState,
+                  subtitle = stringResource(R.string.local_playlist_subtitle) + " • " +
+         @@ -214,2 +227,5 @@
+                  actions = {
+         +            if (order.editing) ImmersiveBarAction(Icons.Rounded.Check, stringResource(R.string.done), onClick = order::done)
+         +            else if (items.isNotEmpty()) ImmersiveBarAction(Icons.Rounded.SwapVert,
+         +                stringResource(R.string.filter_and_sort_sort_section_title), onClick = { sortOpen = true })
+                      ImmersiveBarAction(Icons.Rounded.MoreHoriz, stringResource(R.string.content_description_context_menu), onClick = { menu = true })
+         @@ -234,5 +250,5 @@
+                  }
+         -        itemsIndexed(playlist.items, key = { _, item -> item.key }) { index, item ->
+         +        itemsIndexed(items, key = { _, item -> item.key }) { index, item ->
+                      val current = LocalPlayer.active.value && np.uri == "local:${tracks[index].id}"
+         -            Column(Modifier.animateItem()) {
+         +            orderRow(item.key) { handle ->
+                          ImmersiveSwipeToRemove(item.key, onRemove = { LocalPlaylists.remove(id, item.key) }) {
+         @@ -245,2 +261,3 @@
+                                  onClick = { LocalPlayer.play(tracks, index, context = playlist.name) },
+         +                        trailing = if (handle == null) null else ({ PhoneOrderHandle(handle) }),
+                              )
+         VNERA_PERSONAL_ORDER
 
       - name: Repair settings backup export and restore
         if: github.ref == 'refs/heads/VNERaBase1.0.10'
@@ -7401,6 +7401,97 @@ jobs:
                  playbackLoading.value = prepare || p.playbackState == Player.STATE_BUFFERING
                  if (prepare) {"""),
              ("    private fun stop() {", "    private fun stop() {\n        playbackLoading.value = false"))
+         PY
+
+      - name: Finish a manual Next when its transition fails
+        if: github.ref == 'refs/heads/VNERaBase1.0.10'
+        shell: bash
+        run: |1
+         python3 <<'PY'
+         from pathlib import Path
+
+         path = Path("app/src/main/java/com/music/spotui/di/LocalPlayer.kt")
+         source = path.read_text()
+         def edit(old, new):
+             global source
+             assert source.count(old) == 1, old
+             source = source.replace(old, new, 1)
+
+         edit('            if (!playWhenReady) mixPaused()', '''            if (!playWhenReady) {
+                         clearSkipFallback()
+                         if (mix?.skip == true) cancelMix("paused")
+                         mixPaused()
+                     }''')
+         edit('    private const val SKIP_WAIT_MS = 2500L', '''    private const val SKIP_WAIT_MS = 2500L
+             private const val SKIP_HANDOVER_TIMEOUT_MS = 6000L
+             private var skipFallback: Runnable? = null
+
+             private fun clearSkipFallback() {
+                 skipFallback?.let { handler.removeCallbacks(it) }
+                 skipFallback = null
+             }
+
+             /** Complete a manual Next if its optional mix never hands off to the incoming deck. */
+             private fun armSkipFallback(p: ExoPlayer, from: LocalTrack) {
+                 clearSkipFallback()
+                 val fallback = Runnable {
+                     skipFallback = null
+                     if (exo !== p || current() !== from || !p.playWhenReady || CastPlayback.active) return@Runnable
+                     endFade()
+                     lastRestartAtMs = 0L
+                     when {
+                         p.hasNextMediaItem() -> p.seekToNextMediaItem()
+                         repeat == LocalRepeat.ALL && p.mediaItemCount > 0 -> p.seekTo(0, 0L)
+                         else -> atEnd(p)
+                     }
+                     if (exo === p && p.playbackState == Player.STATE_IDLE && p.mediaItemCount > 0) p.prepare()
+                     com.music.spotui.automix.AutoMix.journal("manual Next completed without the mix")
+                 }
+                 skipFallback = fallback
+                 handler.postDelayed(fallback, SKIP_HANDOVER_TIMEOUT_MS)
+             }''')
+         edit('        prepareDeck(p, next, p.getMediaItemAt(next).mediaId, plan, skip = true)', '''        val from = current() ?: return false
+                 cancelFadePreparation()
+                 armSkipFallback(p, from)
+                 prepareDeck(p, next, p.getMediaItemAt(next).mediaId, plan, skip = true)''')
+         edit('cancelMix("not ready in time for the skip"); p.seekToNextMediaItem()', 'cancelMix("not ready in time for the skip")')
+         edit('cancelMix("the skip could not start"); p.seekToNextMediaItem(); return true', 'cancelMix("the skip could not start"); return true')
+         edit('cancelMix("skip duration bounds leave no mix"); p.seekToNextMediaItem(); return true', 'cancelMix("skip duration bounds leave no mix"); return true')
+         edit('        val err = run.errors.lastOrNull() ?: 0.0\n        d.repeatMode', '''        if (run.skip) clearSkipFallback()
+                 val err = run.errors.lastOrNull() ?: 0.0
+                 d.repeatMode''')
+         edit('    private fun mixMoved() {', '    private fun mixMoved() {\n        clearSkipFallback()')
+         edit('        com.music.spotui.automix.AutoMix.journal("deck dropped: $why")', '''        com.music.spotui.automix.AutoMix.journal("deck dropped: $why")
+                 if (run.skip) skipFallback?.let {
+                     handler.removeCallbacks(it)
+                     handler.post(it)
+                 }''')
+         edit('    private var preparingFade = false', '    private var preparingFade: ExoPlayer? = null')
+         edit('            if (!preparingFade &&', '            if (preparingFade == null &&')
+         edit('        preparingFade = true\n        val out = build(false)', '        val out = build(false)\n        preparingFade = out')
+         edit('''                if (state != Player.STATE_READY || exo == null) return
+                         val main = exo ?: return''', '''                if (state != Player.STATE_READY || preparingFade !== out) return
+                         if (exo !== p) { cancelFadePreparation(); return }
+                         val main = p''')
+         edit('                preparingFade = false\n                if (!active.value', '                preparingFade = null\n                if (!active.value')
+         edit('                // Could not start the copy: this song ends as usual.\n                preparingFade = false; noFadeFor = index; out.release()', '''                // Could not start the copy: this song ends as usual.
+                         if (preparingFade !== out) return
+                         noFadeFor = index
+                         cancelFadePreparation()''')
+         edit('            if (preparingFade && outgoing == null) {', '            if (preparingFade === out) {')
+         edit('                preparingFade = false; noFadeFor = index; out.release()', '''                noFadeFor = index
+                         cancelFadePreparation()''')
+         edit('    private fun endFade() {', '''    private fun endFade() {
+                 clearSkipFallback()
+                 cancelFadePreparation()''')
+         edit('    private fun beginFade(p: ExoPlayer) {', '''    private fun cancelFadePreparation() {
+                 val waiting = preparingFade ?: return
+                 preparingFade = null
+                 waiting.release()
+             }
+
+             private fun beginFade(p: ExoPlayer) {''')
+         path.write_text(source)
          PY
 
       - name: Build Debug APK
