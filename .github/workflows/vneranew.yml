@@ -7660,6 +7660,164 @@ jobs:
                       }""")
           VNERA_PYTHON
 
+      - name: Swipe local files into the queue and open playlists from the star
+        shell: bash
+        run: |
+          python3 <<'VNERA_PYTHON'
+          from pathlib import Path
+
+
+          def replace(path, old, new):
+              text = path.read_text()
+              if text.count(old) != 1:
+                  raise SystemExit(f"Expected one match in {path}: {old[:100]}")
+              path.write_text(text.replace(old, new, 1))
+
+
+          root = Path("app/src/main/java/com/music/spotui")
+          swipe = root / "ui/components/SwipeToQueue.kt"
+          replace(swipe, "import app.myspoti.engine.R\n", """import android.widget.Toast
+          import app.myspoti.engine.R
+          import com.music.spotui.data.local.LocalTrack
+          import com.music.spotui.di.LocalPlayer
+          """)
+          replace(swipe, """    val context = LocalContext.current
+              val haptic = LocalHapticFeedback.current""", """    val context = LocalContext.current
+              SwipeQueueRow(song.id, SongQueue.canQueue(song), modifier, strip, iconTint, background,
+                  onQueue = { SongQueue.add(context, song) }, content = content)
+          }
+
+          @Composable
+          internal fun LocalFileSwipeToQueue(
+              track: LocalTrack,
+              strip: Color = com.music.spotui.ui.theme.AppAccent,
+              iconTint: Color = Color.Black,
+              background: Color = com.music.spotui.ui.theme.AppBackground,
+              content: @Composable () -> Unit,
+          ) {
+              val context = LocalContext.current
+              SwipeQueueRow(track.uri, LocalPlayer.canQueueDeviceFiles(), Modifier, strip, iconTint, background, onQueue = {
+                  if (LocalPlayer.queueDeviceFile(track, next = false)) {
+                      Toast.makeText(context, R.string.snackbar_added_to_queue, Toast.LENGTH_SHORT).show()
+                  }
+              }, content = content)
+          }
+
+          @Composable
+          private fun SwipeQueueRow(
+              gestureKey: Any,
+              queueable: Boolean,
+              modifier: Modifier,
+              strip: Color,
+              iconTint: Color,
+              background: Color,
+              onQueue: () -> Unit,
+              content: @Composable () -> Unit,
+          ) {
+              val haptic = LocalHapticFeedback.current""")
+          replace(swipe, """    val current by rememberUpdatedState(song)
+              val queueable = SongQueue.canQueue(song)""", """    val queueCurrent by rememberUpdatedState(onQueue)""")
+          replace(swipe, "Modifier.pointerInput(song.id)", "Modifier.pointerInput(gestureKey)")
+          replace(swipe, "if (armed) SongQueue.add(context, current)", "if (armed) queueCurrent()")
+
+          local = root / "di/LocalPlayer.kt"
+          replace(local, """        enqueue(track, next)
+                  mixedFilesSettingChanged()""", """        if (!enqueue(track, next)) return false
+                  mixedFilesSettingChanged()""")
+          replace(local, """    fun enqueue(t: LocalTrack, next: Boolean) {
+                  val p = exo ?: return
+                  val at = LocalQueueOrder.insertIndex(tracks, p.currentMediaItemIndex, next, isQueued)
+                  val track = if (com.music.spotui.data.DataSaver.offlineMode) fileForOffline(t) ?: return else t""", """    fun enqueue(t: LocalTrack, next: Boolean): Boolean {
+                  val p = exo ?: return false
+                  if (p.currentMediaItemIndex !in tracks.indices) return false
+                  val at = LocalQueueOrder.insertIndex(tracks, p.currentMediaItemIndex, next, isQueued)
+                  val track = if (com.music.spotui.data.DataSaver.offlineMode) fileForOffline(t) ?: return false else t""")
+          replace(local, """        tracks.add(at, queuedTrack)
+                  publish()
+              }""", """        tracks.add(at, queuedTrack)
+                  publish()
+                  return true
+              }""")
+
+          classic = root / "ui/screens/LocalFilesScreen.kt"
+          imm = root / "ui/immersive/pages/ImmersiveActivityScreens.kt"
+          # Wrap only the Local Files rows, keeping their tap and playlist actions.
+          for path, start, stop, args in (
+              (classic, "                    Row(\n", "                }\n                item { Spacer(", "t"),
+              (imm, "                        ImmersiveListRow(\n", "                    }\n                }\n            }\n        }\n    }\n}\n\n@Composable\nprivate fun LocalEmpty", "t, strip = Immersive.Accent, iconTint = Color.White, background = Immersive.Page"),
+          ):
+              text = path.read_text()
+              anchor = 'val current = playingLocal && np.uri == "local:${t.id}"'
+              assert text.count(anchor) == 1
+              pos = text.index(anchor)
+              begin = text.index(start, pos)
+              end = text.index(stop, begin)
+              body = text[begin:end]
+              indent = start[:len(start) - len(start.lstrip())]
+              updated = indent + f"com.music.spotui.ui.components.LocalFileSwipeToQueue({args}) {{\n"
+              updated += "".join("    " + line if line.strip() else line for line in body.splitlines(keepends=True))
+              path.write_text(text[:begin] + updated + indent + "}\n" + text[end:])
+
+          sheet = root / "ui/screens/LibraryExtras.kt"
+          replace(sheet, """                        if (LocalPlayer.queueDeviceFile(track, next = true)) onDismiss()""", """                        if (LocalPlayer.queueDeviceFile(track, next = true)) {
+                                      Toast.makeText(context, R.string.snackbar_added_to_queue, Toast.LENGTH_SHORT).show()
+                                      onDismiss()
+                                  }""")
+
+          controls = root / "ui/immersive/player/PlayerControls.kt"
+          replace(controls, """@Composable
+          internal fun CircleGlyph(""", """@OptIn(ExperimentalFoundationApi::class)
+          @Composable
+          internal fun CircleGlyph(""")
+          replace(controls, """    flatFavorite: Boolean = false,
+          ) {""", """    flatFavorite: Boolean = false,
+              onLongClick: (() -> Unit)? = null,
+          ) {""")
+          replace(controls, """            .background(LocalPlayerTint.current.copy(alpha = discAlpha))
+                      .clickable(
+                          interactionSource = remember { MutableInteractionSource() },
+                          indication = null,
+                      ) {
+                          Haptics.click()
+                          onClick()
+                      },""", """            .background(LocalPlayerTint.current.copy(alpha = discAlpha))
+                      .combinedClickable(
+                          interactionSource = remember { MutableInteractionSource() },
+                          indication = null,
+                          onClick = { Haptics.click(); onClick() },
+                          onLongClick = onLongClick,
+                      ),""")
+
+          player = root / "ui/immersive/player/ImmersivePlayer.kt"
+          replace(player, """    val lineH = if (state.adPlaying) 24.sp else 23.sp""", """    val context = androidx.compose.ui.platform.LocalContext.current
+              val playingSong = state.song?.takeIf { !state.adPlaying && it.spotifyTrackId.isNotBlank() }
+              val local = com.music.spotui.di.LocalPlayer
+              val localFile = if (playingSong == null && !state.adPlaying && local.active.value) {
+                  local.current()?.takeIf { track ->
+                      !track.isRadio && (track.uri.scheme == "file" || track.uri.scheme == "content") &&
+                          com.music.spotui.di.SongPlayer.nowPlaying.value.uri == "local:${track.id}"
+                  }
+              } else null
+              var playlistSong by remember { mutableStateOf<com.music.spotui.data.entity.SongsModel?>(null) }
+              var playlistFile by remember { mutableStateOf<com.music.spotui.data.local.LocalTrack?>(null) }
+              playlistSong?.let { song ->
+                  com.music.spotui.ui.components.SavedInSheet(song = song, context = context, onDismiss = { playlistSong = null })
+              }
+              playlistFile?.let { track ->
+                  com.music.spotui.ui.screens.AddLocalToPlaylistSheet(track, onDismiss = { playlistFile = null })
+              }
+              val openPlaylist: (() -> Unit)? = when {
+                  playingSong != null -> ({ playlistSong = playingSong })
+                  localFile != null -> ({ playlistFile = localFile })
+                  else -> null
+              }
+              val lineH = if (state.adPlaying) 24.sp else 23.sp""")
+          replace(player, """        onClick = actions.toggleLike,
+                  active = state.liked,""", """        onClick = actions.toggleLike,
+                  onLongClick = openPlaylist,
+                  active = state.liked,""")
+          VNERA_PYTHON
+
       - name: Build Debug APK
         run: |
           chmod +x gradlew
