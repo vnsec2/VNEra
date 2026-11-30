@@ -6227,269 +6227,51 @@ jobs:
         if: github.ref == 'refs/heads/VNERaBase1.0.10'
         shell: bash
         run: |1
-         set -euo pipefail
-         cat > engine-android/src/main/kotlin/app/myspoti/engine/android/SteadyVolumeProcessor.kt <<'VNERA_KOTLIN'
-         package app.myspoti.engine.android
-
-         import androidx.annotation.OptIn
-         import androidx.media3.common.C
-         import androidx.media3.common.audio.AudioProcessor
-         import androidx.media3.common.audio.BaseAudioProcessor
-         import androidx.media3.common.util.UnstableApi
-         import java.nio.ByteBuffer
-         import java.nio.ByteOrder
-         import kotlin.math.abs
-         import kotlin.math.exp
-         import kotlin.math.max
-         import kotlin.math.min
-         import kotlin.math.sqrt
-
-         enum class SteadyVolumeMode(val targetRms: Float) {
-             OFF(0f), QUIET(0.050f), NORMAL(0.089f), LOUD(0.133f), BASS(0.079f),
-         }
-
-         /** A slow, silence-gated level adjustment, with one gain and peak ceiling for all channels. */
-         @OptIn(UnstableApi::class)
-         class SteadyVolumeProcessor(
-             private val measure: () -> Boolean = { true },
-             private val mode: () -> SteadyVolumeMode,
-         ) : BaseAudioProcessor() {
-             private var frame = FloatArray(0)
-             private var bass = FloatArray(0)
-             private var rate = 0
-             private var floating = false
-             private var lowPass = 0f
-             private var glide = 0f
-             private var peakRelease = 0f
-             private var lastMode = SteadyVolumeMode.OFF
-             private var energy = 0.0
-             private var average = 0.0
-             private var samples = 0
-             private var target = 1f
-             private var gain = 1f
-             private var ceilingGain = 1f
-
-             override fun onConfigure(inputAudioFormat: AudioProcessor.AudioFormat): AudioProcessor.AudioFormat {
-                 val enc = inputAudioFormat.encoding
-                 if (inputAudioFormat.sampleRate <= 0 || inputAudioFormat.channelCount <= 0 ||
-                     (enc != C.ENCODING_PCM_16BIT && enc != C.ENCODING_PCM_FLOAT)
-                 ) return AudioProcessor.AudioFormat.NOT_SET
-                 floating = enc == C.ENCODING_PCM_FLOAT
-                 rate = inputAudioFormat.sampleRate
-                 frame = FloatArray(inputAudioFormat.channelCount)
-                 bass = FloatArray(frame.size)
-                 lowPass = 1f - exp(-2f * Math.PI.toFloat() * 140f / rate)
-                 glide = 1f - exp(-1f / (0.9f * rate))
-                 peakRelease = 1f - exp(-1f / (0.09f * rate))
-                 return inputAudioFormat
-             }
-
-             override fun onFlush() {
-                 bass.fill(0f)
-                 energy = 0.0
-                 average = 0.0
-                 samples = 0
-                 target = 1f
-                 gain = 1f
-                 ceilingGain = 1f
-             }
-
-             override fun queueInput(inputBuffer: ByteBuffer) {
-                 val current = mode()
-                 if (current != lastMode) {
-                     if (current == SteadyVolumeMode.OFF || lastMode == SteadyVolumeMode.OFF) onFlush()
-                     else if ((current == SteadyVolumeMode.BASS) != (lastMode == SteadyVolumeMode.BASS)) {
-                         bass.fill(0f)
-                         energy = 0.0
-                         average = 0.0
-                         samples = 0
-                     } else if (average > 0) {
-                         target = (current.targetRms / sqrt(average)).toFloat().coerceIn(0.18f, 2f)
-                     }
-                     lastMode = current
-                 }
-                 if (current == SteadyVolumeMode.OFF) {
-                     replaceOutputBuffer(inputBuffer.remaining()).put(inputBuffer).flip()
-                     return
-                 }
-                 val count = inputBuffer.remaining() / (frame.size * if (floating) 4 else 2)
-                 val out = replaceOutputBuffer(inputBuffer.remaining())
-                 inputBuffer.order(ByteOrder.nativeOrder())
-                 val preserveBass = current == SteadyVolumeMode.BASS
-                 val measuring = measure()
-                 repeat(count) {
-                     repeat(frame.size) { ch ->
-                         val x = if (floating) inputBuffer.float else inputBuffer.short / 32768f
-                         if (preserveBass) bass[ch] += lowPass * (x - bass[ch])
-                         val measured = if (preserveBass) x - bass[ch] else x
-                         if (measuring) energy += measured.toDouble() * measured
-                         frame[ch] = measured
-                     }
-                     if (measuring && ++samples >= rate / 10) {
-                         val block = energy / (samples * frame.size)
-                         if (block > 0.00001) {
-                             average = if (average == 0.0) block else average * 0.97 + block * 0.03
-                             target = (current.targetRms / sqrt(average)).toFloat().coerceIn(0.18f, 2f)
-                         }
-                         samples = 0
-                         energy = 0.0
-                     }
-                     gain += (target - gain) * glide
-                     var peak = 0f
-                     repeat(frame.size) { ch ->
-                         frame[ch] = frame[ch] * gain + if (preserveBass) bass[ch] else 0f
-                         peak = max(peak, abs(frame[ch]))
-                     }
-                     ceilingGain = min(ceilingGain + (1f - ceilingGain) * peakRelease, 0.89f / max(peak, 0.89f))
-                     repeat(frame.size) { ch ->
-                         val x = frame[ch] * ceilingGain
-                         if (floating) out.putFloat(x) else out.putShort((x * 32768f).toInt().toShort())
-                     }
-                 }
-                 // Gain processing is length preserving. Forward any bytes outside a whole frame.
-                 out.put(inputBuffer)
-                 out.flip()
-             }
-         }
-         VNERA_KOTLIN
-         python3 <<'PYTHON'
-         from pathlib import Path
-
-         app = Path("app/src/main/java")
-         ui = app / "com/music/spotui"
-         engine = Path("engine-android/src/main/kotlin/app/myspoti/engine/android")
-
-         def edit(path, *changes):
-             source = path.read_text()
-             for before, after in changes:
-                 assert source.count(before) == 1, (path, before)
-                 source = source.replace(before, after, 1)
-             path.write_text(source)
-
-         edit(engine / "Media3DrmPlayer.kt",
-             ('    private val relaxAudioFocus: () -> Boolean = { false },', '''    private val relaxAudioFocus: () -> Boolean = { false },
-             private val steadyVolumeMode: (() -> SteadyVolumeMode)? = null,'''),
-             ("    private inner class Renderers : DefaultRenderersFactory(app) {", """    private inner class Renderers : DefaultRenderersFactory(app) {
-                 override fun buildAudioSink(context: Context, enableFloatOutput: Boolean, enableAudioTrackPlaybackParams: Boolean): AudioSink? {
-                     val mode = steadyVolumeMode ?: return super.buildAudioSink(context, enableFloatOutput, enableAudioTrackPlaybackParams)
-                     return androidx.media3.exoplayer.audio.DefaultAudioSink.Builder(context)
-                         .setEnableFloatOutput(enableFloatOutput)
-                         .setEnableAudioTrackPlaybackParams(enableAudioTrackPlaybackParams)
-                         .setAudioProcessors(arrayOf(SteadyVolumeProcessor(mode = mode)))
-                         .build()
-                 }
-         """))
-
-         edit(ui / "di/NativeAudio.kt",
-             ("            relaxAudioFocus = { SongPlayer.relaxCallFocus }).also {", """            relaxAudioFocus = { SongPlayer.relaxCallFocus },
-                     steadyVolumeMode = { com.music.spotui.ui.screens.VnFpsPref.steadyVolume.value }).also {"""))
-
-         edit(ui / "di/LocalPlayer.kt",
-             ("arrayOf(stage, EqualizerProcessor(), SpatialProcessor())", """arrayOf(
-                         stage,
-                         app.myspoti.engine.android.SteadyVolumeProcessor(measure = { !stage.isArmed }) {
-                             com.music.spotui.ui.screens.VnFpsPref.steadyVolume.value
-                         },
-                         EqualizerProcessor(), SpatialProcessor(),
-                     )"""),
-             ("            // The song kept from fading out is left behind:", """            // Match the new item's output; changing volume presets never reconfigures a live sink.
-                     // A deck taking over a mix already uses PCM and keeps that route during the handover.
-                     if (!startingFade && outgoing == null && exo === p) offload(p)
-                     // The song kept from fading out is left behind:"""),
-             ("        val on = LocalOffload.allowed(", """        val normalizing = com.music.spotui.ui.screens.VnFpsPref.steadyVolume.value != app.myspoti.engine.android.SteadyVolumeMode.OFF
-                 val on = !normalizing && LocalOffload.allowed("""))
-
-         edit(app / "app/myspoti/MyspotiApplication.kt",
-             ("        Graph.init(this)\n", """        Graph.init(this)
-                 com.music.spotui.ui.screens.VnFpsPref.ensureInit(this)
-         """))
-
-         edit(ui / "ui/screens/VnFrameRateManager.kt",
-             ("import kotlinx.coroutines.delay", """import app.myspoti.engine.android.SteadyVolumeMode
-         import kotlinx.coroutines.delay"""),
-             ("    const val KEY_KEEP_SHUFFLE", '''    private const val KEY_STEADY_VOLUME = "steady_volume"
-             val steadyVolume = kotlinx.coroutines.flow.MutableStateFlow(SteadyVolumeMode.OFF)
-             const val KEY_KEEP_SHUFFLE'''),
-             ("        val keep = sp.getBoolean(KEY_KEEP_SHUFFLE, false)", """        val mode = SteadyVolumeMode.entries.getOrElse(sp.getInt(KEY_STEADY_VOLUME, 0)) { SteadyVolumeMode.OFF }
-                 steadyVolume.value = mode
-                 val keep = sp.getBoolean(KEY_KEEP_SHUFFLE, false)"""),
-             ("        KEY_KEEP_SHUFFLE,", "        KEY_STEADY_VOLUME,\n        KEY_KEEP_SHUFFLE,"),
-             ('''    VnSectionBlock(sectionTitle = "VNERA · ΑΝΑΠΑΡΑΓΩΓΗ", modifier = modifier) {''', '''    val volumeMode by VnFpsPref.steadyVolume.collectAsState()
-             VnSectionBlock(sectionTitle = "VNERA · ΑΝΑΠΑΡΑΓΩΓΗ", modifier = modifier) {
-                 var chooseVolume by remember { mutableStateOf(false) }
-                 val levels = listOf("Ανενεργή", "Ήσυχο", "Κανονικό", "Δυνατό", "Μπασάτο")
-                 Box {
-                     Column(Modifier.fillMaxWidth().clickable { chooseVolume = true }.padding(horizontal = 16.dp, vertical = 12.dp)) {
-                         Text("Σταθερή ένταση · ${levels[volumeMode.ordinal]}", style = MaterialTheme.typography.bodyMedium)
-                         Text(
-                             "Εξισορροπεί τα τραγούδια στο κινητό. Σε αποκωδικοποίηση από τη συσκευή, μπορεί να ενεργοποιηθεί στο επόμενο κομμάτι.",
-                             style = MaterialTheme.typography.bodySmall,
-                         )
-                     }
-                     DropdownMenu(expanded = chooseVolume, onDismissRequest = { chooseVolume = false }) {
-                         SteadyVolumeMode.entries.forEach { mode ->
-                             DropdownMenuItem(
-                                 text = { Text(levels[mode.ordinal]) },
-                                 onClick = {
-                                     VnFpsPref.setSteadyVolume(c, mode)
-                                     chooseVolume = false
-                                 },
-                                 trailingIcon = if (mode == volumeMode) ({ Text("✓") }) else null,
-                             )
-                         }
-                     }
-                 }
-                 VnCardDivider()'''),
-             ("    fun updateKeepShuffle", """    fun setSteadyVolume(c: Context, mode: SteadyVolumeMode) {
-                 prefs(c).edit().putInt(KEY_STEADY_VOLUME, mode.ordinal).apply()
-             }
-
-             fun updateKeepShuffle"""))
-         edit(ui / "ui/components/StatsForNerdsSheet.kt",
-             ("        val dspActive = com.music.spotui.data.preferences.EqualizerPref.enabled ||",
-              """        val dspActive = com.music.spotui.ui.screens.VnFpsPref.steadyVolume.value != app.myspoti.engine.android.SteadyVolumeMode.OFF ||
-                     com.music.spotui.data.preferences.EqualizerPref.enabled ||"""))
-
-         PYTHON
-         cat > engine-android/src/test/kotlin/app/myspoti/engine/android/SteadyVolumeProcessorTest.kt <<'VNERA_KOTLIN_TEST'
-         package app.myspoti.engine.android
-
-         import androidx.media3.common.C
-         import androidx.media3.common.audio.AudioProcessor
-         import java.nio.ByteBuffer
-         import java.nio.ByteOrder
-         import org.junit.Assert.*
-         import org.junit.Test
-
-         @androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
-         class SteadyVolumeProcessorTest {
-             @Test fun changingLevelPreservesFramesAndOffIsExact() {
-                 var mode = SteadyVolumeMode.NORMAL
-                 val processor = SteadyVolumeProcessor { mode }
-                 val format = AudioProcessor.AudioFormat(48_000, 2, C.ENCODING_PCM_16BIT)
-                 assertEquals(format, processor.configure(format))
-                 processor.flush()
-                 for (next in SteadyVolumeMode.entries.reversed()) {
-                     mode = next
-                     val input = ByteBuffer.allocateDirect(48_000).order(ByteOrder.nativeOrder())
-                     repeat(24_000) { input.putShort(if (it % 4 < 2) 28_000.toShort() else (-28_000).toShort()) }
-                     input.flip()
-                     processor.queueInput(input)
-                     val output = processor.output
-                     assertFalse(input.hasRemaining())
-                     assertEquals(48_000, output.remaining())
-                     var changed = false
-                     repeat(24_000) {
-                         val sample = output.short.toInt()
-                         val original = if (it % 4 < 2) 28_000 else -28_000
-                         assertTrue(sample * original > 0)
-                         changed = changed || sample != original
-                     }
-                     assertEquals(next != SteadyVolumeMode.OFF, changed)
-                 }
-             }
-         }
-         VNERA_KOTLIN_TEST
+         base64 --decode <<'VNERA_PATCH_XZ' | xz --decompress | bash -e -o pipefail
+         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
+         VNERA_PATCH_XZ
 
       - name: Keep steady volume on the existing extension audio path
         if: github.ref == 'refs/heads/VNERaBase1.0.10'
@@ -7053,6 +6835,152 @@ jobs:
          +        )
          +        VnCardDivider()
                   if (VnFpsPref.PLAYER_FOCUS_AVAILABLE) {
+         VNERA_PATCH
+
+      - name: Refresh Spotify player status without waiting for web diagnostics
+        run: |1
+         git apply <<'VNERA_PATCH'
+         diff --git a/api-spotify/src/main/kotlin/app/myspoti/spotify/SpotifyPlayer.kt b/api-spotify/src/main/kotlin/app/myspoti/spotify/SpotifyPlayer.kt
+         index 5a8a3cb..38be1f2 100644
+         --- a/api-spotify/src/main/kotlin/app/myspoti/spotify/SpotifyPlayer.kt
+         +++ b/api-spotify/src/main/kotlin/app/myspoti/spotify/SpotifyPlayer.kt
+         @@ -1762,9 +1762,8 @@ class SpotifyPlayer(private val bridge: Bridge, private val scope: CoroutineScop
+              private fun engineHolds(): Boolean =
+         -        _state.value?.item?.uri?.startsWith("spotify:chapter:") != true &&
+         -            audio?.takeIf { it.on && !mirroring }?.holdsPlayback == true
+         +        audio?.takeIf { it.on && !mirroring }?.holdsPlayback == true
+          
+              /** [audio] when it plays the account's songs now: turned on, not mirrored, and not controlling a remote Connect device. */
+         -    private fun outside(): AccountAudio? = audio?.takeIf {
+         +    private fun outside(uri: Uri? = if (engineHolds()) null else _state.value?.item?.uri): AccountAudio? = audio?.takeIf {
+                  it.on && !mirroring && !remoteControl && !remoteActive &&
+         -            _state.value?.item?.uri?.startsWith("spotify:chapter:") != true
+         +            uri?.startsWith("spotify:chapter:") != true
+              }
+         @@ -1773,3 +1772,3 @@ class SpotifyPlayer(private val bridge: Bridge, private val scope: CoroutineScop
+                  userPlays()
+         -        outside()?.takeUnless { trackUri?.startsWith("spotify:chapter:") == true || contextUri.startsWith("spotify:audiobook:") }?.let { a ->
+         +        outside(trackUri ?: contextUri)?.takeUnless { contextUri.startsWith("spotify:audiobook:") }?.let { a ->
+                      pausedByUser = false
+         @@ -2356,3 +2355,5 @@ class SpotifyPlayer(private val bridge: Bridge, private val scope: CoroutineScop
+              /** What is playing now: bitrate (bit/s, 0 = unknown) and codec. */
+         -    suspend fun audioInfo(): Pair<Int, String> = nativeAudioInfo() ?: runCatching {
+         +    suspend fun audioInfo(): Pair<Int, String> = nativeAudioInfo() ?: webAudioInfo()
+         +
+         +    suspend fun webAudioInfo(): Pair<Int, String> = runCatching {
+                  val o = bridge.call("player.audioInfo") as? JsonObject ?: return@runCatching 0 to ""
+         diff --git a/app/src/main/java/com/music/spotui/di/NativeAudio.kt b/app/src/main/java/com/music/spotui/di/NativeAudio.kt
+         index 0a99b46..4dcf0e9 100644
+         --- a/app/src/main/java/com/music/spotui/di/NativeAudio.kt
+         +++ b/app/src/main/java/com/music/spotui/di/NativeAudio.kt
+         @@ -151,4 +151,5 @@ object NativeAudio : app.myspoti.spotify.AccountAudio, app.myspoti.spotify.sync.
+          
+         -    override val on: Boolean get() = enabled && !com.music.spotui.data.DataSaver.offlineMode &&
+         -        System.currentTimeMillis() >= asideUntil
+         +    internal val usingWebFallback: Boolean get() = enabled && System.currentTimeMillis() < asideUntil
+         +
+         +    override val on: Boolean get() = enabled && !com.music.spotui.data.DataSaver.offlineMode && !usingWebFallback
+          
+         diff --git a/app/src/main/java/com/music/spotui/ui/components/StatsForNerdsSheet.kt b/app/src/main/java/com/music/spotui/ui/components/StatsForNerdsSheet.kt
+         index 7382a9c..5ac4179 100644
+         --- a/app/src/main/java/com/music/spotui/ui/components/StatsForNerdsSheet.kt
+         +++ b/app/src/main/java/com/music/spotui/ui/components/StatsForNerdsSheet.kt
+         @@ -15,3 +15,5 @@ import androidx.compose.material3.Text
+          import androidx.compose.runtime.Composable
+         +import androidx.compose.runtime.collectAsState
+          import androidx.compose.runtime.getValue
+         +import androidx.compose.runtime.key
+          import androidx.compose.runtime.produceState
+         @@ -32,2 +34,3 @@ import com.music.spotui.di.AccountSync
+          import com.music.spotui.di.LocalPlayer
+         +import com.music.spotui.di.NativeAudio
+          import com.music.spotui.di.SongPlayer
+         @@ -53,5 +56,22 @@ fun StatsForNerdsSheet(onDismiss: () -> Unit) {
+              val context = LocalContext.current
+         -    val sections by produceState(emptyList<NerdSection>()) {
+         +    val local = LocalPlayer.active.value
+         +    val remote = SongPlayer.activeDevice.value
+         +    val uri = SongPlayer.nowPlaying.value.uri
+         +    val page = app.myspoti.host.android.MyspotiRuntime.spotify.player
+         +    val nativeState by NativeAudio.now.collectAsState()
+         +    val native = if (local || remote != null || nativeState == null) null else page.nativeAudioState()
+         +    val readWeb = !local && remote == null && native == null
+         +    val webInfo by key(uri, readWeb) {
+         +        produceState<Pair<Int, String>?>(null) {
+         +            if (readWeb) {
+         +                while (true) {
+         +                    value = page.webAudioInfo()
+         +                    delay(1_000L)
+         +                }
+         +            }
+         +        }
+         +    }
+         +    val sections by produceState(emptyList<NerdSection>(), context, local, remote, uri, native, webInfo) {
+                  while (true) {
+         -            value = NerdStats.read(context)
+         +            value = NerdStats.read(context, local, native, webInfo)
+                      delay(1_000L)
+         @@ -82,7 +102,11 @@ internal class NerdSection(val title: String, val rows: List<Pair<String, String
+          internal object NerdStats {
+         -    /** What is read, for both players; on the main thread (ExoPlayer's), with one call into the page. */
+         -    suspend fun read(context: Context): List<NerdSection> = buildList {
+         -        val local = LocalPlayer.active.value
+         +    /** Reads both players on the main thread without waiting for the web player. */
+         +    fun read(
+         +        context: Context,
+         +        local: Boolean,
+         +        native: app.myspoti.engine.NativeEngine.Now?,
+         +        webInfo: Pair<Int, String>?,
+         +    ): List<NerdSection> = buildList {
+                  if (local) add(exoSection(context))
+         -        add(spotifySection(context, local))
+         +        add(spotifySection(context, local, native, webInfo))
+              }
+         @@ -246,3 +270,8 @@ internal object NerdStats {
+          
+         -    private suspend fun spotifySection(c: Context, local: Boolean): NerdSection {
+         +    private fun spotifySection(
+         +        c: Context,
+         +        local: Boolean,
+         +        native: app.myspoti.engine.NativeEngine.Now?,
+         +        webInfo: Pair<Int, String>?,
+         +    ): NerdSection {
+                  val rows = ArrayList<Pair<String, String>>()
+         @@ -262,3 +291,2 @@ internal object NerdStats {
+                  }
+         -        val native = if (local) null else page.nativeAudioState()
+                  val requested = when {
+         @@ -273,3 +301,3 @@ internal object NerdStats {
+                  if (!local) {
+         -            val (bitrate, mime) = native?.let { it.bitrate to it.codec } ?: page.audioInfo()
+         +            val (bitrate, mime) = native?.let { it.bitrate to it.codec } ?: webInfo ?: (0 to "")
+                      if (native != null && bitrate > 0) {
+         @@ -287,4 +315,7 @@ internal object NerdStats {
+                  }
+         -        return if (native == null) NerdSection(title, rows, c.getString(R.string.nerd_spotify_note))
+         -        else NerdSection(c.getString(R.string.nerd_native_spotify), rows, c.getString(R.string.nerd_native_note))
+         +        if (native != null) {
+         +            return NerdSection(c.getString(R.string.nerd_native_spotify), rows, c.getString(R.string.nerd_native_note))
+         +        }
+         +        val note = if (!local && NativeAudio.usingWebFallback) R.string.nerd_native_web_fallback else R.string.nerd_spotify_note
+         +        return NerdSection(title, rows, c.getString(note))
+              }
+         diff --git a/app/src/main/res/values-el/nerd_strings.xml b/app/src/main/res/values-el/nerd_strings.xml
+         index 4ee353b..7b4a272 100644
+         --- a/app/src/main/res/values-el/nerd_strings.xml
+         +++ b/app/src/main/res/values-el/nerd_strings.xml
+         @@ -63,2 +63,3 @@
+              <string name="nerd_automix_waiting">Ενεργό, καμία μίξη σε πρόγραμμα ακόμη</string>
+         +    <string name="nerd_native_web_fallback">Ο εγγενής player δεν μπόρεσε να παίξει. Το Spotify χρησιμοποιεί προσωρινά τον web player.</string>
+          </resources>
+         diff --git a/app/src/main/res/values/nerd_strings.xml b/app/src/main/res/values/nerd_strings.xml
+         index eb5d017..7ff6167 100644
+         --- a/app/src/main/res/values/nerd_strings.xml
+         +++ b/app/src/main/res/values/nerd_strings.xml
+         @@ -64,2 +64,3 @@
+              <string name="nerd_automix_waiting">On, no mix planned yet</string>
+         +    <string name="nerd_native_web_fallback">The native player could not play. Spotify is temporarily using the web player.</string>
+          </resources>
          VNERA_PATCH
 
       - name: Build Debug APK
