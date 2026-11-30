@@ -7597,6 +7597,7 @@ jobs:
 
           imm = src / "ui/immersive/pages/ImmersiveActivityScreens.kt"
           repl(imm, "import androidx.compose.material.icons.rounded.Check\n", """import androidx.compose.material.icons.rounded.Check
+          import androidx.compose.material3.Icon
           import androidx.compose.material.icons.rounded.DragHandle
           import androidx.compose.foundation.lazy.rememberLazyListState
           import com.music.spotui.ui.components.rememberLocalQueueDrag
