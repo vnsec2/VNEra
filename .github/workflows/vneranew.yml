@@ -7741,6 +7741,7 @@ jobs:
 
           classic = root / "ui/screens/LocalFilesScreen.kt"
           imm = root / "ui/immersive/pages/ImmersiveActivityScreens.kt"
+          replace(imm, "import androidx.compose.material3.Icon\n", "import androidx.compose.material3.Icon\nimport androidx.compose.ui.graphics.Color\n")
           # Wrap only the Local Files rows, keeping their tap and playlist actions.
           for path, start, stop, args in (
               (classic, "                    Row(\n", "                }\n                item { Spacer(", "t"),
