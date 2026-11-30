@@ -2758,6 +2758,7 @@ jobs:
           import com.bumptech.glide.integration.compose.ExperimentalGlideComposeApi
           import com.bumptech.glide.integration.compose.GlideImage
           import com.music.spotui.data.DataSaver
+          import com.music.spotui.data.offline.OfflineStore
           import com.music.spotui.data.preferences.isCanvasWifiOnly
           import com.music.spotui.di.Graph
           import com.music.spotui.di.SongPlayer
@@ -2765,6 +2766,8 @@ jobs:
           import com.music.spotui.ui.look.rememberReduceMotion
           import com.music.spotui.ui.navigation.PlayerSheet
           import com.music.spotui.ui.viewmodel.PlayerViewModel
+          import com.music.spotui.ui.viewmodel.confirmedTrackIdForDisplay
+          import com.music.spotui.ui.viewmodel.confirmedTrackIdFromUri
 
           @OptIn(ExperimentalGlideComposeApi::class)
           @Composable
@@ -2838,7 +2841,12 @@ jobs:
               val context = LocalContext.current
               val energy by EnergySettings.state.collectAsStateWithLifecycle()
               val uri = SongPlayer.nowPlaying.value.uri
-              val trackId = uri.takeIf { it.startsWith("spotify:track:") }?.substringAfterLast(':').orEmpty()
+              // A downloaded song is published under its local URI, with a Spotify id in the download index.
+              val trackId = if (uri.startsWith("local:")) {
+                  confirmedTrackIdForDisplay(uri, Graph.currentSongState.songId.value) { localId ->
+                      OfflineStore.byLocalId(localId)?.takeUnless { it.isEpisode }?.trackId
+                  }
+              } else confirmedTrackIdFromUri(uri)
               val allowed = lifecycleState.isAtLeast(Lifecycle.State.RESUMED) &&
                   energy.policy.allowCanvas && !DataSaver.active &&
                   !(DataSaver.metered && isCanvasWifiOnly(context))
@@ -7817,6 +7825,312 @@ jobs:
                   active = state.liked,""", """        onClick = actions.toggleLike,
                   onLongClick = openPlaylist,
                   active = state.liked,""")
+          VNERA_PYTHON
+
+      - name: Add editable Home shortcut grid
+        if: github.ref == 'refs/heads/VNERaBase1.0.10'
+        shell: bash
+        run: |
+          cat > app/src/main/java/com/music/spotui/ui/components/HomeShortcutEditor.kt <<'VNERA_KOTLIN'
+          package com.music.spotui.ui.components
+
+          import androidx.compose.foundation.layout.Arrangement
+          import androidx.compose.foundation.layout.Column
+          import androidx.compose.foundation.layout.Row
+          import androidx.compose.foundation.layout.fillMaxWidth
+          import androidx.compose.foundation.layout.heightIn
+          import androidx.compose.foundation.layout.navigationBarsPadding
+          import androidx.compose.foundation.layout.padding
+          import androidx.compose.foundation.layout.size
+          import androidx.compose.foundation.lazy.LazyColumn
+          import androidx.compose.foundation.lazy.items
+          import androidx.compose.foundation.lazy.rememberLazyListState
+          import androidx.compose.material.icons.Icons
+          import androidx.compose.material.icons.rounded.Add
+          import androidx.compose.material.icons.rounded.Close
+          import androidx.compose.material.icons.rounded.DragHandle
+          import androidx.compose.material3.Button
+          import androidx.compose.material3.ExperimentalMaterial3Api
+          import androidx.compose.material3.Icon
+          import androidx.compose.material3.IconButton
+          import androidx.compose.material3.MaterialTheme
+          import androidx.compose.material3.OutlinedTextField
+          import androidx.compose.material3.Text
+          import androidx.compose.material3.TextButton
+          import androidx.compose.runtime.Composable
+          import androidx.compose.runtime.LaunchedEffect
+          import androidx.compose.runtime.getValue
+          import androidx.compose.runtime.mutableIntStateOf
+          import androidx.compose.runtime.mutableStateOf
+          import androidx.compose.runtime.remember
+          import androidx.compose.runtime.setValue
+          import androidx.compose.ui.Alignment
+          import androidx.compose.ui.Modifier
+          import androidx.compose.ui.res.stringResource
+          import androidx.compose.ui.text.style.TextOverflow
+          import androidx.compose.ui.unit.dp
+          import app.myspoti.engine.R
+          import com.music.spotui.data.DataSaver
+          import com.music.spotui.data.api.Response
+          import com.music.spotui.data.entity.HomeItem
+          import com.music.spotui.data.entity.HomeSection
+          import com.music.spotui.data.entity.HomeSubChips
+          import com.music.spotui.data.entity.withoutDj
+          import com.music.spotui.data.entity.withoutPodcastShows
+          import com.music.spotui.data.preferences.HideDjPref
+          import com.music.spotui.data.preferences.ProfilePrefs
+          import com.music.spotui.di.Graph
+          import kotlinx.coroutines.flow.collect
+          import kotlinx.serialization.builtins.ListSerializer
+          import kotlinx.serialization.json.Json
+          import sh.calvin.reorderable.ReorderableItem
+          import sh.calvin.reorderable.rememberReorderableLazyListState
+
+          private const val MAX_SHORTCUTS = 8
+
+          internal object HomeShortcutSettings {
+              private val serializer = ListSerializer(HomeItem.serializer())
+              private val prefs get() = Graph.app.getSharedPreferences("vnera_home_shortcuts", 0)
+              private const val ENABLED = "enabled"
+              private const val TILES = "tiles"
+              private var revision by mutableIntStateOf(0)
+
+              internal class Layout(val enabled: Boolean, val tiles: List<HomeItem>?, val canEdit: Boolean) {
+                  fun visible(defaults: List<HomeItem>?): List<HomeItem>? = if (canEdit && tiles != null) {
+                      val sections = listOf(HomeSection("", tiles)).withoutPodcastShows()
+                      (if (HideDjPref.hidden) sections.withoutDj() else sections).firstOrNull()?.items.orEmpty()
+                  } else defaults
+              }
+
+              @Composable
+              fun layout(facet: String = ""): Layout {
+                  val enabledKey = ProfilePrefs.key(ENABLED)
+                  val tilesKey = ProfilePrefs.key(TILES)
+                  val version = revision
+                  val (enabled, tiles) = remember(enabledKey, tilesKey, version) {
+                      val saved = prefs.getString(tilesKey, null)
+                      prefs.getBoolean(enabledKey, false) to saved?.let {
+                          runCatching { Json.decodeFromString(serializer, it) }.getOrNull()?.take(MAX_SHORTCUTS)
+                      }
+                  }
+                  val parent = HomeSubChips.parentOf(facet) ?: facet
+                  return Layout(enabled, tiles, enabled && (parent.isEmpty() || parent.startsWith("music")))
+              }
+
+              fun setEnabled(enabled: Boolean) {
+                  prefs.edit().putBoolean(ProfilePrefs.key(ENABLED), enabled).apply()
+                  revision++
+              }
+
+              fun save(tiles: List<HomeItem>?) {
+                  val key = ProfilePrefs.key(TILES)
+                  val editor = prefs.edit()
+                  if (tiles == null) editor.remove(key)
+                  else editor.putString(key, Json.encodeToString(serializer, tiles.take(MAX_SHORTCUTS)))
+                  editor.apply()
+                  revision++
+              }
+          }
+
+          private fun HomeItem.shortcutKey(): String = when (this) {
+              is HomeItem.Album -> "album:" + id.ifBlank { "$name:$artists" }
+              is HomeItem.Artist -> "artist:" + id.ifBlank { name }
+              is HomeItem.Playlist -> "playlist:" + id.ifBlank { name }
+              is HomeItem.Show -> "show:" + uri.ifBlank { id.ifBlank { name } }
+          }
+
+          @Composable
+          internal fun HomeShortcutEditButton(
+              selected: List<HomeItem>,
+              suggestions: List<HomeItem>,
+              hasCustomLayout: Boolean,
+          ) {
+              var open by remember { mutableStateOf(false) }
+              Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp), horizontalArrangement = Arrangement.End) {
+                  TextButton(onClick = { open = true }) { Text(stringResource(R.string.vn_home_shortcuts_edit)) }
+              }
+              if (open) HomeShortcutEditSheet(selected, suggestions, hasCustomLayout) { open = false }
+          }
+
+          @OptIn(ExperimentalMaterial3Api::class)
+          @Composable
+          private fun HomeShortcutEditSheet(
+              selected: List<HomeItem>,
+              suggestions: List<HomeItem>,
+              hasCustomLayout: Boolean,
+              dismiss: () -> Unit,
+          ) {
+              var draft by remember { mutableStateOf(selected.distinctBy { it.shortcutKey() }.take(MAX_SHORTCUTS)) }
+              var query by remember { mutableStateOf("") }
+              var library by remember { mutableStateOf<List<HomeItem>>(emptyList()) }
+              LaunchedEffect(Unit) {
+                  if (DataSaver.active) return@LaunchedEffect
+                  Graph.api.getLibrary().collect { result ->
+                      if (result is Response.Success) library = result.data.filter { !it.isFolder && it.spotifyId.isNotBlank() }.map {
+                          if (it.isPlaylist) HomeItem.Playlist(it.name, it.coverUri, it.subtitle, it.spotifyId)
+                          else HomeItem.Album(it.spotifyId, it.name, it.coverUri, it.subtitle, it.artists)
+                      }
+                  }
+              }
+              val candidates = remember(draft, query, suggestions, library) {
+                  val selectedKeys = draft.mapTo(HashSet()) { it.shortcutKey() }
+                  (suggestions + library).distinctBy { it.shortcutKey() }.filter {
+                      it.shortcutKey() !in selectedKeys && matchesFind(query, it.name)
+                  }
+              }
+              val list = rememberLazyListState()
+              val reorder = rememberReorderableLazyListState(list) { from, to ->
+                  val source = draft.indexOfFirst { it.shortcutKey() == from.key }
+                  val target = draft.indexOfFirst { it.shortcutKey() == to.key }
+                  if (source >= 0 && target >= 0 && source != target) {
+                      draft = draft.toMutableList().apply { add(target, removeAt(source)) }
+                  }
+              }
+              LookSheet(onDismissRequest = dismiss, containerColor = MaterialTheme.colorScheme.surface) {
+                  Column(Modifier.fillMaxWidth().navigationBarsPadding().padding(horizontal = 20.dp)) {
+                      Text(stringResource(R.string.vn_home_shortcuts), style = MaterialTheme.typography.titleLarge)
+                      LazyColumn(state = list, modifier = Modifier.weight(1f, fill = false).heightIn(max = 460.dp)) {
+                          if (draft.isEmpty()) item("empty") {
+                              Text(stringResource(R.string.vn_home_shortcuts_empty), modifier = Modifier.padding(vertical = 12.dp))
+                          }
+                          items(draft, key = { it.shortcutKey() }) { entry ->
+                              val id = entry.shortcutKey()
+                              ReorderableItem(reorder, key = id, animateItemModifier = Modifier) {
+                                  Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                                      IconButton(onClick = { draft = draft.filterNot { it.shortcutKey() == id } }) {
+                                          Icon(Icons.Rounded.Close, stringResource(R.string.vn_home_shortcuts_remove, entry.name))
+                                      }
+                                      Text(entry.name, Modifier.weight(1f), maxLines = 2, overflow = TextOverflow.Ellipsis)
+                                      Icon(Icons.Rounded.DragHandle, stringResource(R.string.vn_home_shortcuts_move, entry.name),
+                                          modifier = Modifier.draggableHandle().size(44.dp).padding(10.dp))
+                                  }
+                              }
+                          }
+                          item("picker") {
+                              OutlinedTextField(value = query, onValueChange = { query = it }, singleLine = true,
+                                  label = { Text(stringResource(R.string.vn_home_shortcuts_find)) },
+                                  modifier = Modifier.fillMaxWidth().padding(vertical = 6.dp))
+                              if (draft.size >= MAX_SHORTCUTS) Text(stringResource(R.string.vn_home_shortcuts_full))
+                          }
+                          items(candidates, key = { "candidate:" + it.shortcutKey() }) { entry ->
+                              Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                                  Text(entry.name, Modifier.weight(1f), maxLines = 2, overflow = TextOverflow.Ellipsis)
+                                  IconButton(enabled = draft.size < MAX_SHORTCUTS, onClick = {
+                                      if (draft.size < MAX_SHORTCUTS && draft.none { it.shortcutKey() == entry.shortcutKey() }) draft = draft + entry
+                                  }) {
+                                      Icon(Icons.Rounded.Add, stringResource(R.string.vn_home_shortcuts_add, entry.name))
+                                  }
+                              }
+                          }
+                      }
+                      Row(Modifier.fillMaxWidth().padding(top = 8.dp, bottom = 12.dp), horizontalArrangement = Arrangement.SpaceBetween) {
+                          TextButton(enabled = hasCustomLayout, onClick = { HomeShortcutSettings.save(null); dismiss() }) {
+                              Text(stringResource(R.string.vn_home_shortcuts_reset))
+                          }
+                          Button(onClick = { HomeShortcutSettings.save(draft); dismiss() }) {
+                              Text(stringResource(R.string.vn_home_shortcuts_save))
+                          }
+                      }
+                  }
+              }
+          }
+          VNERA_KOTLIN
+          cat > app/src/main/res/values/vnera_home_shortcuts.xml <<'VNERA_XML'
+          <resources>
+              <string name="vn_home_shortcuts">Home shortcuts</string>
+              <string name="vn_home_shortcuts_detail">Reorder, add or remove shortcuts at the top of Home.</string>
+              <string name="vn_home_shortcuts_edit">Edit shortcuts</string>
+              <string name="vn_home_shortcuts_find">Search Home and Library</string>
+              <string name="vn_home_shortcuts_full">Up to 8 shortcuts. Remove one to add another.</string>
+              <string name="vn_home_shortcuts_empty">No shortcuts selected</string>
+              <string name="vn_home_shortcuts_remove">Remove %1$s</string>
+              <string name="vn_home_shortcuts_move">Move %1$s</string>
+              <string name="vn_home_shortcuts_add">Add %1$s</string>
+              <string name="vn_home_shortcuts_reset">Restore defaults</string>
+              <string name="vn_home_shortcuts_save">Save</string>
+          </resources>
+          VNERA_XML
+          cat > app/src/main/res/values-el/vnera_home_shortcuts.xml <<'VNERA_XML'
+          <resources>
+              <string name="vn_home_shortcuts">Συντομεύσεις Αρχικής</string>
+              <string name="vn_home_shortcuts_detail">Άλλαξε τη σειρά, πρόσθεσε ή αφαίρεσε συντομεύσεις στην κορυφή της Αρχικής.</string>
+              <string name="vn_home_shortcuts_edit">Επεξεργασία συντομεύσεων</string>
+              <string name="vn_home_shortcuts_find">Αναζήτηση στην Αρχική και τη Βιβλιοθήκη</string>
+              <string name="vn_home_shortcuts_full">Μπορείς να έχεις έως 8 συντομεύσεις. Αφαίρεσε μία για να προσθέσεις άλλη.</string>
+              <string name="vn_home_shortcuts_empty">Δεν έχεις επιλέξει συντομεύσεις</string>
+              <string name="vn_home_shortcuts_remove">Αφαίρεση %1$s</string>
+              <string name="vn_home_shortcuts_move">Μετακίνηση %1$s</string>
+              <string name="vn_home_shortcuts_add">Προσθήκη %1$s</string>
+              <string name="vn_home_shortcuts_reset">Επαναφορά προεπιλογών</string>
+              <string name="vn_home_shortcuts_save">Αποθήκευση</string>
+          </resources>
+          VNERA_XML
+          python3 <<'VNERA_PYTHON'
+          from pathlib import Path
+
+          root = Path("app/src/main/java/com/music/spotui")
+
+          def replace(relative, old, new):
+              path = root / relative
+              source = path.read_text()
+              if source.count(old) != 1:
+                  raise SystemExit(f"Expected one matching block in {relative}: {old[:120]}")
+              path.write_text(source.replace(old, new, 1))
+
+          settings = "ui/screens/VnFrameRateManager.kt"
+          marker = '    VnSectionBlock(sectionTitle = "VNERA · ΕΜΦΑΝΙΣΗ", modifier = modifier) {'
+          replace(settings, marker, """    val shortcutSettings = com.music.spotui.ui.components.HomeShortcutSettings.layout()
+          """ + marker + """
+                  VnNativeSwitchRow(
+                      title = stringResource(R.string.vn_home_shortcuts),
+                      subtitle = stringResource(R.string.vn_home_shortcuts_detail),
+                      checked = shortcutSettings.enabled,
+                      onCheckedChange = com.music.spotui.ui.components.HomeShortcutSettings::setEnabled,
+                  )
+                  VnCardDivider()
+          """.rstrip())
+
+          common = """    val shortcuts = remember(gridSection, sections, facet, likedName) { homeShortcuts(gridSection?.items, sections.isEmpty(), facet, likedName) }"""
+          for home in ("ui/screens/HomeScreen.kt", "ui/immersive/screens/ImmersiveHomeScreen.kt"):
+              replace(home, common, """    val defaultShortcuts = remember(gridSection, sections, facet, likedName) {
+                  homeShortcuts(gridSection?.items, sections.isEmpty(), facet, likedName)
+              }
+              val shortcutSettings = com.music.spotui.ui.components.HomeShortcutSettings.layout(facet)
+              val shortcuts = shortcutSettings.visible(defaultShortcuts)
+              val shortcutSuggestions = remember(sections, defaultShortcuts, shortcutSettings.canEdit) {
+                  if (shortcutSettings.canEdit) defaultShortcuts.orEmpty() + sections.flatMap { it.items } else emptyList()
+              }""")
+
+          classic = "ui/screens/HomeScreen.kt"
+          replace(classic, """        shortcuts?.let { tiles ->
+          """ , """        if (shortcutSettings.canEdit) item(key = "home:edit-shortcuts") {
+                      com.music.spotui.ui.components.HomeShortcutEditButton(shortcuts.orEmpty(), shortcutSuggestions, shortcutSettings.tiles != null)
+                  }
+                  shortcuts?.takeIf { it.isNotEmpty() }?.let { tiles ->
+          """)
+
+          immersive = "ui/immersive/screens/ImmersiveHomeScreen.kt"
+          replace(immersive, """            when {
+                          feed != null && feed.sections.isNotEmpty() -> {
+                              shortcuts?.let { tiles ->
+                                  item(key = "home:shortcuts") {
+                                      // The feed fades in over its placeholder (see immersiveFeedSkeleton).
+                                      Box(arrivingRow()) {
+                                          ShortcutGrid(navController, tiles, playingContext)
+                                      }
+                                  }
+                              }
+          """, """            if (shortcutSettings.canEdit) item(key = "home:edit-shortcuts") {
+                          com.music.spotui.ui.components.HomeShortcutEditButton(shortcuts.orEmpty(), shortcutSuggestions, shortcutSettings.tiles != null)
+                      }
+                      shortcuts?.takeIf { it.isNotEmpty() }?.let { tiles ->
+                          item(key = "home:shortcuts") {
+                              Box(arrivingRow()) { ShortcutGrid(navController, tiles, playingContext) }
+                          }
+                      }
+                      when {
+                          feed != null && feed.sections.isNotEmpty() -> {
+          """)
           VNERA_PYTHON
 
       - name: Build Debug APK
