@@ -5536,339 +5536,55 @@ jobs:
         if: github.ref == 'refs/heads/VNERaBase1.0.10'
         shell: bash
         run: |1
-         git apply <<'VNERA_SETTINGS_BACKUP'
-         --- a/app/src/main/java/com/music/spotui/ui/screens/VnSettingsBackup.kt
-         +++ b/app/src/main/java/com/music/spotui/ui/screens/VnSettingsBackup.kt
-         @@ -3,2 +3,3 @@
-          import android.content.Context
-         +import android.content.SharedPreferences
-          import android.net.Uri
-         @@ -12,3 +13,3 @@
-          import androidx.compose.runtime.Composable
-         -import androidx.compose.runtime.remember
-         +import androidx.compose.runtime.rememberCoroutineScope
-          import androidx.compose.ui.Modifier
-         @@ -21,3 +22,5 @@
-          import org.json.JSONObject
-         -import java.io.InputStreamReader
-         +import kotlinx.coroutines.Dispatchers
-         +import kotlinx.coroutines.launch
-         +import kotlinx.coroutines.withContext
-          import java.text.SimpleDateFormat
-         @@ -26,3 +29,3 @@
-          
-         -/** Portable backup of every SharedPreferences file used by the app. */
-         +/** Portable backup of app settings. */
-          @Composable
-         @@ -30,11 +33,22 @@
-              val context = LocalContext.current
-         +    val scope = rememberCoroutineScope()
-              val export = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/json")) { uri ->
-         -        if (uri != null) runCatching { writeBackup(context, uri) }
-         -            .onFailure { android.widget.Toast.makeText(context, "Settings export failed", android.widget.Toast.LENGTH_LONG).show() }
-         -            .onSuccess { android.widget.Toast.makeText(context, "Settings exported", android.widget.Toast.LENGTH_SHORT).show() }
-         +        if (uri != null) scope.launch {
-         +            runCatching {
-         +                val display = VnFpsPref.exportAllPrefsJson(context)
-         +                withContext(Dispatchers.IO) { writeBackup(context, uri, display) }
-         +            }
-         +                .onFailure { android.widget.Toast.makeText(context, "Settings export failed", android.widget.Toast.LENGTH_LONG).show() }
-         +                .onSuccess { android.widget.Toast.makeText(context, "Settings exported", android.widget.Toast.LENGTH_SHORT).show() }
-         +        }
-              }
-              val import = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
-         -        if (uri != null) runCatching { readBackup(context, uri) }
-         -            .onFailure { android.widget.Toast.makeText(context, "Invalid backup or import failed", android.widget.Toast.LENGTH_LONG).show() }
-         -            .onSuccess { android.widget.Toast.makeText(context, "Settings imported. Restart VNEra to apply all changes.", android.widget.Toast.LENGTH_LONG).show() }
-         +        if (uri != null) scope.launch {
-         +            runCatching { withContext(Dispatchers.IO) { readBackup(context, uri) } }
-         +                .onFailure { android.widget.Toast.makeText(context, "Invalid backup or import failed", android.widget.Toast.LENGTH_LONG).show() }
-         +                .onSuccess {
-         +                    VnFpsPref.reloadBackupDisplay(context)
-         +                    android.widget.Toast.makeText(context, "Settings imported. Restart VNEra to apply all changes.", android.widget.Toast.LENGTH_LONG).show()
-         +                }
-         +        }
-              }
-         @@ -45,3 +59,3 @@
-                  Text("Import / Export settings", color = AppText, fontSize = 16.sp)
-         -        Text("Save all app SharedPreferences to a JSON backup or restore them later.", color = AppMuted, fontSize = 12.sp)
-         +        Text("Save your settings and playlist order to a JSON file, or restore them later.", color = AppMuted, fontSize = 12.sp)
-                  Text("Export settings", color = AppText, fontSize = 14.sp,
-         @@ -56,6 +70,14 @@
-          
-         -private fun writeBackup(context: Context, uri: Uri) {
-         +private fun backupFile(name: String): Boolean =
-         +    name.isNotEmpty() && !name.startsWith('.') && '/' !in name && '\\' !in name &&
-         +        name != "offline_crypto" && !VnFpsPref.isJunkBackupKey(name)
-         +
-         +private fun backupKey(file: String, key: String): Boolean =
-         +    file == "track_sort" || (file == "rec_provider_prefs" && key == "queue_provider") ||
-         +        (!key.equals("LoggedIn", ignoreCase = true) && !VnFpsPref.isJunkBackupKey(key))
-         +
-         +private fun writeBackup(context: Context, uri: Uri, display: JSONObject) {
-              val dir = java.io.File(context.applicationInfo.dataDir, "shared_prefs")
-              val files = dir.listFiles { f -> f.isFile && f.name.endsWith(".xml") }.orEmpty()
-         -    val root = JSONObject().put("format", "vnera-settings").put("version", 1)
-         +    val root = JSONObject().put("format", "vnera-settings").put("version", 2)
-              val prefs = JSONObject()
-         @@ -63,5 +85,7 @@
-                  val name = file.name.removeSuffix(".xml")
-         +        if (!backupFile(name)) return@forEach
-                  val all = context.getSharedPreferences(name, Context.MODE_PRIVATE).all
-                  val values = JSONObject()
-         -        all.forEach { (key, value) ->
-         +        all.forEach settings@ { (key, value) ->
-         +            if (!backupKey(name, key)) return@settings
-                      when (value) {
-         @@ -75,6 +99,6 @@
-                  }
-         -        prefs.put(name, values)
-         +        if (values.length() > 0) prefs.put(name, values)
-              }
-         -    root.put("preferences", prefs)
-         -    context.contentResolver.openOutputStream(uri)?.bufferedWriter(Charsets.UTF_8)?.use { it.write(com.music.spotui.ui.screens.VnFpsPref.enrichBackupJson(context, root.toString())) }
-         +    root.put("preferences", prefs).put("__vnera_all_prefs__", display)
-         +    context.contentResolver.openOutputStream(uri, "wt")?.bufferedWriter(Charsets.UTF_8)?.use { it.write(root.toString()) }
-                  ?: error("Cannot open destination")
-         @@ -85,5 +109,13 @@
-                  ?: error("Cannot read backup")
-         -    val root = com.music.spotui.ui.screens.VnFpsPref.importAndParseBackupJson(context, raw)
-         -    require(root.optString("format") == "vnera-settings" && root.optInt("version") == 1) { "Unsupported backup" }
-         -    val prefs = root.getJSONObject("preferences")
-         +    applySettingsBackup(context, JSONObject(raw))
-         +}
-         +
-         +internal fun applySettingsBackup(context: Context, root: JSONObject) {
-         +    val version = root.optInt("version")
-         +    require(root.optString("format") == "vnera-settings" && version in 1..2) { "Unsupported backup" }
-         +    val prefs = if (root.has("preferences")) root.getJSONObject("preferences") else {
-         +        require(version == 1 && root.has("__vnera_all_prefs__")) { "Settings are missing" }
-         +        JSONObject()
-         +    }
-         +    val updates = linkedMapOf<String, Map<String, Any>>()
-              val names = prefs.keys()
-         @@ -91,18 +123,62 @@
-                  val name = names.next()
-         +        if (!backupFile(name)) continue
-                  val values = prefs.getJSONObject(name)
-         -        val editor = context.getSharedPreferences(name, Context.MODE_PRIVATE).edit().clear()
-                  val keys = values.keys()
-         +        val decoded = linkedMapOf<String, Any>()
-                  while (keys.hasNext()) {
-         -            val key = keys.next(); val item = values.getJSONObject(key); val value = item.get("value")
-         -            when (item.getString("type")) {
-         -                "string" -> editor.putString(key, value.toString())
-         -                "boolean" -> editor.putBoolean(key, value as Boolean)
-         -                "int" -> editor.putInt(key, (value as Number).toInt())
-         -                "long" -> editor.putLong(key, (value as Number).toLong())
-         -                "float" -> editor.putFloat(key, (value as Number).toFloat())
-         -                "stringSet" -> editor.putStringSet(key, (value as JSONArray).let { a -> (0 until a.length()).map { a.getString(it) }.toSet() })
-         +            val key = keys.next()
-         +            if (!backupKey(name, key)) continue
-         +            val item = values.getJSONObject(key)
-         +            // Older exports could prune a value while leaving its type marker.
-         +            if (version == 1 && !item.has("value")) continue
-         +            val value = item.get("value")
-         +            decoded[key] = when (item.getString("type")) {
-         +                "string" -> value as String
-         +                "boolean" -> value as Boolean
-         +                "int" -> (value as Number).toInt()
-         +                "long" -> (value as Number).toLong()
-         +                "float" -> (value as Number).toFloat()
-         +                "stringSet" -> (value as JSONArray).let { a -> (0 until a.length()).map { a.get(it) as String }.toSet() }
-         +                else -> error("Unsupported setting type")
-                      }
-                  }
-         -        check(editor.commit()) { "Could not save $name" }
-         +        if (decoded.isNotEmpty()) updates[name] = decoded
-         +    }
-         +    val display = VnFpsPref.backupDisplayValues(root)
-         +    if (display.isNotEmpty()) updates[VnFpsPref.PREFS_NAME] = display
-         +
-         +    // All values are decoded before any file is changed. Only targeted keys are overwritten.
-         +    val attempted = mutableListOf<Pair<SharedPreferences, Map<String, Any?>>>()
-         +    try {
-         +        for ((name, values) in updates) {
-         +            val settings = context.getSharedPreferences(name, Context.MODE_PRIVATE)
-         +            val before = settings.all
-         +            attempted += settings to values.keys.associateWith { before[it] }
-         +            val editor = settings.edit()
-         +            values.forEach { (key, value) -> editor.putBackupValue(key, value) }
-         +            check(editor.commit()) { "Could not save $name" }
-         +        }
-         +    } catch (failure: Exception) {
-         +        for ((settings, values) in attempted.asReversed()) {
-         +            runCatching {
-         +                val editor = settings.edit()
-         +                values.forEach { (key, value) -> editor.putBackupValue(key, value) }
-         +                check(editor.commit()) { "Could not restore previous settings" }
-         +            }.exceptionOrNull()?.let(failure::addSuppressed)
-         +        }
-         +        throw failure
-              }
-          }
-         +
-         +private fun SharedPreferences.Editor.putBackupValue(key: String, value: Any?) {
-         +    when (value) {
-         +        null -> remove(key)
-         +        is String -> putString(key, value)
-         +        is Boolean -> putBoolean(key, value)
-         +        is Int -> putInt(key, value)
-         +        is Long -> putLong(key, value)
-         +        is Float -> putFloat(key, value)
-         +        is Set<*> -> putStringSet(key, value.filterIsInstance<String>().toSet())
-         +        else -> error("Unsupported setting value")
-         +    }
-         +}
-         --- a/app/src/main/java/com/music/spotui/ui/screens/VnFrameRateManager.kt
-         +++ b/app/src/main/java/com/music/spotui/ui/screens/VnFrameRateManager.kt
-         @@ -742,37 +742,2 @@
-          
-         -    private fun pruneBackupJsonInPlace(obj: JSONObject, depth: Int = 0) {
-         -        val keys = ArrayList<String>(obj.length())
-         -        val it = obj.keys()
-         -        while (it.hasNext()) keys.add(it.next())
-         -        for (k in keys) {
-         -            if (isJunkBackupKey(k)) {
-         -                obj.remove(k)
-         -                continue
-         -            }
-         -            val v = obj.opt(k)
-         -            when {
-         -                v == null || v === JSONObject.NULL -> obj.remove(k)
-         -                v is String && v.length > 2048 -> obj.remove(k)
-         -                v is JSONArray -> {
-         -                    if (v.length() > 120 || depth >= 3) {
-         -                        obj.remove(k)
-         -                    } else {
-         -                        for (i in 0 until v.length()) {
-         -                            val el = v.opt(i)
-         -                            if (el is JSONObject) pruneBackupJsonInPlace(el, depth + 1)
-         -                        }
-         -                    }
-         -                }
-         -                v is JSONObject -> {
-         -                    if (depth >= 3) {
-         -                        obj.remove(k)
-         -                    } else {
-         -                        pruneBackupJsonInPlace(v, depth + 1)
-         -                        if (v.length() == 0) obj.remove(k)
-         -                    }
-         -                }
-         -            }
-         -        }
-         -    }
-         -
-              fun exportAllPrefsJson(c: Context): JSONObject = JSONObject().also { all ->
-         @@ -806,54 +771,44 @@
-          
-         -    fun enrichBackupJson(c: Context, jsonStr: String): String = try {
-         -        val baseObj = JSONObject(jsonStr)
-         -        pruneBackupJsonInPlace(baseObj)
-         -        baseObj.put("__vnera_all_prefs__", exportAllPrefsJson(c))
-         -        baseObj.toString()
-         -    } catch (_: Exception) { jsonStr }
-         -
-         -    fun importAndParseBackupJson(c: Context, rawText: String): JSONObject {
-         -        val root: JSONObject
-         -        try {
-         -            root = JSONObject(rawText)
-         -            val allPrefs = root.optJSONObject("__vnera_all_prefs__")
-         -            val entries = allPrefs?.optJSONObject(PREFS_NAME)
-         -            val ed = prefs(c).edit()
-         -            ed.remove(KEY_LAST_BACKUP_JSON)
-         -            ed.remove(KEY_LAST_BACKUP_EXTENSIONS)
-         -            ed.remove(KEY_RESTORED_EXTENSIONS)
-         -            if (entries != null) {
-         -                val it = entries.keys()
-         -                while (it.hasNext()) {
-         -                    val k = it.next()
-         -                    if (!isVneraBackupKeyAllowed(k)) continue
-         -                    val item = entries.optJSONObject(k) ?: continue
-         -                    when (item.optString("t")) {
-         -                        "b" -> ed.putBoolean(k, item.optBoolean("v"))
-         -                        "i" -> ed.putInt(k, item.optInt("v"))
-         -                        "l" -> ed.putLong(k, item.optLong("v"))
-         -                        "f" -> ed.putFloat(k, item.optDouble("v").toFloat())
-         -                        "s" -> ed.putString(k, item.optString("v"))
-         -                        "o" -> item.optJSONObject("v")?.let { obj ->
-         -                            val compactObj = JSONObject()
-         -                            val kIt = obj.keys()
-         -                            while (kIt.hasNext()) {
-         -                                val tk = kIt.next().trim()
-         -                                val off = obj.optInt(tk, 0).coerceIn(-15_000, 15_000)
-         -                                if (tk.isNotEmpty() && off != 0) compactObj.put(tk, off)
-         -                            }
-         -                            if (compactObj.length() > 0) ed.putString(k, compactObj.toString())
-         -                            else ed.remove(k)
-         -                        }
-         -                        "set" -> item.optJSONArray("v")?.let { arr ->
-         -                            ed.putStringSet(k, (0 until arr.length()).mapTo(LinkedHashSet()) { arr.optString(it) })
-         -                        }
-         +    fun enrichBackupJson(c: Context, jsonStr: String): String =
-         +        JSONObject(jsonStr).put("__vnera_all_prefs__", exportAllPrefsJson(c)).toString()
-         +
-         +    internal fun backupDisplayValues(root: JSONObject): Map<String, Any> = buildMap {
-         +        if (!root.has("__vnera_all_prefs__")) return@buildMap
-         +        val all = root.getJSONObject("__vnera_all_prefs__")
-         +        if (!all.has(PREFS_NAME)) return@buildMap
-         +        val entries = all.getJSONObject(PREFS_NAME)
-         +        val keys = entries.keys()
-         +        while (keys.hasNext()) {
-         +            val key = keys.next()
-         +            if (!isVneraBackupKeyAllowed(key)) continue
-         +            val item = entries.getJSONObject(key)
-         +            val value = item.get("v")
-         +            when (item.getString("t")) {
-         +                "b" -> put(key, value as Boolean)
-         +                "i" -> put(key, item.getInt("v"))
-         +                "l" -> put(key, item.getLong("v"))
-         +                "f" -> put(key, item.getDouble("v").toFloat())
-         +                "s" -> put(key, value as String)
-         +                "set" -> put(key, (value as JSONArray).let { arr ->
-         +                    (0 until arr.length()).map { arr.get(it) as String }.toSet()
-         +                })
-         +                "o" -> {
-         +                    val offsets = value as JSONObject
-         +                    val compact = JSONObject()
-         +                    val tracks = offsets.keys()
-         +                    while (tracks.hasNext()) {
-         +                        val raw = tracks.next()
-         +                        val track = raw.trim()
-         +                        val ms = offsets.optInt(raw, 0).coerceIn(-15_000, 15_000)
-         +                        if (track.isNotEmpty() && ms != 0) compact.put(track, ms)
-                              }
-         -                }
-         -            }
-         -            ed.apply()
-         -            loadFromPrefs(prefs(c))
-         -            pruneBackupJsonInPlace(root)
-         -        } catch (e: Exception) {
-         -            throw IllegalArgumentException("Backup import failed: ${e.message ?: e.javaClass.simpleName}", e)
-         -        }
-         +                    put(key, compact.toString())
-         +                }
-         +                else -> error("Unsupported VNEra setting type")
-         +            }
-         +        }
-         +    }
-         +
-         +    internal fun reloadBackupDisplay(c: Context) {
-         +        loadFromPrefs(prefs(c))
-                  c.findActivity()?.let { act ->
-         @@ -863,4 +818,9 @@
-                  }
-         -        return root
-         -    }
-         +    }
-         +
-         +    fun importAndParseBackupJson(c: Context, rawText: String): JSONObject =
-         +        JSONObject(rawText).also {
-         +            applySettingsBackup(c, it)
-         +            reloadBackupDisplay(c)
-         +        }
-          
-         VNERA_SETTINGS_BACKUP
+         base64 --decode <<'VNERA_PATCH_XZ' | xz --decompress | bash -e -o pipefail
+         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
+         AARZWg==
+         VNERA_PATCH_XZ
 
       - name: Hold the player queue button to toggle normal shuffle
         if: github.ref == 'refs/heads/VNERaBase1.0.10'
@@ -6980,6 +6696,221 @@ jobs:
          @@ -64,2 +64,3 @@
               <string name="nerd_automix_waiting">On, no mix planned yet</string>
          +    <string name="nerd_native_web_fallback">The native player could not play. Spotify is temporarily using the web player.</string>
+          </resources>
+         VNERA_PATCH
+
+      - name: Retry native Spotify in VNEra mode and show the retry timer
+        run: |1
+         git apply <<'VNERA_PATCH'
+         diff --git a/api-spotify/src/main/kotlin/app/myspoti/spotify/AccountAudio.kt b/api-spotify/src/main/kotlin/app/myspoti/spotify/AccountAudio.kt
+         index 9d88372..50e2273 100644
+         --- a/api-spotify/src/main/kotlin/app/myspoti/spotify/AccountAudio.kt
+         +++ b/api-spotify/src/main/kotlin/app/myspoti/spotify/AccountAudio.kt
+         @@ -18,2 +18,4 @@ interface AccountAudio {
+              val holdsPlayback: Boolean get() = false
+         +    /** The web player keeps the current session after a native failure until a new explicit play. */
+         +    val keepWebControls: Boolean get() = false
+              /**
+         diff --git a/api-spotify/src/main/kotlin/app/myspoti/spotify/SpotifyPlayer.kt b/api-spotify/src/main/kotlin/app/myspoti/spotify/SpotifyPlayer.kt
+         index 38be1f2..d99ce67 100644
+         --- a/api-spotify/src/main/kotlin/app/myspoti/spotify/SpotifyPlayer.kt
+         +++ b/api-spotify/src/main/kotlin/app/myspoti/spotify/SpotifyPlayer.kt
+         @@ -11,2 +11,3 @@ import app.myspoti.spotify.bridge.service
+          import app.myspoti.spotify.bridge.Bridge
+         +import kotlinx.coroutines.CancellationException
+          import kotlinx.coroutines.CoroutineScope
+         @@ -1765,5 +1766,8 @@ class SpotifyPlayer(private val bridge: Bridge, private val scope: CoroutineScop
+              /** [audio] when it plays the account's songs now: turned on, not mirrored, and not controlling a remote Connect device. */
+         -    private fun outside(uri: Uri? = if (engineHolds()) null else _state.value?.item?.uri): AccountAudio? = audio?.takeIf {
+         +    private fun outside(
+         +        uri: Uri? = if (engineHolds()) null else _state.value?.item?.uri,
+         +        newPlay: Boolean = false,
+         +    ): AccountAudio? = audio?.takeIf {
+                  it.on && !mirroring && !remoteControl && !remoteActive &&
+         -            uri?.startsWith("spotify:chapter:") != true
+         +            (newPlay || !it.keepWebControls) && uri?.startsWith("spotify:chapter:") != true
+              }
+         @@ -1772,3 +1776,3 @@ class SpotifyPlayer(private val bridge: Bridge, private val scope: CoroutineScop
+                  userPlays()
+         -        outside(trackUri ?: contextUri)?.takeUnless { contextUri.startsWith("spotify:audiobook:") }?.let { a ->
+         +        outside(trackUri ?: contextUri, newPlay = true)?.takeUnless { contextUri.startsWith("spotify:audiobook:") }?.let { a ->
+                      pausedByUser = false
+         @@ -1779,3 +1783,6 @@ class SpotifyPlayer(private val bridge: Bridge, private val scope: CoroutineScop
+                      val played = runCatching { a.play(contextUri, trackUri, index, positionMs, order, shuffle) }
+         -                .onFailure { bridge.logger?.invoke("play outside the page failed (${it.message}): the page plays") }
+         +                .onFailure {
+         +                    if (it is CancellationException) throw it
+         +                    bridge.logger?.invoke("play outside the page failed (${it.message}): the page plays")
+         +                }
+                      if (played.isSuccess) return
+         @@ -2245,3 +2252,6 @@ class SpotifyPlayer(private val bridge: Bridge, private val scope: CoroutineScop
+                      val skipped = runCatching { a.skipTo(item, ctx, order, shuffle) }
+         -                .onFailure { bridge.logger?.invoke("skipTo outside the page failed (${it.message}): the page skips") }
+         +                .onFailure {
+         +                    if (it is CancellationException) throw it
+         +                    bridge.logger?.invoke("skipTo outside the page failed (${it.message}): the page skips")
+         +                }
+                      if (skipped.isSuccess) return
+         diff --git a/app/src/main/java/com/music/spotui/di/NativeAudio.kt b/app/src/main/java/com/music/spotui/di/NativeAudio.kt
+         index 4dcf0e9..d323cbb 100644
+         --- a/app/src/main/java/com/music/spotui/di/NativeAudio.kt
+         +++ b/app/src/main/java/com/music/spotui/di/NativeAudio.kt
+         @@ -8,2 +8,3 @@ import android.content.Context
+          import android.content.Intent
+         +import android.os.SystemClock
+          import app.myspoti.engine.DrmPlayer
+         @@ -90,2 +91,8 @@ object NativeAudio : app.myspoti.spotify.AccountAudio, app.myspoti.spotify.sync.
+              fun updateVneraQueue(context: Context, value: Boolean) {
+         +        if (value != vneraQueueEnabled && usingWebFallback) {
+         +            lastFallback = lastFallback?.let { failure ->
+         +                val delay = if (value) retryDelaysMs[failure.attempts - 1] else STANDARD_RETRY_DELAY_MS
+         +                failure.copy(retryAt = failure.failedAt + delay)
+         +            }
+         +        }
+                  vneraQueueEnabled = value
+         @@ -148,6 +155,14 @@ object NativeAudio : app.myspoti.spotify.AccountAudio, app.myspoti.spotify.sync.
+          
+         -    /** Until when the engine is left aside after it could not play: the page plays meanwhile. */
+         -    @Volatile private var asideUntil = 0L
+         +    internal data class Fallback(
+         +        val failedAt: Long,
+         +        val retryAt: Long,
+         +        val attempts: Int,
+         +        val startup: Boolean,
+         +        val code: String?,
+         +    )
+         +    @Volatile private var lastFallback: Fallback? = null
+         +    internal val fallback: Fallback? get() = lastFallback.takeIf { enabled }
+          
+         -    internal val usingWebFallback: Boolean get() = enabled && System.currentTimeMillis() < asideUntil
+         +    internal val usingWebFallback: Boolean get() = (fallback?.retryAt ?: 0L) > SystemClock.elapsedRealtime()
+         +    override val keepWebControls: Boolean get() = vneraQueueEnabled && fallback != null && !holdsPlayback
+          
+         @@ -161,7 +176,16 @@ object NativeAudio : app.myspoti.spotify.AccountAudio, app.myspoti.spotify.sync.
+          
+         -    /** The engine could not play ([why]): the page is the player for [ASIDE_MS], then the engine is tried again. */
+         -    private fun setAside(why: String) {
+         -        asideUntil = System.currentTimeMillis() + ASIDE_MS
+         -        log("left aside for ${ASIDE_MS / 60_000} min, the page plays: $why")
+         -        scope.launch { runCatching { stop() } }
+         +    private val fallbackCode = Regex("""\bERROR_CODE_[A-Z0-9_]+\b""")
+         +    private const val STANDARD_RETRY_DELAY_MS = 15 * 60_000L
+         +    private val retryDelaysMs = longArrayOf(15_000L, 30_000L, 60_000L, 120_000L)
+         +
+         +    private fun setAside(why: String, startup: Boolean, failedEngine: NativeEngine? = engine, errorCode: String? = null) {
+         +        if (!enabled || failedEngine !== engine || usingWebFallback) return
+         +        val attempt = if (vneraQueueEnabled) {
+         +            ((lastFallback?.attempts ?: 0) + 1).coerceAtMost(retryDelaysMs.size)
+         +        } else 1
+         +        val wait = if (vneraQueueEnabled) retryDelaysMs[attempt - 1] else STANDARD_RETRY_DELAY_MS
+         +        val failedAt = SystemClock.elapsedRealtime()
+         +        lastFallback = Fallback(failedAt, failedAt + wait, attempt, startup, fallbackCode.find(why)?.value ?: errorCode)
+         +        log("left aside for ${wait / 1_000} s, the page plays: $why")
+         +        scope.launch { runCatching { stop(expected = failedEngine, onlyExpected = true) } }
+                  if (com.music.spotui.extensions.Extensions.hasDelegatedSpotifyMirror) {
+         @@ -171,4 +195,2 @@ object NativeAudio : app.myspoti.spotify.AccountAudio, app.myspoti.spotify.sync.
+          
+         -    private const val ASIDE_MS = 15 * 60_000L
+         -
+              /**
+         @@ -192,3 +214,3 @@ object NativeAudio : app.myspoti.spotify.AccountAudio, app.myspoti.spotify.sync.
+                  enabled = value
+         -        asideUntil = 0L
+         +        lastFallback = null
+                  context.getSharedPreferences(PREFS, 0).edit().putBoolean("on", value).apply()
+         @@ -236,3 +258,3 @@ object NativeAudio : app.myspoti.spotify.AccountAudio, app.myspoti.spotify.sync.
+                  if (on && mirrorHolds && com.music.spotui.extensions.Extensions.hasDelegatedSpotifyMirror) {
+         -            setAside("extension mirror did not start (${error.message})")
+         +            setAside("extension mirror did not start (${error.message})", startup = true, errorCode = error.javaClass.simpleName)
+                  }
+         @@ -241,2 +263,11 @@ object NativeAudio : app.myspoti.spotify.AccountAudio, app.myspoti.spotify.sync.
+          
+         +    private suspend fun readyForAccount(): NativeEngine = try {
+         +        ready()
+         +    } catch (cancelled: kotlinx.coroutines.CancellationException) {
+         +        throw cancelled
+         +    } catch (error: Exception) {
+         +        setAside("it did not start (${error.message})", startup = true, errorCode = error.javaClass.simpleName)
+         +        throw error
+         +    }
+         +
+              private val _current = kotlinx.coroutines.flow.MutableStateFlow<NativeEngine?>(null)
+         @@ -247,3 +278,3 @@ object NativeAudio : app.myspoti.spotify.AccountAudio, app.myspoti.spotify.sync.
+                  queuedSteps.set(0)
+         -        val e = runCatching { ready() }.getOrElse { setAside("it did not start (${it.message})"); throw it }
+         +        val e = readyForAccount()
+                  foreground()
+         @@ -291,3 +322,3 @@ object NativeAudio : app.myspoti.spotify.AccountAudio, app.myspoti.spotify.sync.
+                  queuedSteps.set(0)
+         -        val e = runCatching { ready() }.getOrElse { setAside("it did not start (${it.message})"); throw it }
+         +        val e = readyForAccount()
+                  foreground()
+         @@ -461,3 +492,5 @@ object NativeAudio : app.myspoti.spotify.AccountAudio, app.myspoti.spotify.sync.
+                          // The player itself failed (the licence refused, the file unreadable): the page takes over.
+         -                if (ev is EngineEvent.Failure && ev.message.startsWith("player:")) setAside(ev.message)
+         +                if (ev is EngineEvent.Failure && ev.message.startsWith("player:")) {
+         +                    setAside(ev.message, startup = false, failedEngine = e)
+         +                }
+                          // The dealer closed: no command reaches the engine any more; the next use starts it again.
+         @@ -506,3 +539,4 @@ object NativeAudio : app.myspoti.spotify.AccountAudio, app.myspoti.spotify.sync.
+          
+         -    private suspend fun stop() = lock.withLock {
+         +    private suspend fun stop(expected: NativeEngine? = null, onlyExpected: Boolean = false) = lock.withLock {
+         +        if (onlyExpected && engine !== expected) return@withLock
+                  lastVneraNext = null
+         @@ -521,2 +555,3 @@ object NativeAudio : app.myspoti.spotify.AccountAudio, app.myspoti.spotify.sync.
+                  override fun setListener(listener: (PlayerEvent) -> Unit) = inner.setListener { ev ->
+         +            if (ev is PlayerEvent.Playing && player === inner && !usingWebFallback) lastFallback = null
+                      if (ev is PlayerEvent.Playing && commandAtMs > 0) {
+         diff --git a/app/src/main/java/com/music/spotui/ui/components/StatsForNerdsSheet.kt b/app/src/main/java/com/music/spotui/ui/components/StatsForNerdsSheet.kt
+         index 5ac4179..586895a 100644
+         --- a/app/src/main/java/com/music/spotui/ui/components/StatsForNerdsSheet.kt
+         +++ b/app/src/main/java/com/music/spotui/ui/components/StatsForNerdsSheet.kt
+         @@ -5,2 +5,3 @@ import android.media.AudioDeviceInfo
+          import android.media.AudioManager
+         +import android.os.SystemClock
+          import androidx.compose.foundation.layout.Column
+         @@ -318,3 +319,14 @@ internal object NerdStats {
+                  }
+         -        val note = if (!local && NativeAudio.usingWebFallback) R.string.nerd_native_web_fallback else R.string.nerd_spotify_note
+         +        val fallback = if (!local && NativeAudio.vneraQueueEnabled) NativeAudio.fallback else null
+         +        if (fallback != null) {
+         +            val stage = c.getString(if (fallback.startup) R.string.nerd_native_startup_error else R.string.nerd_native_playback_error)
+         +            rows += c.getString(R.string.nerd_native_failure) to listOfNotNull(stage, fallback.code).joinToString(" · ")
+         +            val remaining = ((fallback.retryAt - SystemClock.elapsedRealtime() + 999L).coerceAtLeast(0L) / 1_000L).toInt()
+         +            rows += c.getString(R.string.nerd_native_retry) to if (remaining > 0) {
+         +                c.getString(R.string.nerd_native_retry_seconds, remaining)
+         +            } else c.getString(R.string.nerd_native_retry_ready)
+         +        }
+         +        val note = if (!local && (fallback != null || NativeAudio.usingWebFallback)) {
+         +            R.string.nerd_native_web_fallback
+         +        } else R.string.nerd_spotify_note
+                  return NerdSection(title, rows, c.getString(note))
+         diff --git a/app/src/main/res/values-el/nerd_strings.xml b/app/src/main/res/values-el/nerd_strings.xml
+         index 7b4a272..f151e32 100644
+         --- a/app/src/main/res/values-el/nerd_strings.xml
+         +++ b/app/src/main/res/values-el/nerd_strings.xml
+         @@ -64,2 +64,8 @@
+              <string name="nerd_native_web_fallback">Ο εγγενής player δεν μπόρεσε να παίξει. Το Spotify χρησιμοποιεί προσωρινά τον web player.</string>
+         +    <string name="nerd_native_failure">Σφάλμα εγγενούς player</string>
+         +    <string name="nerd_native_startup_error">Αποτυχία εκκίνησης</string>
+         +    <string name="nerd_native_playback_error">Αποτυχία αναπαραγωγής</string>
+         +    <string name="nerd_native_retry">Επόμενη δοκιμή εγγενούς player</string>
+         +    <string name="nerd_native_retry_seconds">Μπορείς να ξαναδοκιμάσεις σε %1$d δευτ.</string>
+         +    <string name="nerd_native_retry_ready">Επίλεξε τραγούδι για νέα δοκιμή</string>
+          </resources>
+         diff --git a/app/src/main/res/values/nerd_strings.xml b/app/src/main/res/values/nerd_strings.xml
+         index 7ff6167..6c92a69 100644
+         --- a/app/src/main/res/values/nerd_strings.xml
+         +++ b/app/src/main/res/values/nerd_strings.xml
+         @@ -65,2 +65,8 @@
+              <string name="nerd_native_web_fallback">The native player could not play. Spotify is temporarily using the web player.</string>
+         +    <string name="nerd_native_failure">Native player error</string>
+         +    <string name="nerd_native_startup_error">Startup failed</string>
+         +    <string name="nerd_native_playback_error">Playback failed</string>
+         +    <string name="nerd_native_retry">Next native retry</string>
+         +    <string name="nerd_native_retry_seconds">Song selections can retry in %1$d s</string>
+         +    <string name="nerd_native_retry_ready">Select a song to retry</string>
           </resources>
          VNERA_PATCH
 
