@@ -2131,393 +2131,14 @@ jobs:
 
       - name: Add Home backdrop and manual queue badges
         if: github.ref == 'refs/heads/VNERaBase1.0.10'
-        run: |1
-         python3 <<'VNERA_PYTHON'
-         from pathlib import Path
-         from textwrap import indent
-
-         root = Path("app/src/main/java/com/music/spotui")
-         updates = {}
-
-         def replace(file, old, new):
-             path = root / file
-             text = updates[path] if path in updates else path.read_text(encoding="utf-8")
-             if text.count(old) != 1:
-                 raise SystemExit(f"{file}: expected one occurrence of {old.splitlines()[0]}")
-             updates[path] = text.replace(old, new, 1)
-
-         replace(
-             "ui/screens/VnFrameRateManager.kt",
-             "const val HOME_APPEARANCE_AVAILABLE = false",
-             "const val HOME_APPEARANCE_AVAILABLE = true",
-         )
-         replace(
-             "ui/immersive/screens/ImmersiveHomeScreen.kt",
-             "    Box(Modifier.fillMaxSize().background(Immersive.Page)) {\n",
-             "    Box(Modifier.fillMaxSize().background(Immersive.Page)) {\n"
-             "        com.music.spotui.ui.screens.VnHomeBackdrop()\n",
-         )
-         home = "ui/screens/HomeScreen.kt"
-         home_path = root / home
-         text = home_path.read_text(encoding="utf-8")
-         start = text.index("        val feed = ")
-         end = text.index("\n    }\n}\n", start)
-         text = text[:start] + "        Box(Modifier.fillMaxSize()) {\n            VnHomeBackdrop()\n" + indent(text[start:end], "    ") + "\n        }" + text[end:]
-         updates[home_path] = text
-         replace(home, """        modifier = Modifier
-                     .fillMaxSize()
-                     .background(Color(AppBackground.toArgb()))
-             ) {
-                 // Sticky filter row:""", """        modifier = Modifier.fillMaxSize()
-             ) {
-                 // Sticky filter row:""")
-
-         queue = "ui/immersive/lyrics/ImmersiveQueuePanel.kt"
-         replace(queue, "            explicit = item.song.explicit,\n",
-             "            explicit = item.song.explicit,\n"
-             "            showManualBadge = row.queued && item.manuallyQueued && VnFpsPref.manualQueueBadge,\n")
-         replace(queue, "    handle: (@Composable () -> Unit)? = null,\n", 
-             "    handle: (@Composable () -> Unit)? = null,\n    showManualBadge: Boolean = false,\n")
-         title = """            Text(
-                         text = title,
-                         style = Immersive.Body,
-                         color = if (isCurrent) Immersive.Accent else Immersive.Text,
-                         maxLines = 1,
-                         overflow = TextOverflow.Ellipsis,
-                     )
-         """
-         replace(queue, title, """            Row(verticalAlignment = Alignment.CenterVertically) {
-                         if (showManualBadge) {
-                             Icon(
-                                 Icons.AutoMirrored.Rounded.PlaylistAdd,
-                                 contentDescription = stringResource(R.string.vn_manual_queue_badge),
-                                 tint = Immersive.Accent,
-                                 modifier = Modifier.size(15.dp),
-                             )
-                             Spacer(Modifier.width(5.dp))
-                         }
-         """ + indent(title, "    ") + """            }
-         """)
-
-         classic_queue = "ui/screens/QueueScreen.kt"
-         replace(
-             classic_queue,
-             "    val context = androidx.compose.ui.platform.LocalContext.current\n",
-             "    val context = androidx.compose.ui.platform.LocalContext.current\n"
-             "    androidx.compose.runtime.LaunchedEffect(context) { VnFpsPref.ensureInit(context) }\n",
-         )
-         replace(
-             classic_queue,
-             """                itemsIndexed(queued, key = { i, _ -> keys[i] }) { _, item ->
-                             Box(animatedRow()) {
-                                 SwipeRemove(item) { QueueRow(song = item.song, highlight = false, onClick = { SongPlayer.skipTo(item) }) }
-         """,
-             """                itemsIndexed(queued, key = { i, _ -> keys[i] }) { _, item ->
-                             Box(animatedRow()) {
-                                 SwipeRemove(item) {
-                                     QueueRow(
-                                         song = item.song,
-                                         highlight = false,
-                                         onClick = { SongPlayer.skipTo(item) },
-                                         showManualBadge = item.manuallyQueued && VnFpsPref.manualQueueBadge,
-                                     )
-                                 }
-         """,
-         )
-         replace(classic_queue, "    onDragDelta: (Float) -> Unit = {},\n",
-             "    onDragDelta: (Float) -> Unit = {},\n    showManualBadge: Boolean = false,\n")
-         classic_title = """            Text(
-                         text = song.title,
-                         color = if (highlight) Color(AppPalette.toArgb()) else AppText,
-                         fontSize = 16.sp,
-                         fontWeight = FontWeight.Medium,
-                         maxLines = 1,
-                         overflow = TextOverflow.Ellipsis,
-                     )
-         """
-         replace(classic_queue, classic_title, """            Row(verticalAlignment = Alignment.CenterVertically) {
-                         if (showManualBadge) {
-                             Icon(
-                                 Icons.AutoMirrored.Rounded.PlaylistAdd,
-                                 contentDescription = stringResource(R.string.vn_manual_queue_badge),
-                                 tint = Color(AppPalette.toArgb()),
-                                 modifier = Modifier.size(15.dp),
-                             )
-                             Spacer(Modifier.width(5.dp))
-                         }
-         """ + indent(classic_title, "    ") + """            }
-         """)
-
-         song = "di/SongPlayer.kt"
-         replace(song, "    data class QueueItem(val song: SongsModel, val uri: String, val uid: String, val provider: String)\n", """    data class QueueItem(
-                 val song: SongsModel,
-                 val uri: String,
-                 val uid: String,
-                 val provider: String,
-                 val manuallyQueued: Boolean = false,
-             )
-             private val manualSpotifyQueueItems = linkedSetOf<Pair<String, String>>()
-
-             private fun queueIdentity(item: app.myspoti.api.NowPlaying): Pair<String, String>? =
-                 item.uid?.takeIf { it.isNotBlank() }?.let { item.uri to it }
-
-         """)
-         replace(song, "        _queue.value = EngineQueue(); apiQueue = null; restoredQueuePending = false; _nowPlaying.value = NowPlaying()",
-             "        manualSpotifyQueueItems.clear()\n        _queue.value = EngineQueue(); apiQueue = null; restoredQueuePending = false; _nowPlaying.value = NowPlaying()")
-         replace(song, "        fun items(list: List<app.myspoti.api.NowPlaying>) = list",
-             "        fun items(list: List<app.myspoti.api.NowPlaying>, queued: Boolean = false) = list")
-         replace(song, '            .map { QueueItem(songOf(it), it.uri, it.uid.orEmpty(), "") }', '''            .map {
-                         val addedByUser = queued && queueIdentity(it)?.let(manualSpotifyQueueItems::contains) == true
-                         QueueItem(songOf(it), it.uri, it.uid.orEmpty(), "", manuallyQueued = addedByUser)
-                     }''')
-         replace(song, "            queued = items(q.queued),", "            queued = items(q.queued, queued = true),")
-         replace(song, """    /** "Play next": first in the queue, right after the current track. */
-         """, """    private fun queueUserSelection(uris: List<String>, next: Boolean = false) {
-                 val session = sessionGen.get()
-                 queueCommand { addUserQueueBatch(uris, next, session) }
-             }
-
-             /** Match newly reported rows by UID so another copy of the same song keeps its own origin. */
-             private suspend fun addUserQueueBatch(uris: List<String>, next: Boolean, session: Int) {
-                 if (session != sessionGen.get()) return
-                 val before = api.player.queue.value
-                 val known = before?.queued.orEmpty().mapNotNull(::queueIdentity).toHashSet()
-                 val counts = uris.groupingBy { it }.eachCount()
-                 if (next) api.player.playNext(uris) else api.player.addToQueue(uris)
-                 if (before == null) return
-                 val echo = awaitQueue { queue ->
-                     val added = queue.queued.mapNotNull(::queueIdentity).filter { it !in known }
-                         .groupingBy { it.first }.eachCount()
-                     counts.all { (uri, count) -> (added[uri] ?: 0) >= count }
-                 } ?: return
-                 if (session != sessionGen.get()) return
-                 val rows = if (next) echo.queued else echo.queued.asReversed()
-                 val remaining = counts.toMutableMap()
-                 for (row in rows) {
-                     val key = queueIdentity(row) ?: continue
-                     val count = remaining[row.uri] ?: continue
-                     if (count > 0 && key !in known) {
-                         manualSpotifyQueueItems += key
-                         remaining[row.uri] = count - 1
-                     }
-                 }
-                 while (manualSpotifyQueueItems.size > 4096) {
-                     manualSpotifyQueueItems.remove(manualSpotifyQueueItems.first())
-                 }
-                 // Apply the provenance to the current snapshot, which may have advanced while waiting.
-                 applyQueue(api.player.queue.value)
-             }
-
-             /** "Play next": first in the queue, right after the current track. */
-         """)
-         replace(song, "        command { api.player.playNext(listOf(SPOTIFY_TRACK_PREFIX + trackId)) }",
-             "        queueUserSelection(listOf(SPOTIFY_TRACK_PREFIX + trackId), next = true)")
-         replace(song, "        command { api.player.addToQueue(listOf(SPOTIFY_TRACK_PREFIX + trackId)) }",
-             "        queueUserSelection(listOf(SPOTIFY_TRACK_PREFIX + trackId))")
-         replace(song, '        command { api.player.addToQueue(listOf("spotify:$url")) }',
-             '        queueUserSelection(listOf("spotify:$url"))')
-         replace(song, "            command { if (next) api.player.playNext(uris) else api.player.addToQueue(uris) }",
-             "            queueUserSelection(uris, next)")
-         replace(song, """                queueCommand {
-                             if (!next) batches.forEach { api.player.addToQueue(it) }
-                             // Each batch goes in front of the one sent before it, so the last is sent first;
-                             // Spotify's queue is shown again between two (playNext reads its first row).
-                             else batches.asReversed().forEachIndexed { i, batch ->
-                                 val before = api.player.queue.value
-                                 api.player.playNext(batch)
-                                 if (i < batches.lastIndex) awaitQueue { it !== before }
-                             }
-                         }""", """                val session = sessionGen.get()
-                         queueCommand {
-                             // Each batch goes in front of the last with Play Next.
-                             val ordered = if (next) batches.asReversed() else batches
-                             ordered.forEach { addUserQueueBatch(it, next, session) }
-                         }""")
-         replace(song, "queuedCount: Int = 0) {\n        main.post {", 
-             "queuedCount: Int = 0, manualIndices: Set<Int> = emptySet()) {\n        main.post {")
-         replace(song, '            val items = upcoming.map { (i, t) -> QueueItem(localSong(t), "local:${t.id}", i.toString(), LOCAL) }',
-             '''            val items = upcoming.map { (i, t) ->
-                         QueueItem(localSong(t), "local:${t.id}", i.toString(), LOCAL, manuallyQueued = i in manualIndices)
-                     }''')
-
-         local = "di/LocalPlayer.kt"
-         lp = root / local
-         updates[lp] = lp.read_text(encoding="utf-8").replace(
-             "        queued.clear(); playingQueued = null; radioSongs.clear()",
-             "        manualQueueItems.clear()\n        queued.clear(); playingQueued = null; radioSongs.clear()",
-         )
-         replace(local, "    private val isQueued: (LocalTrack) -> Boolean",
-             "    private val manualQueueItems: MutableSet<LocalTrack> = java.util.Collections.newSetFromMap(java.util.IdentityHashMap())\n"
-             "    private val isQueued: (LocalTrack) -> Boolean")
-         replace(local, "        if (queued.remove(old)) queued += t\n",
-             "        if (queued.remove(old)) queued += t\n        if (manualQueueItems.remove(old)) manualQueueItems += t\n")
-         replace(local, "        queued += t\n        p.addMediaItem(at, item(t))\n",
-             "        val queuedTrack = t.copy()\n        queued += queuedTrack\n        manualQueueItems += queuedTrack\n        p.addMediaItem(at, item(queuedTrack))\n")
-         replace(local, "        tracks.add(at, t)\n", "        tracks.add(at, queuedTrack)\n")
-         replace(local, "        queued += songs\n        p.addMediaItems", "        queued += songs\n        manualQueueItems += songs\n        p.addMediaItems")
-         replace(local, "        SongPlayer.onLocalQueue(t, upcoming(), queuedCount())\n", """        val upcoming = upcoming()
-                 val manualIndices = if (manualQueueItems.isEmpty()) emptySet() else buildSet {
-                     val stillQueued = java.util.Collections.newSetFromMap(java.util.IdentityHashMap<LocalTrack, Boolean>())
-                     for ((index, track) in upcoming) {
-                         if (track in manualQueueItems) {
-                             stillQueued.add(track)
-                             if (track in queued) add(index)
-                         }
-                     }
-                     manualQueueItems.retainAll(stillQueued)
-                 }
-                 SongPlayer.onLocalQueue(t, upcoming, queuedCount(), manualIndices)
-         """)
-
-         for path, text in updates.items():
-             path.write_text(text, encoding="utf-8")
-         VNERA_PYTHON
-         cat > app/src/main/java/com/music/spotui/ui/screens/VnHomeBackdrop.kt <<'VNERA_KOTLIN'
-         package com.music.spotui.ui.screens
-
-         import androidx.compose.animation.animateColorAsState
-         import androidx.compose.animation.core.animateFloatAsState
-         import androidx.compose.animation.core.tween
-         import androidx.compose.foundation.Canvas
-         import androidx.compose.foundation.layout.Box
-         import androidx.compose.foundation.layout.fillMaxSize
-         import androidx.compose.material3.MaterialTheme
-         import androidx.compose.runtime.Composable
-         import androidx.compose.runtime.LaunchedEffect
-         import androidx.compose.runtime.collectAsState
-         import androidx.compose.runtime.getValue
-         import androidx.compose.runtime.mutableStateOf
-         import androidx.compose.runtime.remember
-         import androidx.compose.runtime.setValue
-         import androidx.compose.ui.Modifier
-         import androidx.compose.ui.geometry.Offset
-         import androidx.compose.ui.graphics.Brush
-         import androidx.compose.ui.graphics.Color
-         import androidx.compose.ui.graphics.graphicsLayer
-         import androidx.compose.ui.layout.ContentScale
-         import androidx.compose.ui.platform.LocalContext
-         import androidx.lifecycle.Lifecycle
-         import androidx.lifecycle.compose.LocalLifecycleOwner
-         import androidx.lifecycle.compose.collectAsStateWithLifecycle
-         import androidx.lifecycle.viewmodel.compose.viewModel
-         import app.myspoti.power.EnergySettings
-         import com.bumptech.glide.integration.compose.ExperimentalGlideComposeApi
-         import com.bumptech.glide.integration.compose.GlideImage
-         import com.music.spotui.data.DataSaver
-         import com.music.spotui.data.offline.OfflineStore
-         import com.music.spotui.data.preferences.isCanvasWifiOnly
-         import com.music.spotui.di.Graph
-         import com.music.spotui.di.SongPlayer
-         import com.music.spotui.ui.components.CanvasPlayer
-         import com.music.spotui.ui.look.rememberReduceMotion
-         import com.music.spotui.ui.navigation.PlayerSheet
-         import com.music.spotui.ui.viewmodel.PlayerViewModel
-         import com.music.spotui.ui.viewmodel.confirmedTrackIdForDisplay
-         import com.music.spotui.ui.viewmodel.confirmedTrackIdFromUri
-
-         @OptIn(ExperimentalGlideComposeApi::class)
-         @Composable
-         internal fun VnHomeBackdrop() {
-             val context = LocalContext.current
-             LaunchedEffect(context) { VnFpsPref.ensureInit(context) }
-
-             val useArtwork = VnFpsPref.homeBackgroundArtwork && !SongPlayer.adPlaying
-             val cover = if (useArtwork) Graph.currentSongState.coverUri.value else ""
-             val reduceMotion = rememberReduceMotion()
-             val opacity = VnFpsPref.homeBackgroundOpacity
-             val canvas = if (useArtwork && opacity > 0f && !reduceMotion && !PlayerSheet.hidesHomeCanvas) {
-                 rememberHomeCanvasUrl()
-             } else null
-             val hasMedia = cover.isNotBlank() || canvas != null
-             val target = if (hasMedia || VnFpsPref.homeCustomBackground) opacity else 0f
-             val alpha by animateFloatAsState(target, tween(if (reduceMotion) 0 else 420), label = "homeBackdropOpacity")
-             if (target == 0f && alpha == 0f) return
-
-             Box(Modifier.fillMaxSize().graphicsLayer { this.alpha = alpha }) {
-                 if (VnFpsPref.homeCustomBackground && !hasMedia) {
-                     val selected = VnFpsPref.homeBackgroundColor
-                     val color by animateColorAsState(
-                         if (selected == 0L) MaterialTheme.colorScheme.primary else Color(selected),
-                         tween(if (reduceMotion) 0 else 420),
-                         label = "homeBackdropColor",
-                     )
-                     Canvas(Modifier.fillMaxSize()) {
-                         drawRect(color.copy(alpha = 0.25f))
-                         drawRect(
-                             brush = Brush.radialGradient(
-                                 colors = listOf(color.copy(alpha = 0.9f), color.copy(alpha = 0f)),
-                                 center = Offset(size.width * 0.66f, size.height * 0.26f),
-                                 radius = size.maxDimension.coerceAtLeast(1f) * 0.84f,
-                             ),
-                         )
-                     }
-                 }
-                 if (cover.isNotBlank()) {
-                     GlideImage(
-                         model = app.myspoti.host.android.Covers.large(cover),
-                         contentDescription = null,
-                         contentScale = ContentScale.Crop,
-                         modifier = Modifier.fillMaxSize(),
-                     )
-                 }
-                 if (canvas != null) {
-                     var ready by remember(canvas) { mutableStateOf(CanvasPlayer.isReady(canvas)) }
-                     val fade by animateFloatAsState(
-                         if (ready) 1f else 0f, tween(320), label = "homeCanvasFade",
-                     )
-                     CanvasVideo(
-                         url = canvas,
-                         playing = Graph.currentSongState.playingState.value && !SongPlayer.isBuffering,
-                         onFirstFrame = { ready = true },
-                         modifier = Modifier.fillMaxSize().graphicsLayer { this.alpha = fade },
-                     )
-                 }
-                 if (hasMedia) {
-                     Canvas(Modifier.fillMaxSize()) {
-                         drawRect(Brush.verticalGradient(listOf(Color.Black.copy(alpha = 0.28f), Color.Black.copy(alpha = 0.66f))))
-                     }
-                 }
-             }
-         }
-
-         @Composable
-         private fun rememberHomeCanvasUrl(): String? {
-             val lifecycle = LocalLifecycleOwner.current.lifecycle
-             val lifecycleState by lifecycle.currentStateFlow.collectAsState()
-             val context = LocalContext.current
-             val energy by EnergySettings.state.collectAsStateWithLifecycle()
-             val uri = SongPlayer.nowPlaying.value.uri
-             // A downloaded song is published under its local URI, with a Spotify id in the download index.
-             val trackId = if (uri.startsWith("local:")) {
-                 confirmedTrackIdForDisplay(uri, Graph.currentSongState.songId.value) { localId ->
-                     OfflineStore.byLocalId(localId)?.takeUnless { it.isEpisode }?.trackId
-                 }
-             } else confirmedTrackIdFromUri(uri)
-             val allowed = lifecycleState.isAtLeast(Lifecycle.State.RESUMED) &&
-                 energy.policy.allowCanvas && !DataSaver.active &&
-                 !(DataSaver.metered && isCanvasWifiOnly(context))
-             if (!allowed || trackId.isBlank()) return null
-
-             val vm: PlayerViewModel = viewModel(key = "vnera-home-canvas")
-             val buffering = SongPlayer.isBuffering
-             LaunchedEffect(vm, trackId, buffering) {
-                 vm.loadCanvas(trackId, allowFetch = !buffering)
-             }
-             val result = vm.canvasState.value
-             val known = remember(trackId) { Graph.api.knownCanvas(trackId)?.getOrNull() }
-             return if (result.trackId == trackId) result.url else known
-         }
-         VNERA_KOTLIN
-         cat > app/src/main/res/values/vnera_manual_queue.xml <<'VNERA_XML'
-         <resources>
-             <string name="vn_manual_queue_badge">Manually added to queue</string>
-         </resources>
-         VNERA_XML
-         cat > app/src/main/res/values-el/vnera_manual_queue.xml <<'VNERA_XML'
-         <resources>
-             <string name="vn_manual_queue_badge">Χειροκίνητη προσθήκη στην ουρά</string>
-         </resources>
-         VNERA_XML
+        run: |
+          # Existing source patch, compressed for the workflow size limit.
+          base64 --decode <<'VNERA_PATCH_XZ' | xz --decompress | bash -e -o pipefail
+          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
+          VNERA_PATCH_XZ
 
       - name: Open Immersive queue sources and improve manual queue recognition
         if: github.ref == 'refs/heads/VNERaBase1.0.10'
@@ -7425,6 +7046,228 @@ jobs:
              }
          }
          VNERA_KOTLIN_TEST
+
+      - name: Keep steady volume on the existing extension audio path
+        if: github.ref == 'refs/heads/VNERaBase1.0.10'
+        shell: bash
+        run: |1
+         set -euo pipefail
+         cat > engine-android/src/main/kotlin/app/myspoti/engine/android/SteadyVolumeProcessor.kt <<'VNERA_KOTLIN'
+         package app.myspoti.engine.android
+
+         import androidx.annotation.OptIn
+         import androidx.media3.common.C
+         import androidx.media3.common.audio.AudioProcessor
+         import androidx.media3.common.audio.BaseAudioProcessor
+         import androidx.media3.common.util.UnstableApi
+         import java.nio.ByteBuffer
+         import java.nio.ByteOrder
+         import kotlin.math.abs
+         import kotlin.math.exp
+         import kotlin.math.max
+         import kotlin.math.min
+         import kotlin.math.sqrt
+
+         enum class SteadyVolumeMode(val targetRms: Float) {
+             OFF(0f), QUIET(0.050f), NORMAL(0.089f), LOUD(0.133f), BASS(0.079f),
+         }
+
+         /** Shared gain stage. Its caller owns the interleaved buffer and the playback clock. */
+         class SteadyVolumeGain {
+             private var bass = FloatArray(0)
+             private var rate = 0
+             private var lowPass = 0f
+             private var glide = 0f
+             private var peakRelease = 0f
+             private var mode = SteadyVolumeMode.OFF
+             private var measuring = false
+             private var energy = 0.0
+             private var average = 0.0
+             private var samples = 0
+             private var target = 1f
+             private var gain = 1f
+             private var ceilingGain = 1f
+
+             fun configure(sampleRate: Int, channels: Int) {
+                 rate = sampleRate
+                 bass = FloatArray(channels)
+                 lowPass = 1f - exp(-2f * Math.PI.toFloat() * 140f / rate)
+                 glide = 1f - exp(-1f / (0.9f * rate))
+                 peakRelease = 1f - exp(-1f / (0.09f * rate))
+                 clear()
+             }
+
+             private fun resetMeter() {
+                 bass.fill(0f)
+                 energy = 0.0
+                 average = 0.0
+                 samples = 0
+             }
+
+             fun clear() {
+                 resetMeter()
+                 target = 1f
+                 gain = 1f
+                 ceilingGain = 1f
+             }
+
+             fun begin(next: SteadyVolumeMode, measure: Boolean): Boolean {
+                 measuring = measure
+                 if (next != mode) {
+                     if (next == SteadyVolumeMode.OFF || mode == SteadyVolumeMode.OFF) clear()
+                     else if ((next == SteadyVolumeMode.BASS) != (mode == SteadyVolumeMode.BASS)) resetMeter()
+                     mode = next
+                     if (average > 0) setTarget()
+                 }
+                 return mode != SteadyVolumeMode.OFF
+             }
+
+             private fun setTarget() {
+                 target = (mode.targetRms / sqrt(average)).toFloat().coerceIn(0.18f, 2f)
+             }
+
+             fun process(frame: FloatArray) {
+                 val preserveBass = mode == SteadyVolumeMode.BASS
+                 for (ch in frame.indices) {
+                     val x = frame[ch]
+                     if (preserveBass) {
+                         bass[ch] += lowPass * (x - bass[ch])
+                         frame[ch] = x - bass[ch]
+                     }
+                     if (measuring) energy += frame[ch].toDouble() * frame[ch]
+                 }
+                 if (measuring && ++samples >= rate / 10) {
+                     val block = energy / (samples * frame.size)
+                     if (block > 0.00001) {
+                         average = if (average == 0.0) block else average * 0.97 + block * 0.03
+                         setTarget()
+                     }
+                     samples = 0
+                     energy = 0.0
+                 }
+                 gain += (target - gain) * glide
+                 var peak = 0f
+                 for (ch in frame.indices) {
+                     frame[ch] = frame[ch] * gain + if (preserveBass) bass[ch] else 0f
+                     peak = max(peak, abs(frame[ch]))
+                 }
+                 ceilingGain = min(ceilingGain + (1f - ceilingGain) * peakRelease, 0.89f / max(peak, 0.89f))
+                 for (ch in frame.indices) frame[ch] *= ceilingGain
+             }
+         }
+
+         @OptIn(UnstableApi::class)
+         class SteadyVolumeProcessor(private val mode: () -> SteadyVolumeMode) : BaseAudioProcessor() {
+             private val gain = SteadyVolumeGain()
+             private var frame = FloatArray(0)
+             private var floating = false
+
+             override fun onConfigure(inputAudioFormat: AudioProcessor.AudioFormat): AudioProcessor.AudioFormat {
+                 val enc = inputAudioFormat.encoding
+                 if (inputAudioFormat.sampleRate <= 0 || inputAudioFormat.channelCount <= 0 ||
+                     (enc != C.ENCODING_PCM_16BIT && enc != C.ENCODING_PCM_FLOAT)
+                 ) return AudioProcessor.AudioFormat.NOT_SET
+                 floating = enc == C.ENCODING_PCM_FLOAT
+                 frame = FloatArray(inputAudioFormat.channelCount)
+                 gain.configure(inputAudioFormat.sampleRate, frame.size)
+                 return inputAudioFormat
+             }
+
+             override fun onFlush() = gain.clear()
+
+             override fun queueInput(inputBuffer: ByteBuffer) {
+                 val out = replaceOutputBuffer(inputBuffer.remaining())
+                 if (gain.begin(mode(), true)) {
+                     val count = inputBuffer.remaining() / (frame.size * if (floating) 4 else 2)
+                     inputBuffer.order(ByteOrder.nativeOrder())
+                     repeat(count) {
+                         for (ch in frame.indices) frame[ch] = if (floating) inputBuffer.float else inputBuffer.short / 32768f
+                         gain.process(frame)
+                         for (x in frame) {
+                             if (floating) out.putFloat(x) else out.putShort((x * 32768f).toInt().toShort())
+                         }
+                     }
+                 }
+                 out.put(inputBuffer).flip()
+             }
+         }
+         VNERA_KOTLIN
+         python3 <<'PYTHON'
+         from pathlib import Path
+
+         root = Path("app/src/main/java/com/music/spotui/di")
+         def edit(path, *changes):
+             source = path.read_text()
+             for before, after in changes:
+                 assert source.count(before) == 1, (path, before)
+                 source = source.replace(before, after, 1)
+             path.write_text(source)
+
+         edit(root / "EqualizerProcessor.kt",
+             ("import androidx.media3.common.C", """import app.myspoti.engine.android.SteadyVolumeGain
+         import app.myspoti.engine.android.SteadyVolumeMode
+         import androidx.media3.common.C"""),
+             ("class EqualizerProcessor(private val source: () -> EqTuning? = { Equalizer.current }) : BaseAudioProcessor() {", """class EqualizerProcessor(
+             private val volumeMode: () -> SteadyVolumeMode = { SteadyVolumeMode.OFF },
+             private val measureVolume: () -> Boolean = { true },
+             private val source: () -> EqTuning? = { Equalizer.current },
+         ) : BaseAudioProcessor() {
+             private val steadyGain = SteadyVolumeGain()"""),
+             ("        frame = FloatArray(channels)", "        frame = FloatArray(channels)\n        steadyGain.configure(sampleRate, channels)"),
+             ("    override fun onFlush() {", "    override fun onFlush() {\n        steadyGain.clear()"),
+             ("        if (target == null && settledFlat()) {", """        val mode = volumeMode()
+                 val normalize = steadyGain.begin(mode, mode != SteadyVolumeMode.OFF && measureVolume())
+                 if (target == null && settledFlat() && !normalize) {"""),
+             ("""                var peak = 0f
+                         for (c in 0 until channels) {
+                             var s = if (float) inputBuffer.float else inputBuffer.short * (1f / 32768f)
+                             for (k in 0 until n) s = section(active[k], c, s)""", """                var peak = 0f
+                         for (c in 0 until channels) frame[c] = if (float) inputBuffer.float else inputBuffer.short * (1f / 32768f)
+                         if (normalize) steadyGain.process(frame)
+                         for (c in 0 until channels) {
+                             var s = frame[c]
+                             for (k in 0 until n) s = section(active[k], c, s)"""))
+
+         edit(root / "LocalPlayer.kt",
+             ("""            return com.music.spotui.automix.SegueSink(builder.setAudioProcessors(arrayOf(
+                         stage,
+                         app.myspoti.engine.android.SteadyVolumeProcessor(measure = { !stage.isArmed }) {
+                             com.music.spotui.ui.screens.VnFpsPref.steadyVolume.value
+                         },
+                         EqualizerProcessor(), SpatialProcessor(),
+                     )).build(), stage)""", """            val equalizer = EqualizerProcessor(
+                         volumeMode = { com.music.spotui.ui.screens.VnFpsPref.steadyVolume.value },
+                         measureVolume = { !stage.isArmed },
+                     )
+                     return com.music.spotui.automix.SegueSink(builder.setAudioProcessors(arrayOf(stage, equalizer, SpatialProcessor())).build(), stage)"""),
+             ("""            // Match the new item's output; changing volume presets never reconfigures a live sink.
+                     // A deck taking over a mix already uses PCM and keeps that route during the handover.
+                     if (!startingFade && outgoing == null && exo === p) offload(p)
+         """, ""),
+             ("        val p = player()\n        p.shuffleModeEnabled = false", """        val p = player()
+                 offload(p)
+                 p.shuffleModeEnabled = false"""))
+         edit(Path("app/src/test/java/com/music/spotui/di/EqualizerProcessorTest.kt"),
+             ("    @Test fun offIsAnExactCopy() {", """    @Test fun steadyVolumeWithoutEqPreservesFramesAndCanBeDisabled() {
+                 var mode = app.myspoti.engine.android.SteadyVolumeMode.NORMAL
+                 val processor = EqualizerProcessor(volumeMode = { mode }, source = { null })
+                 processor.configure(AudioProcessor.AudioFormat(rate, 2, C.ENCODING_PCM_16BIT))
+                 processor.flush()
+                 val input = sine(440.0, 0.5, rate)
+                 val leveled = run(processor, input)
+                 assertEquals(input.size, leveled.size)
+                 assertTrue(rms(leveled, rate) < rms(input, rate))
+                 mode = app.myspoti.engine.android.SteadyVolumeMode.OFF
+                 assertArrayEquals(input, run(processor, input))
+             }
+
+             @Test fun offIsAnExactCopy() {"""))
+
+         edit(Path("app/src/main/java/com/music/spotui/ui/screens/VnFrameRateManager.kt"),
+             ("Σε αποκωδικοποίηση από τη συσκευή, μπορεί να ενεργοποιηθεί στο επόμενο κομμάτι.",
+              "Σε αποκωδικοποίηση από το υλικό, εφαρμόζεται στην επόμενη έναρξη αναπαραγωγής."))
+
+         PYTHON
 
       - name: Build Debug APK
         run: |
