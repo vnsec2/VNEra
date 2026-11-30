@@ -3413,221 +3413,11 @@ jobs:
       - name: Retain saved Videoclip cache entries
         if: github.ref == 'refs/heads/VNERaBase1.0.10'
         run: |
-          python3 <<'VNERA_PYTHON'
-          from pathlib import Path
-
-          root = Path("app/src/main/java/com/music/spotui")
-          changes = {}
-
-          def replace(file, old, new):
-              path = root / file
-              source = changes.get(path)
-              if source is None:
-                  source = path.read_text(encoding="utf-8")
-              if source.count(old) != 1:
-                  raise SystemExit(f"{file}: expected one occurrence of {old.splitlines()[0]}")
-              changes[path] = source.replace(old, new, 1)
-
-          startup = "data/MediaCacheStartup.kt"
-          replace(startup, "import androidx.media3.datasource.cache.LeastRecentlyUsedCacheEvictor\n", "")
-          replace(startup, "LeastRecentlyUsedCacheEvictor(limit)", "PlaybackCacheEvictor(limit)")
-
-          storage = "data/AppStorage.kt"
-          replace(storage, """    @androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
-              suspend fun usage""", """    @androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
-              internal fun clipStreamBytes(cache: androidx.media3.datasource.cache.Cache): Long =
-                  cache.keys.filter { it.startsWith(com.music.spotui.video.MusicVideoController.CLIP_CACHE_PREFIX) }.sumOf { key ->
-                      cache.getCachedSpans(key).sumOf { it.length }
-                  }
-
-              @androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
-              suspend fun usage""")
-          replace(storage, """            media.keys.filter { it.startsWith(clips.CLIP_CACHE_PREFIX) }.sumOf { key ->
-                          media.getCachedSpans(key).sumOf { it.length }
-                      }
-          """, """            clipStreamBytes(media)
-          """)
-
-          controller = "video/MusicVideoController.kt"
-          replace(controller, """                androidx.media3.datasource.cache.CacheDataSource.Factory()
-                              .setCache(SongPlayer.mediaCache(app))
-                              .setCacheKeyFactory { key }
-          """, """                val cache = SongPlayer.mediaCache(app)
-                          androidx.media3.datasource.cache.CacheDataSource.Factory()
-                              .setCache(cache)
-                              .setCacheKeyFactory { key }
-                              .setCacheWriteDataSinkFactory { com.music.spotui.data.ClipCacheWriteSink(cache, key) }
-          """)
-          replace(controller, """        recentAnswer(trackId)?.let { return@synchronized it }
-                  runCatching {""", """        recentAnswer(trackId)?.let { return@synchronized it }
-                  if (!ClipPreferences.cacheEnabled) return@synchronized null
-                  runCatching {""")
-          replace(controller, """            // A file that is read stays among the recent ones when old entries are pruned.
-                      if (System.currentTimeMillis() - f.lastModified() > 86_400_000L) f.setLastModified(System.currentTimeMillis())
-          """, "")
-          replace(controller, """    private fun writeCache(trackId: String, s: State) {
-                  synchronized(cacheLock) {""", """    private fun writeCache(trackId: String, s: State) {
-                  synchronized(cacheLock) {
-                      if (!ClipPreferences.cacheEnabled) {
-                          remember(trackId, s)
-                          return
-                      }""")
-          replace(controller, """    // Disk and cache folder stay small: old answers go, and clip files a killed run left behind.
-              private const val KEEP_FILES = 300
-              private const val KEEP_MS = 60 * 86_400_000L
-          """, """    // Expire negative lookups and orphaned analysis files; keep successful matches until a cache clear.
-          """)
-          replace(controller, """            val kept = (cacheDir.listFiles() ?: return).filter { f ->
-                          val expired = !f.isFile || now - f.lastModified() > KEEP_MS || (f.name.endsWith(".json") && runCatching {
-                              JSONObject(f.readText()).let { it.optBoolean("none") && now - it.optLong("at") >= NONE_TTL_MS }
-                          }.getOrDefault(false))
-                          if (expired && f.isFile) f.delete()
-                          !expired
-                      }
-                      kept.sortedByDescending { it.lastModified() }.drop(KEEP_FILES).forEach { it.delete() }
-          """, """            cacheDir.listFiles { f -> f.isFile && f.name.endsWith(".json") }?.forEach { f ->
-                          val expiredMiss = runCatching {
-                              val answer = JSONObject(f.readText())
-                              answer.optBoolean("none") && now - answer.optLong("at") >= NONE_TTL_MS
-                          }.getOrDefault(false)
-                          if (expiredMiss) f.delete()
-                      }
-          """)
-
-          for path, source in changes.items():
-              path.write_text(source, encoding="utf-8")
-          VNERA_PYTHON
-          cat > app/src/main/java/com/music/spotui/data/PlaybackCacheEvictor.kt <<'VNERA_KOTLIN'
-          package com.music.spotui.data
-
-          import androidx.media3.common.util.UnstableApi
-          import androidx.media3.datasource.cache.Cache
-          import androidx.media3.datasource.cache.CacheEvictor
-          import androidx.media3.datasource.cache.CacheSpan
-          import com.music.spotui.video.MusicVideoController.CLIP_CACHE_PREFIX
-          import java.util.TreeSet
-
-          /** Group the cached resolutions of one clip; URL-only keys retain their full identity. */
-          internal fun clipCacheGroup(key: String): String? {
-              if (!key.startsWith(CLIP_CACHE_PREFIX)) return null
-              val identity = key.removePrefix(CLIP_CACHE_PREFIX)
-              return if ("://" in identity) key else identity.substringBefore(':')
-          }
-
-          /** Give new clips space by removing least recently used clips, keeping all spans of the current clip. */
-          @UnstableApi
-          internal class PlaybackCacheEvictor(private val limit: Long) : CacheEvictor {
-              private val ordinary = TreeSet(compareBy<CacheSpan>({ it.lastTouchTimestamp }, { it.key }, { it.position }))
-              private val clips = mutableMapOf<String, MutableSet<CacheSpan>>()
-              private var initialized = false
-
-              override fun requiresCacheSpanTouches() = true
-
-              override fun onCacheInitialized() {
-                  initialized = true
-              }
-
-              override fun onStartFile(cache: Cache, key: String, position: Long, length: Long) {
-                  trim(cache, length.coerceIn(0L, limit), clipCacheGroup(key))
-              }
-
-              override fun onSpanAdded(cache: Cache, span: CacheSpan) {
-                  add(span)
-                  trim(cache, 0L, if (initialized) clipCacheGroup(span.key) else null)
-              }
-
-              override fun onSpanRemoved(cache: Cache, span: CacheSpan) = remove(span)
-
-              override fun onSpanTouched(cache: Cache, oldSpan: CacheSpan, newSpan: CacheSpan) {
-                  remove(oldSpan)
-                  add(newSpan)
-              }
-
-              private fun add(span: CacheSpan) {
-                  val group = clipCacheGroup(span.key)
-                  if (group == null) ordinary.add(span)
-                  else clips.getOrPut(group) { mutableSetOf() }.add(span)
-              }
-
-              private fun remove(span: CacheSpan) {
-                  val group = clipCacheGroup(span.key)
-                  if (group == null) {
-                      ordinary.remove(span)
-                  } else {
-                      val entries = clips[group] ?: return
-                      entries.remove(span)
-                      if (entries.isEmpty()) clips.remove(group)
-                  }
-              }
-
-              private fun trim(cache: Cache, incomingBytes: Long, currentClip: String?) {
-                  while (cache.cacheSpace > limit - incomingBytes) {
-                      val oldestClip = if (currentClip == null) null else clips.entries
-                          .filter { it.key != currentClip }
-                          .minWithOrNull(compareBy({ it.value.maxOf(CacheSpan::lastTouchTimestamp) }, { it.key }))
-                      if (oldestClip != null) {
-                          val keys = oldestClip.value.mapTo(mutableSetOf(), CacheSpan::key)
-                          clips.remove(oldestClip.key)
-                          keys.forEach(cache::removeResource)
-                      } else {
-                          val oldestMedia = ordinary.pollFirst() ?: break
-                          cache.removeSpan(oldestMedia)
-                      }
-                  }
-              }
-          }
-          VNERA_KOTLIN
-          cat > app/src/main/java/com/music/spotui/data/ClipCacheWriteSink.kt <<'VNERA_KOTLIN'
-          package com.music.spotui.data
-
-          import androidx.media3.common.util.UnstableApi
-          import androidx.media3.datasource.DataSink
-          import androidx.media3.datasource.DataSpec
-          import androidx.media3.datasource.cache.Cache
-          import androidx.media3.datasource.cache.CacheDataSink
-
-          /** Limit the current clip's writes while allowing the evictor to free space from older clips. */
-          @UnstableApi
-          internal class ClipCacheWriteSink(
-              private val cache: Cache,
-              private val clipKey: String,
-          ) : DataSink {
-              private var sink: DataSink? = null
-              private var remaining = 0L
-
-              override fun open(dataSpec: DataSpec) {
-                  val limit = (AppStorage.mediaCacheMbOpen ?: AppStorage.mediaCacheMb) * 1024L * 1024L
-                  val group = clipCacheGroup(clipKey) ?: return
-                  val currentBytes = cache.keys.filter { clipCacheGroup(it) == group }.sumOf { key ->
-                      cache.getCachedSpans(key).sumOf { it.length }
-                  }
-                  val available = (limit - currentBytes).coerceAtLeast(0L)
-                  val requested = dataSpec.length.takeIf { it > 0 } ?: UNKNOWN_LENGTH_BUDGET
-                  remaining = minOf(requested, available)
-                  if (remaining == 0L) return
-                  sink = CacheDataSink.Factory().setCache(cache).createDataSink()
-                  sink?.open(dataSpec.subrange(0, remaining))
-              }
-
-              override fun write(buffer: ByteArray, offset: Int, length: Int) {
-                  val count = minOf(remaining, length.toLong()).toInt()
-                  if (count == 0) return
-                  sink?.write(buffer, offset, count)
-                  remaining -= count
-              }
-
-              override fun close() {
-                  val current = sink
-                  sink = null
-                  remaining = 0
-                  current?.close()
-              }
-
-              private companion object {
-                  const val UNKNOWN_LENGTH_BUDGET = 5L * 1024L * 1024L
-              }
-          }
-          VNERA_KOTLIN
+          # Existing source patch, compressed for the workflow size limit.
+          base64 --decode <<'VNERA_PATCH_XZ' | xz --decompress | bash -e -o pipefail
+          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
+          VNERA_PATCH_XZ
 
       - name: Add opt-in VNEra queue order for native playback
         shell: bash
@@ -5060,179 +4850,12 @@ jobs:
       - name: Keep AutoMix loop decks audible and in sync
         shell: bash
         run: |
-          python3 <<'VNERA_PYTHON'
-          from pathlib import Path
-
-
-          def replace_once(path, old, new):
-              source = path.read_text()
-              if source.count(old) != 1:
-                  raise SystemExit(f"Expected one matching block in {path}: {old[:100]}")
-              path.write_text(source.replace(old, new, 1))
-
-
-          app = Path("app/src/main/java/com/music/spotui")
-          local = app / "di/LocalPlayer.kt"
-          replace_once(local, """        var go = false
-                  private var incomingLevel""", """        var go = false
-                  private val useOutroLoopHandover = com.music.spotui.automix.AutoMix.outroLoopMode != 0
-                  val loopCueUs: Long? get() = if (useOutroLoopHandover) plan.segue?.gestures
-                      ?.firstOrNull { it.kind == app.myspoti.automix.segue.GestureKind.LOOP }?.atUs else null
-                  // For a loop the PCM chain plays the gesture and EQ. The two audible gains share a live clock.
-                  fun audioSegue(): app.myspoti.automix.segue.SeguePlan? = plan.segue?.let { segue ->
-                      if (loopCueUs == null) segue else segue.copy(lanes = segue.lanes.filterNot {
-                          it.target == app.myspoti.automix.segue.Target.LEVEL
-                      })
-                  }
-                  private var incomingLevel""")
-
-          replace_once(local, """                    segueGo(run, p, pos, exitMs)
-                              if (mix === run && pos >= startAt) startRunUp(run)""", """                    if (run.loopCueUs == null) segueGo(run, p, pos, exitMs)
-                              if (mix === run && pos >= startAt) startRunUp(run)""")
-          replace_once(local, """                lock(run, p, preroll = true)
-                          segueGo(run, p, pos, exitMs)
-                          if (mix !== run) return true""", """                lock(run, p, preroll = true)
-                          if (run.state != MixState.PREROLL) return true
-                          run.loopCueUs?.let { loopCueUs ->
-                              if (pos >= exitMs) startLoopHandover(run, p, pos, exitMs, loopCueUs)
-                              return true
-                          }
-                          segueGo(run, p, pos, exitMs)
-                          if (mix !== run) return true""")
-
-          marker = "    /** A prepared but silent fallback can still become a real mix when its analysis finishes. */"
-          replace_once(local, marker, """    /** Let the muted deck reach the cue before committing. A late deck can still overlap on the same players. */
-              private fun startLoopHandover(run: MixRun, a: ExoPlayer, pos: Long, exitMs: Long, loopCueUs: Long) {
-                  val b = run.deck
-                  val remainingA = (a.duration.takeIf { it > 0 } ?: pos) - pos
-                  val remainingB = (b.duration.takeIf { it > 0 } ?: Long.MAX_VALUE) - b.currentPosition
-                  val phaseMs = b.currentPosition - run.plan.targetB(pos / 1000.0) * 1000
-                  val stageA = segueStages[a]
-                  val loopLeadMs = stageA?.takeIf { it.marked && MixPreparation.placed(it.positionUs, pos) }
-                      ?.let { MixPreparation.chainLeadMs(loopCueUs, it.positionUs) }
-                  val stageB = segueStages[b]
-                  val bufferedB = b.totalBufferedDuration
-                  if (MixPreparation.loopHandoverReady(b.isPlaying, bufferedB, remainingB, phaseMs, loopLeadMs)) {
-                      val audio = requireNotNull(run.audioSegue())
-                      stageA?.arm(audio, app.myspoti.automix.segue.LaneSide.OUTGOING)
-                      run.go = true
-                      takeOver(run, a)
-                      return
-                  }
-                  if (pos - exitMs < MixPreparation.LOOP_LOCK_WAIT_MS && (loopLeadMs ?: 0L) > MixPreparation.LOOP_ARM_MIN_MS) return
-                  if (remainingA < MixPreparation.MIN_LOOP_RECOVERY_MS) {
-                      cancelMix("loop deck missed the last overlap; keeping the outgoing song")
-                      return
-                  }
-                  if (!MixPreparation.readyToTakeOver(b.isPlaying, bufferedB, remainingB, null, synced = false)) return
-
-                  val available = minOf(remainingA, remainingB) / 1000.0
-                  val fade = MixPreparation.recoveryFadeSeconds(
-                      run.initialExitA, pos / 1000.0, available, run.initialDurationBounds,
-                  ) ?: return
-                  if (fade * 1000 < MixPreparation.MIN_LOOP_RECOVERY_MS) return
-                  stageB?.disarm()
-                  run.plan = app.myspoti.automix.MixPlan(app.myspoti.automix.MixPlan.Style.FADE,
-                      pos / 1000.0, b.currentPosition / 1000.0, fade, 1.0, 0, 0.5, 0.1, 1.0, 0.0,
-                      "fade: loop deck missed beat alignment")
-                  com.music.spotui.automix.AutoMix.journal("loop beat missed; overlapping prepared deck for ${fade}s (phase ${phaseMs.toInt()} ms)")
-                  takeOver(run, a)
-              }
-
-          """ + marker)
-          replace_once(local, """        plan.segue?.let { s -> run.eq?.neutral(); segueStages[run.deck]?.arm(s, app.myspoti.automix.segue.LaneSide.INCOMING) }""", """        run.audioSegue()?.let { s -> run.eq?.neutral(); segueStages[run.deck]?.arm(s, app.myspoti.automix.segue.LaneSide.INCOMING) }""")
-          replace_once(local, """        plan.segue?.let { segueStages[deck]?.arm(it, app.myspoti.automix.segue.LaneSide.INCOMING) }""", """        run.audioSegue()?.let { segueStages[deck]?.arm(it, app.myspoti.automix.segue.LaneSide.INCOMING) }""")
-          replace_once(local, """            val x = run.progress()
-                      val tail = plan.segue?.let { app.myspoti.automix.segue.SegueDeck.tailUs(it) / (plan.length * 1e6) } ?: 0.0""", """            val outgoingProgress = run.progress()
-                      val loopHandover = run.loopCueUs != null
-                      val x = if (loopHandover) {
-                          val segue = requireNotNull(plan.segue)
-                          val incomingUs = segue.elapsedUs(app.myspoti.automix.segue.LaneSide.INCOMING, d.currentPosition * 1000)
-                          MixPreparation.loopProgress(outgoingProgress, incomingUs.toDouble() / segue.span.lengthUs)
-                      } else outgoingProgress
-                      val tail = if (loopHandover) 0.0 else
-                          plan.segue?.let { app.myspoti.automix.segue.SegueDeck.tailUs(it) / (plan.length * 1e6) } ?: 0.0""")
-          replace_once(local, """                // The lanes play in the audio chain; the players stay at full volume and hold the beat.
-                          a.volume = 1f; d.volume = 1f""", """                // Loops use one clock for both audible faders. A lagging deck cannot open a hole.
-                          val gainB = if (loopHandover) run.segueGainB(x).coerceIn(0.0, 1.0) else 1.0
-                          a.volume = if (loopHandover) kotlin.math.sqrt(1.0 - gainB * gainB).toFloat() else 1f
-                          d.volume = gainB.toFloat()""")
-
-          prep = app / "automix/MixPreparation.kt"
-          marker = "    /** Audio lost on B must not make the still-playing A fade away. */"
-          replace_once(prep, marker, """    const val LOOP_ARM_MIN_MS = 150L
-              const val LOOP_LOCK_WAIT_MS = 350L
-              const val MIN_LOOP_RECOVERY_MS = 250L
-              private const val LOOP_BUFFER_MS = 1_500L
-
-              fun loopHandoverReady(playing: Boolean, bufferedMs: Long, remainingMs: Long, phaseMs: Double, loopLeadMs: Long?): Boolean =
-                  loopLeadMs != null && loopLeadMs >= LOOP_ARM_MIN_MS &&
-                      bufferedMs >= minOf(LOOP_BUFFER_MS, remainingMs.coerceAtLeast(0)) &&
-                      readyToTakeOver(playing, bufferedMs, remainingMs, phaseMs, synced = true)
-
-              fun loopProgress(outgoing: Double, incoming: Double): Double = minOf(outgoing, incoming)
-
-          """ + marker)
-
-          test = Path("app/src/test/java/com/music/spotui/automix/MixPreparationTest.kt")
-          marker = "    @Test fun incomingStallPreservesTheSongThatStillPlays() {"
-          replace_once(test, marker, """    @Test fun loopOnlyCommitsWithBothAudioAndTimeToCaptureTheSlice() {
-                  assertFalse(MixPreparation.loopHandoverReady(false, 4_000, 100_000, 10.0, 900))
-                  assertFalse(MixPreparation.loopHandoverReady(true, 750, 100_000, 10.0, 900))
-                  assertFalse(MixPreparation.loopHandoverReady(true, 4_000, 100_000, 100.0, 900))
-                  assertFalse(MixPreparation.loopHandoverReady(true, 4_000, 100_000, 10.0, null))
-                  assertFalse(MixPreparation.loopHandoverReady(true, 4_000, 100_000, 10.0, 100))
-                  assertTrue(MixPreparation.loopHandoverReady(true, 4_000, 100_000, 10.0, 900))
-              }
-
-              @Test fun neitherSideCanPushTheLoopFadePastTheOtherDeck() {
-                  assertEquals(0.75, MixPreparation.loopProgress(1.0, 0.75), 0.0)
-                  assertEquals(0.75, MixPreparation.loopProgress(0.75, 1.0), 0.0)
-                  assertEquals(1.0, MixPreparation.loopProgress(1.0, 1.0), 0.0)
-              }
-
-          """ + marker)
-
-          replace_once(local, """        var startedAt = 0L
-                  var lastTickAt = 0L""", """        var startedAt = 0L
-                  var loopRunUpSeeked = false
-                  var lastTickAt = 0L""")
-          replace_once(local, """        run.errors.clear(); run.locked = false
-                  run.deck.play()""", """        run.errors.clear(); run.locked = false
-                  run.loopRunUpSeeked = false
-                  run.deck.play()""")
-          replace_once(local, """        if (preroll && kotlin.math.abs(e) > 400 && run.errors.size == 3) {
-                      d.seekTo((target + 120).toLong().coerceAtLeast(0L)); run.errors.clear(); return
-                  }""", """        val canReseek = run.loopCueUs == null || !run.loopRunUpSeeked && aPos < plan.exitA * 1000 - MixPreparation.LOOP_LOCK_WAIT_MS
-                  if (preroll && canReseek && kotlin.math.abs(e) > 400 && run.errors.size == 3) {
-                      run.loopRunUpSeeked = true
-                      d.seekTo((target + 120).toLong().coerceAtLeast(0L)); run.errors.clear(); return
-                  }""")
-
-          # The explicit loop has no incoming PCM work when there are no extra Mix Lab effects.
-          replace_once(local, """        run.audioSegue()?.let { s -> run.eq?.neutral(); segueStages[run.deck]?.arm(s, app.myspoti.automix.segue.LaneSide.INCOMING) }""", """        run.audioSegue()?.let { s ->
-                      run.eq?.neutral()
-                      if (run.loopCueUs == null || s.lanes.any { it.side == app.myspoti.automix.segue.LaneSide.INCOMING }) {
-                          segueStages[run.deck]?.arm(s, app.myspoti.automix.segue.LaneSide.INCOMING)
-                      }
-                  }""")
-          replace_once(local, """        run.audioSegue()?.let { segueStages[deck]?.arm(it, app.myspoti.automix.segue.LaneSide.INCOMING) }""", """        run.audioSegue()?.let { s ->
-                      if (run.loopCueUs == null || s.lanes.any { it.side == app.myspoti.automix.segue.LaneSide.INCOMING }) {
-                          segueStages[deck]?.arm(s, app.myspoti.automix.segue.LaneSide.INCOMING)
-                      }
-                  }""")
-
-          deck = Path("automix/src/main/kotlin/app/myspoti/automix/segue/SegueDeck.kt")
-          replace_once(deck, """    private val loopEdge = max(1, frames(LOOP_EDGE_US))""", """    private val loopEdge = max(1, frames(LOOP_EDGE_US))
-              private val loopOnly = loops.isNotEmpty() && plan.lanes.none { it.side == side }""")
-          replace_once(deck, """    fun process(x: FloatArray, frames: Int, sourceUs: Long) {
-                  val block = max(1, tuning.blockFrames)""", """    fun process(x: FloatArray, frames: Int, sourceUs: Long) {
-                  if (loopOnly && !hold) {
-                      if (sourceUs + frames * 1e6 / sampleRate > loops.first().atUs) loop(x, 0, frames, sourceUs.toDouble())
-                      return
-                  }
-                  val block = max(1, tuning.blockFrames)""")
-          VNERA_PYTHON
+          # Existing source patch, compressed for the workflow size limit.
+          base64 --decode <<'VNERA_PATCH_XZ' | xz --decompress | bash -e -o pipefail
+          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
+          VNERA_PATCH_XZ
 
       - name: Preserve audio when AutoMix starts
         shell: bash
@@ -7627,6 +7250,157 @@ jobs:
              "fun rememberPlaylistDrag(listState: LazyListState, uri: String, sort: TrackSort): PlaylistDrag {")
          src = src.replace("remember(listState) { PlaylistDrag(listState, haptic) }", "remember(listState, uri, sort) { PlaylistDrag(listState, haptic) }")
          p.write_text(src)
+         PY
+
+      - name: Add timed queue reorder and videoclip loading status
+        if: github.ref == 'refs/heads/VNERaBase1.0.10'
+        shell: bash
+        run: |1
+         python3 <<'PY'
+         from pathlib import Path
+
+         root = Path("app/src/main/java/com/music/spotui")
+
+         def edit(file, *changes):
+             path = root / file
+             source = path.read_text()
+             for old, new in changes:
+                 assert source.count(old) == 1, (file, old)
+                 source = source.replace(old, new, 1)
+             path.write_text(source)
+
+         edit("ui/screens/VnFrameRateManager.kt",
+             ('    private const val KEY_MANUAL_QUEUE_BADGE', '''    private const val KEY_QUEUE_HOLD_REORDER = "queue_hold_reorder"
+             private const val KEY_QUEUE_HOLD_SECONDS = "queue_hold_seconds"
+             private const val KEY_MANUAL_QUEUE_BADGE'''),
+             ("    var keepShuffleEnabled by", """    var queueHoldReorder by mutableStateOf(false); private set
+             var queueHoldSeconds by mutableIntStateOf(1); private set
+             var keepShuffleEnabled by"""),
+             ("        manualQueueBadge = sp.getBoolean", """        queueHoldReorder = sp.getBoolean(KEY_QUEUE_HOLD_REORDER, false)
+                 queueHoldSeconds = sp.getInt(KEY_QUEUE_HOLD_SECONDS, 1).coerceIn(1, 4)
+                 manualQueueBadge = sp.getBoolean"""),
+             ("    fun updateKeepShuffle", """    fun updateQueueHoldReorder(c: Context, enabled: Boolean) {
+                 queueHoldReorder = enabled
+                 prefs(c).edit().putBoolean(KEY_QUEUE_HOLD_REORDER, enabled).apply()
+             }
+
+             fun updateQueueHoldSeconds(c: Context, seconds: Int) {
+                 queueHoldSeconds = seconds.coerceIn(1, 4)
+                 prefs(c).edit().putInt(KEY_QUEUE_HOLD_SECONDS, queueHoldSeconds).apply()
+             }
+
+             fun updateKeepShuffle"""),
+             ("        KEY_MANUAL_QUEUE_BADGE,", "        KEY_QUEUE_HOLD_REORDER,\n        KEY_QUEUE_HOLD_SECONDS,\n        KEY_MANUAL_QUEUE_BADGE,"),
+             ('        VnNativeSwitchRow(\n            title = "Διατήρηση Τυχαίας Σειράς",', '''        VnCardDivider()
+                 VnNativeSwitchRow(
+                     title = "Εικονίδιο αναδιάταξης ουράς",
+                     subtitle = "Αφαιρεί το εικονίδιο αναδιάταξης για να φαίνεται καλύτερα ο τίτλος. Κράτα πατημένο το τραγούδι και σύρε το για αναδιάταξη.",
+                     checked = VnFpsPref.queueHoldReorder,
+                     onCheckedChange = { VnFpsPref.updateQueueHoldReorder(c, it) },
+                 )
+                 if (VnFpsPref.queueHoldReorder) {
+                     Column(Modifier.padding(horizontal = 16.dp, vertical = 8.dp)) {
+                         Text("Χρόνος κρατήματος", style = MaterialTheme.typography.bodyMedium)
+                         Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                             for (seconds in 1..4) FilterChip(
+                                 selected = VnFpsPref.queueHoldSeconds == seconds,
+                                 onClick = { VnFpsPref.updateQueueHoldSeconds(c, seconds) },
+                                 label = { Text("$seconds δ.") },
+                             )
+                         }
+                     }
+                 }
+                 VnCardDivider()
+                 VnNativeSwitchRow(
+                     title = "Διατήρηση Τυχαίας Σειράς",'''),
+             ("    val ready = controller.state.value as? MusicVideoController.State.Ready", """    val clipState = controller.stateFor(trackId)
+             val ready = clipState as? MusicVideoController.State.Ready"""),
+             ("    var showClip by remember(trackId)", """    val loading = allowed && (clipState is MusicVideoController.State.Searching ||
+                 (available && videoOn && controller.playbackLoading.value))
+             var dots by remember(trackId, loading) { mutableIntStateOf(1) }
+             LaunchedEffect(trackId, loading) {
+                 if (loading) while (true) {
+                     delay(1_000)
+                     dots = dots % 3 + 1
+                 }
+             }
+             val label = if (loading) "Loading" + ".".repeat(dots) else "Videoclip"
+             var showClip by remember(trackId)"""),
+             ("                VideoSurface(fitHeight = true)", """                VideoSurface(fitHeight = true)
+                         if (loading) Text(label, color = Color.White, style = MaterialTheme.typography.titleMedium)"""),
+             ("    if (!available || buffering) return", "    if (!loading && (!available || buffering)) return"),
+             ("            showClip = controller.on.value\n        },", "            showClip = controller.on.value\n        },\n        enabled = available && !loading && !buffering,"),
+             ("            Icon(\n                imageVector = Icons.Rounded.PlayArrow,\n                contentDescription = \"Άνοιγμα videoclip\",",
+              "            if (!loading) Icon(\n                imageVector = Icons.Rounded.PlayArrow,\n                contentDescription = \"Άνοιγμα videoclip\","),
+             ('                text = "Videoclip",', "                text = label,"))
+
+         edit("ui/immersive/lyrics/ImmersiveQueuePanel.kt",
+             ("import androidx.compose.runtime.Composable\n", """import androidx.compose.runtime.Composable
+         import androidx.compose.runtime.CompositionLocalProvider
+         import androidx.compose.ui.platform.LocalViewConfiguration
+         import androidx.compose.ui.platform.ViewConfiguration
+         """),
+             ("    val contextName = com.music.spotui.ui.immersive.pages.queueSourceTitle(", """    val holdReorder = VnFpsPref.queueHoldReorder
+             val holdSeconds = VnFpsPref.queueHoldSeconds
+             val configuration = LocalViewConfiguration.current
+             val holdConfiguration = remember(configuration, holdSeconds) {
+                 object : ViewConfiguration by configuration {
+                     override val longPressTimeoutMillis = holdSeconds * 1_000L
+                 }
+             }
+             val contextName = com.music.spotui.ui.immersive.pages.queueSourceTitle("""),
+             ("""                QueueEntry(row, removed, dragging, dimmed = reorder.isAnyItemDragging && !dragging,
+                             handle = Modifier.draggableHandle(onDragStarted = { onDragStarted(k) }, onDragStopped = { onDragStopped(k) }))""",
+              """                val dimmed = reorder.isAnyItemDragging && !dragging
+                         if (holdReorder) {
+                             CompositionLocalProvider(LocalViewConfiguration provides holdConfiguration) {
+                                 QueueEntry(row, removed, dragging, dimmed, rowDrag = Modifier.longPressDraggableHandle(
+                                     onDragStarted = { onDragStarted(k) }, onDragStopped = { onDragStopped(k) },
+                                 ))
+                             }
+                         } else {
+                             QueueEntry(row, removed, dragging, dimmed, handle = Modifier.draggableHandle(
+                                 onDragStarted = { onDragStarted(k) }, onDragStopped = { onDragStopped(k) },
+                             ))
+                         }"""),
+             ("dimmed: Boolean, handle: Modifier) {", "dimmed: Boolean, handle: Modifier? = null, rowDrag: Modifier = Modifier) {"),
+             ("            handle = {\n                Icon(", "            modifier = rowDrag,\n            handle = if (handle == null) null else ({\n                Icon("),
+             ("                    modifier = handle.size(40.dp).padding(8.dp),\n                )\n            },",
+              "                    modifier = handle.size(40.dp).padding(8.dp),\n                )\n            }),"))
+
+         edit("video/MusicVideoController.kt",
+             ("    val state = mutableStateOf<State>(State.Idle)", """    val state = mutableStateOf<State>(State.Idle)
+             val playbackLoading = mutableStateOf(false)
+             fun stateFor(trackId: String): State =
+                 state.value.takeIf { currentTrackId == trackId } ?: State.Idle"""),
+             ("                cbs.forEach { it() }\n            }", """                cbs.forEach { it() }
+                     } else if (on.value && (state.value as? State.Ready)?.videoUrl == url) {
+                         wantVideo = false
+                         on.value = false
+                         fullscreen.value = false
+                         stop()
+                     }"""),
+             ("                override fun onPlayerError(error:", """                override fun onPlaybackStateChanged(playbackState: Int) {
+                             if (on.value) when (playbackState) {
+                                 Player.STATE_BUFFERING -> playbackLoading.value = true
+                                 Player.STATE_READY, Player.STATE_ENDED -> playbackLoading.value = false
+                             }
+                         }
+
+                         override fun onPlayerError(error:"""),
+             ("                    errorRetryUsedFor = st.trackId\n                    preloadStream", """                    errorRetryUsedFor = st.trackId
+                             playbackLoading.value = true
+                             preloadStream"""),
+             ("        if (vs == null) { preloadStream(s.videoUrl) { if (on.value && s.trackId == currentTrackId) start(s) }; return }",
+              """        if (vs == null) {
+                     playbackLoading.value = true
+                     preloadStream(s.videoUrl) { if (on.value && s.trackId == currentTrackId) start(s) }
+                     return
+                 }"""),
+             ("        if (warmedFor != key || p.playbackState == Player.STATE_IDLE) {", """        val prepare = warmedFor != key || p.playbackState == Player.STATE_IDLE
+                 playbackLoading.value = prepare || p.playbackState == Player.STATE_BUFFERING
+                 if (prepare) {"""),
+             ("    private fun stop() {", "    private fun stop() {\n        playbackLoading.value = false"))
          PY
 
       - name: Build Debug APK
