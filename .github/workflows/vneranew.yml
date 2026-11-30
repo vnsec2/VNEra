@@ -4281,579 +4281,23 @@ jobs:
 
       - name: Queue device files with extension tracks
         shell: bash
-        run: |1
-         python3 <<'VNERA_PYTHON'
-         from pathlib import Path
-
-
-         def repl(path, old, new):
-             source = path.read_text()
-             if source.count(old) != 1:
-                 raise SystemExit(f"Expected one match in {path}: {old[:100]}")
-             path.write_text(source.replace(old, new, 1))
-
-
-         app = Path("app/src/main")
-         src = app / "java/com/music/spotui"
-         pref = src / "data/preferences/MixedFilesPref.kt"
-         assert not pref.exists()
-         pref.write_text("""package com.music.spotui.data.preferences
-
-         import androidx.compose.runtime.getValue
-         import androidx.compose.runtime.mutableStateOf
-         import androidx.compose.runtime.setValue
-         import com.music.spotui.di.Graph
-         import com.music.spotui.di.LocalPlayer
-
-         object MixedFilesPref {
-             private const val KEY = "mixed_device_files"
-             private val prefs get() = Graph.app.getSharedPreferences("myspoti_prefs", 0)
-
-             var enabled by mutableStateOf(prefs.getBoolean(KEY, false))
-                 private set
-
-             fun set(value: Boolean) {
-                 if (enabled == value) return
-                 enabled = value
-                 prefs.edit().putBoolean(KEY, value).apply()
-                 LocalPlayer.mixedFilesSettingChanged()
-             }
-         }
-         """)
-
-         settings = src / "ui/screens/VnFrameRateManager.kt"
-         marker = "        if (VnFpsPref.PLAYER_VOLUME_HOLD_MUTE_AVAILABLE) VnNativeSwitchRow("
-         repl(settings, marker, """        VnNativeSwitchRow(
-                     title = stringResource(R.string.vn_mixed_files),
-                     subtitle = stringResource(R.string.vn_mixed_files_detail),
-                     checked = com.music.spotui.data.preferences.MixedFilesPref.enabled,
-                     onCheckedChange = com.music.spotui.data.preferences.MixedFilesPref::set,
-                 )
-                 VnCardDivider()
-         """ + marker)
-
-         for locale, title, detail in (
-             ("values", "Mix local files and streaming", "Queue device files with extension tracks and fade between sources, even with AutoMix off."),
-             ("values-el", "Τοπικά αρχεία και streaming", "Βάζει τοπικά αρχεία στην ίδια ουρά με κομμάτια από extensions και σβήνει απαλά κατά την αλλαγή πηγής, ακόμα και με το AutoMix κλειστό."),
-         ):
-             path = app / "res" / locale / "vnera_mixed_files.xml"
-             assert not path.exists()
-             path.write_text(f"""<resources>
-             <string name="vn_mixed_files">{title}</string>
-             <string name="vn_mixed_files_detail">{detail}</string>
-         </resources>
-         """)
-
-         sheet = src / "ui/screens/LibraryExtras.kt"
-         marker = """                Text(stringResource(R.string.context_menu_add_to_playlist), color = AppText, fontSize = 20.sp, fontWeight = FontWeight.Bold,
-                             modifier = Modifier.padding(20.dp, 4.dp, 20.dp, 4.dp))
-                         Text(stringResource(R.string.local_add_note)"""
-         repl(sheet, marker, """                if (LocalPlayer.canQueueDeviceFiles()) {
-                             SheetRow(Icons.AutoMirrored.Filled.PlaylistAdd, stringResource(R.string.context_menu_play_next)) {
-                                 if (LocalPlayer.queueDeviceFile(track, next = true)) onDismiss()
-                             }
-                             SheetRow(Icons.AutoMirrored.Filled.PlaylistAdd, stringResource(R.string.context_menu_add_to_queue)) {
-                                 if (LocalPlayer.queueDeviceFile(track, next = false)) {
-                                     Toast.makeText(context, R.string.snackbar_added_to_queue, Toast.LENGTH_SHORT).show()
-                                     onDismiss()
-                                 }
-                             }
-                         }
-         """ + marker)
-
-         p = src / "di/LocalPlayer.kt"
-         repl(p, "import androidx.media3.common.MediaItem\n", "import androidx.media3.common.MediaItem\nimport com.music.spotui.data.preferences.MixedFilesPref\n")
-         repl(p, """        override fun onTimelineChanged(timeline: androidx.media3.common.Timeline, reason: Int) = applyRepeat(p)""", """        override fun onTimelineChanged(timeline: androidx.media3.common.Timeline, reason: Int) {
-                     applyRepeat(p)
-                     if (reason == Player.TIMELINE_CHANGE_REASON_PLAYLIST_CHANGED && MixedFilesPref.enabled && exo === p && p.isPlaying) {
-                         handler.removeCallbacks(tick)
-                         handler.post(tick)
-                     }
-                 }""")
-         repl(p, """            // Anything but the transition the fade itself makes (a skip, a tap in the queue) ends the fade.
-                     if (!startingFade) endFade()""", """            val fadeInFile = !startingFade && reason == Player.MEDIA_ITEM_TRANSITION_REASON_AUTO &&
-                         mixedFileTarget?.let { it === current() } == true && MixedFilesPref.enabled
-                     // A skip, seek or natural transition clears the outgoing fade.
-                     if (!startingFade) endFade()""")
-         repl(p, """            if (skipHidden(p, reason)) return
-                     prefetchNext(p); continueIfLast(p)""", """            if (skipHidden(p, reason)) return
-                     if (fadeInFile && exo === p) {
-                         mixedFileFadeIn = true
-                         p.volume = CrossfadeRamp.incomingGain(CrossfadeRamp.progress(p.currentPosition, MIXED_FILE_FADE_IN_MS))
-                         handler.removeCallbacks(tick)
-                         handler.post(tick)
-                     }
-                     prefetchNext(p); continueIfLast(p)""")
-         marker = "    private val tick: Runnable = object : Runnable {"
-         repl(p, marker, """    private const val MIXED_FILE_FADE_SECONDS = 1
-             private const val MIXED_FILE_FADE_IN_MS = 350L
-             private var mixedFileTarget: LocalTrack? = null
-             private var mixedFileFadeIn = false
-
-             private fun clearMixedFileFade(p: ExoPlayer?) {
-                 if (mixedFileTarget != null || mixedFileFadeIn) p?.volume = 1f
-                 mixedFileTarget = null
-                 mixedFileFadeIn = false
-             }
-
-             internal fun mixedFilesSettingChanged() {
-                 val p = exo ?: return
-                 clearMixedFileFade(p)
-                 if (active.value && p.isPlaying) {
-                     handler.removeCallbacks(tick)
-                     handler.post(tick)
-                 }
-             }
-
-             private fun isDeviceMusic(track: LocalTrack): Boolean =
-                 (track.uri.scheme == "content" || track.uri.scheme == "file") && spotifyId(track).isBlank()
-
-             /** Fade across the Media3 item boundary using one player and the next item's existing buffer. */
-             private fun mixedFileFadeTick(p: ExoPlayer): Boolean {
-                 if (!MixedFilesPref.enabled || CastPlayback.active) {
-                     clearMixedFileFade(p)
-                     return false
-                 }
-                 if (mixedFileFadeIn) {
-                     val progress = CrossfadeRamp.progress(p.currentPosition, MIXED_FILE_FADE_IN_MS)
-                     p.volume = CrossfadeRamp.incomingGain(progress)
-                     if (progress >= 1f) mixedFileFadeIn = false
-                     else {
-                         if (p.isPlaying) handler.postDelayed(tick, 30L)
-                         return true
-                     }
-                 }
-                 val a = current()
-                 val b = tracks.getOrNull(p.nextMediaItemIndex)
-                 val crossing = a != null && b != null && !a.isRadio && !b.isRadio && !a.speech && !b.speech &&
-                     !LocalRepeat.loopsSong(repeat, p.mediaItemCount) &&
-                     (isDeviceMusic(a) && spotifyId(b).isNotBlank() || isDeviceMusic(b) && spotifyId(a).isNotBlank())
-                 if (!crossing) {
-                     clearMixedFileFade(p)
-                     return false
-                 }
-                 if (!p.isPlaying) return true
-                 cancelMix("using the local-file transition", again = true)
-                 val length = p.duration
-                 val at = p.currentPosition
-                 if (CrossfadeRamp.shouldStart(MIXED_FILE_FADE_SECONDS, length, at)) {
-                     val fade = CrossfadeRamp.fadeMs(MIXED_FILE_FADE_SECONDS, length)
-                     mixedFileTarget = b
-                     p.volume = CrossfadeRamp.outgoingGain(CrossfadeRamp.progress(at - (length - fade), fade))
-                     handler.postDelayed(tick, 30L)
-                 } else {
-                     clearMixedFileFade(p)
-                     CrossfadeRamp.nextLookMs(MIXED_FILE_FADE_SECONDS, length, at, p.playbackParameters.speed)
-                         ?.let { handler.postDelayed(tick, it) }
-                 }
-                 return true
-             }
-
-         """ + marker)
-         repl(p, """            if (mix != null || (com.music.spotui.automix.AutoMix.on && !CastPlayback.active)) {""", """            if (mix?.state?.let { it >= MixState.MIXING } != true && mixedFileFadeTick(p)) return
-                     if (mix != null || (com.music.spotui.automix.AutoMix.on && !CastPlayback.active)) {""")
-         repl(p, """    private fun endFade() {
-                 handler.removeCallbacks(tick)""", """    private fun endFade() {
-                 handler.removeCallbacks(tick)
-                 clearMixedFileFade(exo)""")
-         repl(p, """    fun enqueue(t: LocalTrack, next: Boolean) {""", """    internal fun canQueueDeviceFiles(): Boolean =
-                 MixedFilesPref.enabled && active.value && !CastPlayback.active && current()?.isRadio == false && !MixedPlaylistQueue.active
-
-             internal fun queueDeviceFile(track: LocalTrack, next: Boolean): Boolean {
-                 if (!canQueueDeviceFiles()) return false
-                 enqueue(track, next)
-                 mixedFilesSettingChanged()
-                 return true
-             }
-
-             fun enqueue(t: LocalTrack, next: Boolean) {""")
-         # Avoid stealing volume from a mixed-file fade for the sleep timer, as with every other fade.
-         repl(p, """    fun setGain(gain: Float) { if (outgoing == null && mix == null) exo?.volume = gain }""", """    fun setGain(gain: Float) {
-                 if (outgoing == null && mix == null && mixedFileTarget == null && !mixedFileFadeIn) exo?.volume = gain
-             }""")
-
-         ext = src / "extensions/ExtensionAudio.kt"
-         repl(ext, "import com.music.spotui.data.local.LocalTrack\n", """import com.music.spotui.data.local.LocalFileMatch
-         import com.music.spotui.data.local.LocalFileMatch.isDeviceFile
-         import com.music.spotui.data.local.LocalFileMatch.isUnmatchedLocal
-         import com.music.spotui.data.local.LocalMusic
-         import com.music.spotui.data.local.LocalTrack
-         import com.music.spotui.data.preferences.MixedFilesPref
-         """)
-         repl(ext, """        if (picked.spotifyTrackId.isBlank() || !Extensions.hasAudioSource()) return false
-                 // Another Spotify Connect device plays: the song goes there, played by Spotify.
-                 if (com.music.spotui.di.SongPlayer.activeDevice.value != null) return false""", """        if (!Extensions.hasAudioSource()) return false
-                 // Another Spotify Connect device plays: the song goes there, played by Spotify.
-                 if (com.music.spotui.di.SongPlayer.activeDevice.value != null) return false
-                 val mixed = MixedFilesPref.enabled && songs.any { it.isDeviceFile && it.spotifyTrackId.isBlank() }
-                 if (picked.isDeviceFile && picked.spotifyTrackId.isBlank()) {
-                     if (!mixed) return false
-                     val (tracks, at) = queueWithDeviceFiles(songs, picked)
-                     if (at < 0) return false
-                     return withContext(Dispatchers.Main) {
-                         if (isLatest()) LocalPlayer.play(tracks, at, shuffle = shuffle, context = context, contextUri = contextUri, continues = true)
-                         true
-                     }
-                 }
-                 if (picked.spotifyTrackId.isBlank()) return false""")
-         repl(ext, """        val (list, at) = withContext(Dispatchers.Default) { AudioRoute.queue(songs, picked) }
-                 val tracks = withContext(Dispatchers.Default) { list.map(::localTrack) }
-                 return withContext(Dispatchers.Main) {""", """        val (tracks, at) = if (mixed) queueWithDeviceFiles(songs, picked) else withContext(Dispatchers.Default) {
-                     val (list, index) = AudioRoute.queue(songs, picked)
-                     list.map(::localTrack) to index
-                 }
-                 if (at < 0) return false
-                 return withContext(Dispatchers.Main) {""")
-         marker = "    /** The rest of the list [uri] came after it was picked: see [LocalPlayer.listGrew]. */"
-         repl(ext, marker, """    private suspend fun queueWithDeviceFiles(songs: List<SongsModel>, picked: SongsModel?): Pair<List<LocalTrack>, Int> {
-                 val files = LocalMusic.tracks(Graph.app).associateBy(LocalFileMatch::key)
-                 return withContext(Dispatchers.Default) {
-                     val selected = songs.indexOfFirst { it === picked }.takeIf { it >= 0 } ?: songs.indexOfFirst { it == picked }
-                     val tracks = ArrayList<LocalTrack>()
-                     var at = -1
-                     for ((index, song) in songs.withIndex()) {
-                         if (song.isUnmatchedLocal || (!song.playable && index != selected)) continue
-                         // A streamed row from the local player can also use a "local:" display key.
-                         val entry = files[song.url] ?: song.spotifyTrackId.takeIf { it.isNotBlank() }?.let { localTrack(song) }
-                         if (entry == null) continue
-                         if (index == selected) at = tracks.size
-                         tracks += entry
-                     }
-                     tracks to at
-                 }
-             }
-
-         """ + marker)
-         repl(ext, """        val tracks = withContext(Dispatchers.Default) {
-                     songs.filter { it.spotifyTrackId.isNotBlank() && it.playable }.distinctBy { it.spotifyTrackId }.map(::localTrack)
-                 }""", """        val tracks = if (MixedFilesPref.enabled && songs.any { it.isDeviceFile && it.spotifyTrackId.isBlank() }) queueWithDeviceFiles(songs, null).first
-                 else withContext(Dispatchers.Default) {
-                     songs.filter { it.spotifyTrackId.isNotBlank() && it.playable }.distinctBy { it.spotifyTrackId }.map(::localTrack)
-                 }""")
-         repl(ext, "import com.music.spotui.di.LocalPlayer\n", "import com.music.spotui.di.Graph\nimport com.music.spotui.di.LocalPlayer\n")
-
-         context = src / "ui/screens/ContextScreen.kt"
-         repl(context, """            if (song.isDeviceFile) {
-                         viewModelScope.launch {
-                             val files = com.music.spotui.data.local.LocalMusic.tracks(Graph.app).associateBy { key(it) }""", """            if (song.isDeviceFile) {
-                         val mixSources = !limited && com.music.spotui.data.preferences.MixedFilesPref.enabled &&
-                             com.music.spotui.extensions.Extensions.hasAudioSource() && com.music.spotui.di.MixedPlaylistQueue.isMixed(sorted)
-                         viewModelScope.launch {
-                             if (mixSources && com.music.spotui.extensions.ExtensionAudio.playList(sorted, song, p.name, state.shuffle.value, p.uri)) return@launch
-                             val files = com.music.spotui.data.local.LocalMusic.tracks(Graph.app).associateBy { key(it) }""")
-         repl(context, """            SongPlayer.playThroughExtensions(song.spotifyTrackId, song, p.name, { playOnSpotify(p, song, sort, forceOrder) }, songs = ordered, contextUri = p.uri) { isLatest, _ ->""", """            SongPlayer.playThroughExtensions(song.spotifyTrackId, song, p.name, {
-                         if (com.music.spotui.data.preferences.MixedFilesPref.enabled && com.music.spotui.di.MixedPlaylistQueue.isMixed(ordered)) {
-                             com.music.spotui.di.MixedPlaylistQueue.start(ordered, song, shuffle, p.name, p.uri)
-                         } else playOnSpotify(p, song, sort, forceOrder)
-                     }, songs = ordered, contextUri = p.uri) { isLatest, _ ->""")
-
-         repl(p, """        val have = tracks.mapTo(HashSet(), ::spotifyId)
-                 val more = songs.filter { t -> spotifyId(t).let { it.isNotBlank() && have.add(it) } }""", """        fun key(track: LocalTrack): String = spotifyId(track).ifBlank {
-                     if (MixedFilesPref.enabled && isDeviceMusic(track)) "local:${track.uri}" else ""
-                 }
-                 val have = tracks.mapTo(HashSet(), ::key)
-                 val more = songs.filter { key(it).let { id -> id.isNotBlank() && have.add(id) } }""")
-         VNERA_PYTHON
+        run: |
+          # Existing source patch, compressed for the workflow size limit.
+          base64 --decode <<'VNERA_PATCH_XZ' | xz --decompress | bash -e -o pipefail
+          /Td6WFoAAATm1rRGAgAhARwAAAAQz1jM4DtgEF9dADgeStB875BE/WWe4sgWgMNM/xLWriqxpeIs2t5Ffk6yj9CDd5jvSzg8ax5byFiDFI7CLJeKgKxb9iAtF5poT3v2ZOiLoWaWAkFIYjwffCcJ4wTt+OgavRhKqhnwi86fUkVAQLb8NupcNLS4lYXCjxtySVBaBO5jnwwoLCl4oLMdAZUs4ZhaYAbOYMoI6GtcjHGwrxkQkgcJTu5mVF/NvLYu7bL41Ek+Gg8nyilbeVAae616dMLRQ+svVoSLFPeZawizlEvMnlhDuv4sLD8VQ6odCkKthSG+3HbuMul2DZ7kPLOADR24qicYaHEAscWJy26PNUwLEfgiET6kthsOsdtmS0L5OVEKYZgfr5NQWxr+tyfrwM7/hKCr1F9XmeQRZrdH1o7fkeSI8O+qNaHeCW6JM1mwCcxSH2sJukAy+WIp0SC7BkmB8BiHzypy4grsLGIPHVrBLdUlZpvSweDw63ohmQCzPcY93f0tr9pS3/82Z7Dbml8oYcv5reU5AYjeNRX0eYxRYG3af/fweozI2JRVVMAyln9l+JK2amJS9kvCM0KTbJwo8eX4eAaFw0f+zVVdJz1rHSso2RtuXh1Wy+7b42rYGJes4htlVK6FMa4sWTVCGePIQKn2u88k2fL+KI6BuwH+hFNhulW6rvIRxcWM6SzvURUm4RZgtLovx9v1Vv98SEqM/ceftdAQ+yqaHtofngMtVKQkp3vDpbOIJenpjc1PlVT+5IqsuANEzfm9Uathb3rLtd5Nu0bI99nv/oAqZIG+EG4BKoybQDJDiluMb3mkd7cYSqcxTrqW/485MSQiKGorX8dP95gcis96zGIyA6YAw0kZD6ey5u5u5jFJOg0hTV7PU++tafuQGaimThd4XsRnJWo5BjkOVp+4yytq5se3QexRnSrFnVBtCmveZAIPo1wZ42D2WfHab+cgRbMMdjDOuhVxf38AlLGuURy4ffQcqM1FMcip+WzGfqp7EsQywTLhb9jB97T7Y8g5IO40aLXoiizquhSPVWnkYZOxKDTU38bVTujMytAORTiqB+qvGxhQlT52icT8ggzpIGzuICtARvZti55LGfQj1XgiL+zaW2YgthlxqcOpHyR+eqCFQ5YAjcQPaMq62crlb4CdzWHRYxuSgqKos+OwayKVAIJQD63B8x/PZQFUiDEb+CMwqS+v2wUXB2wHuw4Gt55CMWVfKXkb/F6+8k8M8ESK1Mb5DmIs5XYUWIwH14J5c89ZF5ZKV5LlrNUOXC9+UrD97u166rwbczHXeZPJpX71fSUuWN43PT4dCgEoRoNIiFyFJI5S9Mi+Tl2GMDHaUlqsdNl0tSHIxY7gyWnqBrKk/wLuCpjM8tFqvRRK5vzWS+baDhdCkJDEGpQzfr2Pze5ZoAWyI67Kgehwfgwpv8H7qfMhiPn49NlQBKH5fxoXcSJKe1uiF4J/zsi6pecGHa7NxKTI5/r61k2D6V9p6bRrXObbiAkWfeOaCLvZWoZF6xG5uG2sMF0QYn0yxL1LzQItB8d3mMn9udJ2ou1bH7dH4mWyEsZWlBfhW43nN2IMIB4OUz3IHx4skyjTjWWkFEDYwxG7dO+mfRhBcYcjEu7efgxhaLipJ7TE+e0GAZ7IHdZ3V4wi9cdGl2VyyCirJ7c/3/vsDhYYTwNoRaQ4HWj2hmpO251iTPO0xhCmebKp2TTrEahwzD0AG9ZIccdn+ed6Oy9Zw/+knUNd8/dc94Xyb1hdhPwxWBB2x+6doLJ9avUNZKsHRSGJo08R3sfbm120HEDGyNTbGznidCGsfzITNrLvMp+yeE4r6mZ6oLbIXu/47Wymu1zjWVCJ9JgN5rBTxs4bMgyzIfobJaS/zje0NHww6+i8E6DExC0y1YdJroF/VdayteN7OB0WCN7axVNreKFNRCNNTk+cKJ4FeCmqYDdqCcNbsrf3oM1+JqJsmgMYd7KAzxjf8glxnejckIeinj+CUSXE+UkOBYbX4wTVlqTzMpa88wtarUE3HRt0
+          XOjS2B8QrEcftGUArfU5cjp09Bcu6U5+/637dij7SDs3R5ZpQexyK/rAJ/PQG9dxYhlGfTHpWDVNtwVm0t+H+nqTfnPJw/zoPK+KQHxo0M5AWkysKgOgiq+1l6w6OB0YPEbZOkuSjdvO/O55H5mgVN2FVRkU+yMRZ3PZ6QZJnT8F2sbmyxnI9vj340BSzdDqG24CNUYDD72PveMIe2Ndt+D3vTXAp4lq/JMD4y2nZy3ZZAkAuK/Z7QipBuGduIMMGyAJEOiX6+JonZpI1Wo94E29lADAem8K96dWjMI40yhtft6bDIvcYgk1K9IYvfxXX2abMaCmHVwbyHjtvQA8CHbBy0n/cU8dppX87yx+/ljREZkpVlzPVPPvDGNb+laldjVgsy1VxaIpWoq8HsoKfL1RfzHVQsjZrSUHa5UW6B0b9BO2cJI7UNDXNJydWpUpX7ZH4z3viX7WMJk7VzSJWzn62YS6A/Kz+TWVfY3P4kUNPsQdgw/HxLyK4cDsEJV1d8mLGlKsKur+/S7A28/NFgnEv98yORlnyhfcKZhOp45WdPhIiPZ9PGhIek8i94RWJQS7nTL5E9ag4IIg6pSIKgXUF/ONnvmC4P71z979H279DDcyeeqqdNQfhmWGT+sLk17OfWaSsISyPDXSRqJ6lXSUsMwg9W2ftv5CyY4zCBMgbzVSetleXayZbbgwX4qXRWzbczYL2mAhxkhF28jjvCLQogNCVv2rq3zIQwDn78VZIoY/9AfULNSW1vQVa7U5u+ZqxN+dl7OYZsHtO84TLWrFQQq3N0w+N7PlaNLvgaHQHAgy5krCgu61FN7GkYsQbIaMtcEZ9E0NRiWVIQ/iRn9q/pdI99i1wgYh7IwdY4immiTRuXr3Dy33IEJm+1w0F6bb8AwcPLs49DhjLezS9b7yOXU3HVcC+elnyMgLhnZUIEpgqXToK4mah6+D/DUhW3DDEmcf0PsiGT/GuEU7Cu8MRGA2R54Bd3c9aXZEzeQ9sEWqTs60AMFSNda8ersonvXqOLQwzrJyGHJPoH+lTRwh9IhGKSJr7FFtsyiL+GZJXMVDLijIQ6ieISFYZFbYgA7KNOgewI/2bXagt7+TgoMX41plMG2bxO8vazXatm9fMkAIuC2earWvOHpY/LZ4SAuHX/505rWXe2DUnDgph7CcGyF63RdQASz8IheGoDtYHehzn7xf8DdR1+O2e0GN2JV4sgh/IS9H9HFcsT0qPF3ZKabTnlSGa+dNPJi26Q+ja8oJbfXLV1ObxC1PVmr0YXgsHtFjM2Ai2Gq9G8tbodvnVr0r6n8Ip2sCZg7gkOk9q6veGSUq5d9ars7p3e8MxKSO2V10bjzgAs9Hvqhrt03ZNbi/Bn5xGxkoOGOsYLj3v1Y/ztrdeXH4vZOJR/Y2B1xx9HHZhpVGcO/JX/p7OoseV1tQ3j10Mj83dh5J/qWOjK59wDnUQMOB6M7fMnV943uIsZaX6yxJZc3AtRxrvGtYqmTTVOeJ2vixIhxZ6JA+Bf8eUSvf9sqjILFNLiaunh3IA/WovZKPig9uIkSu+Y3dfHypx5Vxwctv75SYo2F8IX39zbRipFyOyRNCGei6hUbTYriyfpSWEry2/iZH9GhOjkkQPUIpFpxZ6ZKpayuiDcbj8gLd5ap74IOo7YmsIyzZnE28yKrGeE2Vb3P11I/eG1J0+5BsRfydebUGuJwZe0Ex6n/9CdoaWpjn0Pv9M8afFvVPJsZZc8xeZVf0+tUkKwzoOFRQ9hvSb3EujgtVmPhNKcHfts+tThWQ2K+Q11/q9YHg1AiE+HQUt22+AhWA+gPVnD9SAdhTczrL4aNrweZmdcQj0hzzvonpzUE6nQKEKzmtYA9Edz9EcODwS5Dwzazsl2gTyb5aQyaydPbFMXR2FKvKFRTqrm6oEviJMKAQ7JdRArjfVUAeg6mSXs+/e+B1drbDCC/4W5VZpvcBgPpRpHUSzjHybfX4PxWYGFv96Rjc2obWytRFz3IgCPEgf3WiYs8ldrxBaqMzrxN9ZJt/kwYkkf88ndoKWSKx
+          2eHLAszY4cWkqsclrWL/BmB/536f2VgGxmmRDDJoXS3uxTY3uvEz9M8slloC8MfFDMAQcwWZgzyENIS8EbXaTwtGfBeCB524LfC10Ls9CM3St2bRfpfsbcBeEnXjnYnywKlsIvYNadXPHJOKg9ygdw15ANu+z6TSiDmdNrTa9OeEFLwZ+GFCYiI0NWrqH8GSBQ7ivtiOR9sNH3s+a2io4BtwK2poMhXZLqtr+FzzpTUDIs9qtT+nzD99rOTc/clalJnBTOXVfA3jPV58rdbkLczxfkDEptMikUuU88RY0cIlRmMNXhNR+7dKnsQgilS78XTdjJFcUeuLKUQ+iP470ByZXgGHBOv1dEZCQe1CseVflK6mKL7UjP0k0WzEX0DVXXPlcGhinh/2IIbznd9BE+szMVcL729756NXjcwndx6EzM7AHXGXxr5mlV+2HCTNM5V9LjlcPpUJ5MTsb16GTLgK04u4uA0kLw+QR+bi/IUyhD8yd7v/6u/4zoBPqD9lAi+3XmhGZ0KNrdrR/CpwyV6pNmgUXthunK5bpmLnjzxBLzwyn22IkIjdCMmXVJjNrypjRwed1dRTt60d9mtsq12fAN3ejaZIoslLMIsQCPlDYo86Q+SAj6XjKo29wCSJSeFKX16Cj1HwsvNSyZg/7ufktAZJyorrI6T0cK5+An0ldDpU6Ra+8CzN7LMjYuACFRztUiXOx92rnzYwckQ4xBoEBHQ5axPdeLHbGyrM7pIDHKjheZjYxkdPSJfdb407n8+3O6HvN28oCio7zVY47Wzj9+LIW0Je8ws0LtFWYsH2fJ05HZYIVllsC0pnLFAT9vIAZI1vVKwXckp21yAVxWP/Myrev7v3e01OJSznWALh6wfwtztZZJSEhbvG3ROS1oDpBXilMTJWLAaWBKp3+Jsz6p/Z0rqfAJQ7QGRFZBWNN14myBn1abAxAMryqGQcAGueyt79dXqYktd9ALbabtpBzhGQESQJdCmuHV2MwcdZfKjZsa1oB6b30QLEfgADEGcxLUuOcgrOVdocQWm3aqczRFQ/BPczXXjFX7jFRNfxeFFzoRFDvOks7hBUrzaNbL49mDC8LEIIE/N26JGwIbGpXSd83SpyHgzl6tzjd02rdmdzBQ5eKPJ1pBRqhZzuL4zO/iajnU7ViQuVZkKyuFt64IPCa8DIgZe7guVF8E1W7AtG4aUtMgstAsFtVGt1EVPseaYcv9lyOD5vhk38vhvMgfEhYZ8s8DnZTTktsfAWrD2sEEMOS3WnJSXFdgYjCjrnO7s+UDWh4/OSFHy7/1RhFrJ14CNVHaxfqTaJfZVCaTUw5XH8cwZCLBBX5JEG9A6ZMoieu8jaLhdNapMAmkVUhFyB3iMNyadDwFA8IwMtlbqfcHsFwywxh+osOlHHqF+2A78oTwdoFBlqbVJf7Nye67cUWypfMaLEoGgGYFOh0RFXrQ/vUXdobayyyXdwZTPygHjLf3nfAviMnY40inGBSQtazTP9VAKbghDEheTf98CngdEvLCM3aesAAAAAkt9p6NhbwMIAAfsg4XYAALwgfkOxxGf7AgAAAAAEWVo=
+          VNERA_PATCH_XZ
 
       - name: Reorder mixed queue and skip across sources
         shell: bash
-        run: |1
-         python3 <<'VNERA_PYTHON'
-         from pathlib import Path
-
-
-         def repl(path, old, new):
-             text = path.read_text()
-             if text.count(old) != 1:
-                 raise SystemExit(f"Expected one match in {path}: {old[:100]}")
-             path.write_text(text.replace(old, new, 1))
-
-
-         src = Path("app/src/main/java/com/music/spotui")
-         local = src / "di/LocalPlayer.kt"
-         repl(local, """    private val tracks = mutableListOf<LocalTrack>()""", """    private val tracks = mutableListOf<LocalTrack>()
-             private val queueRowIds = java.util.IdentityHashMap<LocalTrack, String>()
-             private var nextQueueRowId = 0L
-
-             internal fun queueRowId(track: LocalTrack): String =
-                 queueRowIds.getOrPut(track) { "local-row:${++nextQueueRowId}" }
-
-             internal fun queueIndex(rowId: String): Int? {
-                 val currentIndex = exo?.currentMediaItemIndex ?: return null
-                 return (currentIndex + 1 until tracks.size).firstOrNull { queueRowIds[tracks[it]] == rowId }
-             }""")
-         repl(local, """        tracks.clear(); tracks.addAll(all); unshuffled = null""", """        queueRowIds.clear()
-                 tracks.clear(); tracks.addAll(all); unshuffled = null""")
-         repl(local, """        tracks.clear(); unshuffled = null""", """        queueRowIds.clear()
-                 tracks.clear(); unshuffled = null""")
-         repl(local, """        val crossing = a != null && b != null && !a.isRadio && !b.isRadio && !a.speech && !b.speech &&
-                     !LocalRepeat.loopsSong(repeat, p.mediaItemCount) &&
-                     (isDeviceMusic(a) && spotifyId(b).isNotBlank() || isDeviceMusic(b) && spotifyId(a).isNotBlank())""", """        val crossing = isMixedFilePair(a, b) && !LocalRepeat.loopsSong(repeat, p.mediaItemCount)""")
-         marker = "    /** Fade across the Media3 item boundary using one player and the next item's existing buffer. */"
-         repl(local, marker, """    private fun isMixedFilePair(a: LocalTrack?, b: LocalTrack?): Boolean =
-                 a != null && b != null && !a.isRadio && !b.isRadio && !a.speech && !b.speech &&
-                     (isDeviceMusic(a) && spotifyId(b).isNotBlank() || isDeviceMusic(b) && spotifyId(a).isNotBlank())
-
-             private fun mixedFileNextIndex(p: ExoPlayer): Int? {
-                 if (!MixedFilesPref.enabled || !active.value || CastPlayback.active || outgoing != null || MixedPlaylistQueue.active) return null
-                 val index = p.nextMediaItemIndex
-                 return index.takeIf { isMixedFilePair(current(), tracks.getOrNull(it)) }
-             }
-
-             internal fun hasMixedFileNext(): Boolean = exo?.let(::mixedFileNextIndex) != null
-
-         """ + marker)
-         repl(local, "    fun next() {\n        val now", "    fun next(resumeMixedFile: Boolean = false) {\n        val now")
-         repl(local, """        if (!rapid && mixOnSkip()) {""", """        val p = exo
-                 val mixedNext = p?.let(::mixedFileNextIndex)
-                 if (p != null && mixedNext != null) {
-                     endFade()
-                     cancelOnce("next")
-                     lastRestartAtMs = 0L
-                     com.music.spotui.extensions.Extensions.skipAsked("forward")
-                     p.seekTo(mixedNext, 0L)
-                     if (p.playbackState == Player.STATE_IDLE) p.prepare()
-                     if (resumeMixedFile) p.play()
-                     return
-                 }
-                 if (!rapid && mixOnSkip()) {""")
-         repl(local, """            p.removeMediaItem(i); queued -= tracks.removeAt(i)""", """            p.removeMediaItem(i)
-                     val track = tracks.removeAt(i)
-                     queued -= track
-                     queueRowIds.remove(track)""")
-         repl(local, """        val t = tracks.removeAt(index)
-                 queued -= t""", """        val t = tracks.removeAt(index)
-                 queueRowIds.remove(t)
-                 queued -= t""")
-
-         song = src / "di/SongPlayer.kt"
-         repl(song, """        if (stepWhileRoutingOrCold(forward = true)) return
-                 if (MixedPlaylistQueue.active)""", """        if (LocalPlayer.hasMixedFileNext()) {
-                     val resume = routing
-                     routeAsk.incrementAndGet()
-                     routingState.value = null
-                     routingSongs = null
-                     LocalPlayer.next(resumeMixedFile = resume)
-                     return
-                 }
-                 if (stepWhileRoutingOrCold(forward = true)) return
-                 if (MixedPlaylistQueue.active)""")
-         repl(song, """     * The local player's list index of a queue row, found now: the row's own uid is the index it had
-              * when the queue was reported, and a row shown in a just-dragged order carries an older one.""", """     * Resolve the stable local queue row id against the current player order, including duplicate songs.""")
-         repl(song, """    private fun localIndex(item: QueueItem): Int? {
-                 val up = LocalPlayer.upcoming().filter { "local:${it.second.id}" == item.uri }
-                 return (up.firstOrNull { it.first.toString() == item.uid } ?: up.firstOrNull())?.first
-             }""", """    private fun localIndex(item: QueueItem): Int? = LocalPlayer.queueIndex(item.uid)""")
-         repl(song, """     * uid; its first [queuedCount] are the ones the user queued ("Next in queue"), the rest the list's.""", """     * index; its first [queuedCount] are the ones the user queued ("Next in queue"), the rest the list's.""")
-         repl(song, """            if (!LocalPlayer.active.value) return@post
-                     if (MixedPlaylistQueue.active) {
-                         MixedPlaylistQueue.toEngineQueue()?.let { _queue.value = it }
-                         return@post
-                     }
-                     val items = upcoming.map { (i, t) ->
-                         QueueItem(localSong(t), "local:${t.id}", i.toString(), LOCAL, manuallyQueued = i in manualIndices)
-                     }""", """            if (!LocalPlayer.active.value || LocalPlayer.current() !== current) return@post
-                     if (MixedPlaylistQueue.active) {
-                         MixedPlaylistQueue.toEngineQueue()?.let { _queue.value = it }
-                         return@post
-                     }
-                     val items = upcoming.map { (i, t) ->
-                         QueueItem(localSong(t), "local:${t.id}", LocalPlayer.queueRowId(t), LOCAL, manuallyQueued = i in manualIndices)
-                     }""")
-
-         panel = src / "ui/immersive/lyrics/ImmersiveQueuePanel.kt"
-         repl(panel, """    val seen = HashMap<String, Int>()
-             return all.map { (item, queued) ->
-                 val count = seen.merge(item.uri, 1, Int::plus)!!
-                 Triple(if (count == 1) item.uri else "${item.uri}~$count", item, queued)
-             }""", """    val seen = HashMap<String, Int>()
-             return all.map { (item, queued) ->
-                 val key = if (item.provider == SongPlayer.LOCAL) item.uid else {
-                     val count = seen.merge(item.uri, 1, Int::plus)!!
-                     if (count == 1) item.uri else "${item.uri}~$count"
-                 }
-                 Triple(key, item, queued)
-             }""")
-         for old, new in (
-             ("p.report(queue.queued.map { it.uri }, queue.nextUp.map { it.uri }", "p.report(queue.queued.map { it.dragOrderId }, queue.nextUp.map { it.dragOrderId }"),
-             ("QueueDragMath.queuedPart(start, HEADING_NEXT).mapNotNull { known[it]?.item?.uri }", "QueueDragMath.queuedPart(start, HEADING_NEXT).mapNotNull { known[it]?.item?.dragOrderId }"),
-             ("QueueDragMath.nextPart(start, HEADING_NEXT).mapNotNull { known[it]?.item?.uri }", "QueueDragMath.nextPart(start, HEADING_NEXT).mapNotNull { known[it]?.item?.dragOrderId }"),
-             ("queuedNew.map { it.item.uri }, nextNew.map { it.item.uri },", "queuedNew.map { it.item.dragOrderId }, nextNew.map { it.item.dragOrderId },"),
-             ("row.item.uri, queue.current?.url, SystemClock.elapsedRealtime()", "row.item.dragOrderId, queue.current?.url, SystemClock.elapsedRealtime()"),
-         ):
-             repl(panel, old, new)
-         marker = "private data class QRow(val key: String, val item: SongPlayer.QueueItem, val queued: Boolean, val index: Int)"
-         repl(panel, marker, marker + """
-
-         private val SongPlayer.QueueItem.dragOrderId: String
-             get() = if (provider == SongPlayer.LOCAL) uid else uri""")
-
-         repl(local, """        val (all, fromSpotify) = if (isStation || com.music.spotui.data.DataSaver.offlineMode) list to emptyList<LocalTrack>() else AccountSync.withRemoteQueue(list, index.coerceIn(0, list.lastIndex))
-                 queueRowIds.clear()""", """        val (withRemote, fromSpotify) = if (isStation || com.music.spotui.data.DataSaver.offlineMode) list to emptyList<LocalTrack>() else AccountSync.withRemoteQueue(list, index.coerceIn(0, list.lastIndex))
-                 // Each occurrence of the same phone file needs its own row, including in mixed playlists.
-                 val seen = java.util.Collections.newSetFromMap(java.util.IdentityHashMap<LocalTrack, Boolean>())
-                 val all = withRemote.map { if (seen.add(it)) it else it.copy() }
-                 queueRowIds.clear()""")
-
-         queue_ui = src / "ui/components/LocalQueueDrag.kt"
-         assert not queue_ui.exists()
-         queue_ui.write_text("""package com.music.spotui.ui.components
-
-         import androidx.compose.foundation.lazy.LazyListState
-         import androidx.compose.runtime.Composable
-         import androidx.compose.runtime.remember
-         import androidx.compose.runtime.rememberUpdatedState
-         import com.music.spotui.di.SongPlayer
-         import sh.calvin.reorderable.rememberReorderableLazyListState
-
-         @Composable
-         internal fun rememberLocalQueueDrag(list: LazyListState, queue: SongPlayer.EngineQueue, enabled: Boolean) =
-             run {
-                 val rows = remember(queue.queued, queue.nextUp) {
-                     (queue.queued + queue.nextUp).filter { it.provider == SongPlayer.LOCAL }.associateBy { it.uid }
-                 }
-                 val latestRows = rememberUpdatedState(rows)
-                 val latestEnabled = rememberUpdatedState(enabled)
-                 rememberReorderableLazyListState(list) { from, to ->
-                     if (latestEnabled.value) {
-                         val source = (from.key as? String)?.let(latestRows.value::get)
-                         val target = (to.key as? String)?.let(latestRows.value::get)
-                         if (source != null && target != null) SongPlayer.reorder(source, target, after = from.index < to.index)
-                     }
-                 }
-             }
-         """)
-
-         classic = src / "ui/screens/QueueScreen.kt"
-         repl(classic, "import androidx.compose.foundation.lazy.LazyColumn\n", """import androidx.compose.foundation.lazy.LazyColumn
-         import androidx.compose.foundation.lazy.rememberLazyListState
-         import androidx.compose.material.icons.rounded.DragHandle
-         import com.music.spotui.ui.components.rememberLocalQueueDrag
-         import sh.calvin.reorderable.ReorderableItem
-         """)
-         marker = "    val context = androidx.compose.ui.platform.LocalContext.current"
-         repl(classic, marker, """    val listState = rememberLazyListState()
-             val canDrag = term.isEmpty() && com.music.spotui.data.preferences.MixedFilesPref.enabled &&
-                 com.music.spotui.di.LocalPlayer.active.value
-             val reorder = rememberLocalQueueDrag(listState, q, canDrag)
-             @Composable
-             fun androidx.compose.foundation.lazy.LazyItemScope.DraggableRow(item: SongPlayer.QueueItem, manuallyQueued: Boolean) {
-                 val body: @Composable (Modifier?) -> Unit = { handle ->
-                     SwipeRemove(item) {
-                         QueueRow(song = item.song, highlight = false, onClick = { SongPlayer.skipTo(item) },
-                             showManualBadge = manuallyQueued, reorderHandle = handle)
-                     }
-                 }
-                 if (canDrag && item.provider == SongPlayer.LOCAL) {
-                     ReorderableItem(reorder, key = item.uid) { body(Modifier.draggableHandle()) }
-                 } else Box(animatedRow()) { body(null) }
-             }
-         """ + marker)
-         repl(classic, "        LazyColumn(\n            contentPadding", "        LazyColumn(\n            state = listState,\n            contentPadding")
-         repl(classic, """                    Box(animatedRow()) {
-                                 SwipeRemove(item) {
-                                     QueueRow(
-                                         song = item.song,
-                                         highlight = false,
-                                         onClick = { SongPlayer.skipTo(item) },
-                                         showManualBadge = item.manuallyQueued && VnFpsPref.manualQueueBadge,
-                                     )
-                                 }
-                             }""", """                    DraggableRow(item, item.manuallyQueued && VnFpsPref.manualQueueBadge)""")
-         repl(classic, """                    Box(animatedRow()) {
-                                 SwipeRemove(item) { QueueRow(song = item.song, highlight = false, onClick = { SongPlayer.skipTo(item) }) }
-                             }""", """                    DraggableRow(item, false)""")
-         repl(classic, """    return rows.map { item ->
-                 val count""", """    return rows.map { item ->
-                 if (item.provider == SongPlayer.LOCAL) return@map item.uid
-                 val count""")
-         repl(classic, "    showManualBadge: Boolean = false,\n", "    showManualBadge: Boolean = false,\n    reorderHandle: Modifier? = null,\n")
-         repl(classic, """                text = song.singer,
-                         color = Color.Gray,
-                         fontSize = 13.sp,
-                         maxLines = 1,
-                         overflow = TextOverflow.Ellipsis,
-                     )
-                 }
-             }
-         }""", """                text = song.singer,
-                         color = Color.Gray,
-                         fontSize = 13.sp,
-                         maxLines = 1,
-                         overflow = TextOverflow.Ellipsis,
-                     )
-                 }
-                 if (reorderHandle != null) {
-                     Icon(Icons.Rounded.DragHandle, stringResource(R.string.immersive_queue_reorder),
-                         tint = AppText, modifier = reorderHandle.size(40.dp).padding(8.dp))
-                 }
-             }
-         }""")
-
-         imm = src / "ui/immersive/pages/ImmersiveActivityScreens.kt"
-         repl(imm, "import androidx.compose.material.icons.rounded.Check\n", """import androidx.compose.material.icons.rounded.Check
-         import androidx.compose.material3.Icon
-         import androidx.compose.material.icons.rounded.DragHandle
-         import androidx.compose.foundation.lazy.rememberLazyListState
-         import com.music.spotui.ui.components.rememberLocalQueueDrag
-         import sh.calvin.reorderable.ReorderableItem
-         """)
-         marker = '    ImmersivePage(title = stringResource(R.string.action_queue_label), onBack = { navController.popBackStack() }) {'
-         repl(imm, marker, """    val listState = rememberLazyListState()
-             val canDrag = term.isEmpty() && com.music.spotui.data.preferences.MixedFilesPref.enabled && LocalPlayer.active.value
-             val reorder = rememberLocalQueueDrag(listState, q, canDrag)
-             @Composable
-             fun androidx.compose.foundation.lazy.LazyItemScope.DraggableRow(item: SongPlayer.QueueItem, manual: Boolean) {
-                 val body: @Composable (Modifier?) -> Unit = { handle ->
-                     ImmersiveSwipeToRemove(item.uid + item.uri, onRemove = { SongPlayer.removeFromQueue(item) }) {
-                         Box(Modifier.background(Immersive.Page)) {
-                             ImmersiveSongRow(
-                                 song = item.song,
-                                 playing = false,
-                                 onClick = { SongPlayer.skipTo(item) },
-                                 onMore = null,
-                                 titleLeading = if (manual) ({ VnManualQueueIcon() }) else null,
-                                 trailing = if (handle != null) ({
-                                     Icon(Icons.Rounded.DragHandle, stringResource(R.string.immersive_queue_reorder),
-                                         tint = Immersive.TextSecondary, modifier = handle.size(40.dp).padding(8.dp))
-                                 }) else null,
-                             )
-                         }
-                     }
-                 }
-                 if (canDrag && item.provider == SongPlayer.LOCAL) {
-                     ReorderableItem(reorder, key = item.uid) { body(Modifier.draggableHandle()) }
-                 } else Column(immersiveItemPlacement()) { body(null) }
-             }
-             ImmersivePage(title = stringResource(R.string.action_queue_label), onBack = { navController.popBackStack() }, listState = listState) {""")
-         repl(imm, """            itemsIndexed(queued, key = { i, it -> "q" + i + it.uid + it.uri }) { _, item ->
-                         Column(immersiveItemPlacement()) {
-                             ImmersiveSwipeToRemove(item.uid + item.uri, onRemove = { SongPlayer.removeFromQueue(item) }) {
-                                 Box(Modifier.background(Immersive.Page)) {
-                                     val manual = item.manuallyQueued && com.music.spotui.ui.screens.VnFpsPref.manualQueueBadge
-                                     ImmersiveSongRow(
-                                         song = item.song,
-                                         playing = false,
-                                         onClick = { SongPlayer.skipTo(item) },
-                                         onMore = null,
-                                         titleLeading = if (manual) ({ VnManualQueueIcon() }) else null,
-                                     )
-                                 }
-                             }
-                         }
-                     }""", """            itemsIndexed(queued, key = { i, it -> if (it.provider == SongPlayer.LOCAL) it.uid else "q" + i + it.uid + it.uri }) { _, item ->
-                         DraggableRow(item, item.manuallyQueued && com.music.spotui.ui.screens.VnFpsPref.manualQueueBadge)
-                     }""")
-         repl(imm, """            itemsIndexed(next, key = { i, it -> "n" + i + it.uid + it.uri }) { _, item ->
-                         Column(immersiveItemPlacement()) {
-                             ImmersiveSwipeToRemove(item.uid + item.uri, onRemove = { SongPlayer.removeFromQueue(item) }) {
-                                 Box(Modifier.background(Immersive.Page)) { ImmersiveSongRow(song = item.song, playing = false, onClick = { SongPlayer.skipTo(item) }, onMore = null) }
-                             }
-                         }
-                     }""", """            itemsIndexed(next, key = { i, it -> if (it.provider == SongPlayer.LOCAL) it.uid else "n" + i + it.uid + it.uri }) { _, item ->
-                         DraggableRow(item, false)
-                     }""")
-         VNERA_PYTHON
+        run: |
+          # Existing source patch, compressed for the workflow size limit.
+          base64 --decode <<'VNERA_PATCH_XZ' | xz --decompress | bash -e -o pipefail
+          /Td6WFoAAATm1rRGAgAhARwAAAAQz1jM4EOKD/BdADgeStB875BE/WWe4sgWgMNM/xLWriqxpeIs2t5Ffk6yj9CDd5jvSzg8ax5byFiDFI7CLJeKgKxb9iAtF5poT3v2ZOiLoWaWAkFIYjwfgMpIOaGY1DndmHG0bHtZj584RGjviRCB98PVrsom4sSBPVj+NMKXMzITVYgsh27Hl6WD98hgAnPEgzZpDTXT62YWMxZWJc90MP/BvbuFWjI02yvaP9db+fW7Uml77pI63LEeKgt2jxr2z0UCfqdDZg8BIMTU0Vc+FNHexDqOcVN/qQzBq7sH/OhBq48jhccdxWtJQOcD1xj1DNC3/KY+6JSEFFnWL+cm3/Pi1qsvbYP3W/9wEAnKyTGRmIMYjxBLTe5aXt6lqhMH21CC8hl7KGqPWSopD0Sqk6hXYc7EPkvNFUSP3GvuND7DYIjmGTcYEzHHpH16Gd8z8UfZKS0uSgQWRcbGwGKlYp+xTFOYEF8JQEfIXDLRZkykbHtDnyVviwrI2xMm21F1sm3PPAo0QstQb/ckQSECK0pDuDauXZOZBRjjIdxAVC6Cgc5vVg/RA9fWQiRZRKnd+BVYheYxFWIlFFvODuGDM12Y6r8V+y7le/A7MczWdk/UoWv8HELAZtJWKyFv30OuTMFJ/wZFObzYJraLSjpQhBDUpcxnFnGZP+Qwb5BgkQENzFI9V1SrLH8+/4iUlMU1yW1uBHBZnxe9q7QC1SZdBr4Byr5RsSvUlJCs5dHDilmhMsi7Vaqd1VNzdi2NsKAu/rZpbb6cmL1/f5JNfhl+GPzEqFHK1op1NPXXnB+rtl/1bSdU945fL7hjN8UVrzW22VQAd8US9okfqsITdlBSdD65WIE4kB6aP7WvD8WPRuWh+drulxBotjzzR9XiY1Pvn8tYlCmFfhYAynQLa9yOqIK5BklcHNVDIn9q+FAm/lB4FwoQQVYB6NDi2ATwARqcNqSvsd+UkHCJkIAUdLByJjtTSygTSTKTRvCaoMvroI9TDmPFnxAFauBfmr9ntfS+DNLz8ED6Z5P1KBP7nS5k2TM+WdiGVuXUXP4Sy2zaKoD7QY4VsAUzLfhH8AxAwIFryYfkZYV8kv+hCmF4vDGIyiklSAIYlulNzBEXDArsCudTVj61nO2G+QJ8hXWoNBsQJE/4QJ8KbNOhCoKzljjla/3KTUXdeLZ2yJE9+/GydtwWJCXpbm5VWLmmjtMDDENix4AOa8L6l5uk7PUa4u0a48fnPgFz4taF3H5Y683EHBbbwyO8gM6+Ekhg5GFOzbpevqDD8FKqU5RKrmfvlvnlKNyUs7KBtXkG2YP2qMNwGCWLo2b3J56LJWdiTu9I56NhaA/zCVFIht/Tk35Z4JbbYMXgaw4m9vU0z3uH7/dLIxA1u4dnTPsv1IdvGXh3MKj5RE6/w6nyROWYOxbMrJ2mQw0NnzwwYX2oIbz6Yi/OoXBDpmUQR9KYk3Lpe47l4NiHA0ntq4T4tRHvENfYBCfMcbDom9ABWl8GTBbPhDZpwtJe08HkYEu/3f+k7MFzIsDMUt1mIFzSPs8kosjtwDDXsmDE1l8bAgUA37GM7mrRtyrH7ohA7IMghtva5h0Y/ri7maJRCt9vBiDNmU1iRDzVs5t4dbIKmn9qLQtvCWqcgNlr2pQ4xFcDnbo1GNerIvGeQJS08ws76zWcC+9kiOdFgS8WG4EGzLuSnpKAHe1t4aePeccXi1JRm2Wjs/lDNdwxSFhEsu3961L381MIGvLeoW7BwwDTOYvxItU6wlEjrQMpqpW4fPdZa/VayX82TymROyFxbdaCq2QStU3/I+ksgk086IEJmw4E6Drr0iVQfFCBEeAvJ2pDyRgwZlFcdou9/D7qaH18YwfVQ+WvHtor/rAK9hj7MPQJh6bpaDQFIBKDYjbcv+sAzFn2WjxyxWtHJe1T/WcTFvF3YBOOdja8KyySFfcKnXUc17sGJLlVLMojaSmH2telOmqabJ/EsgL9H42BDuG9OsjK9LQb9aXXPDbD2gCpBpcIEwDG
+          okJz84+VjwJL5exwZ+AsZMblJyZL65Tk4+MVoSmT/0i84T+agNtGo/ZDxshA9xi6FaQ5EUtLI4CRYLdl7aXlxAzXek1zLovPf9AL9JV+iknimwVexu1q0JAjXS4HbLIOG4BZ3NB6si67RVT6RMnIg00g3iYWGyvhe7ifDsfFi523LueJs07R38wlZU2dWaWYUMQTOWIHnm5/pxOi8Iy8Zgmo5New4qNfhi8hwRmziCD4V9iVysVvRXf4WLMt97PfJU8vFDN/K+G7nqvMYIoVlb4OSo3hJ27Z0yn08+XqirFc4K2NLx/i11D1DwZYcScnNhhqACa/DXjIaBXMyKDgmOdzXA1Iy8I0em7O04eEVqoT0WE9pcDaBAEqKgBgGEjb0/UulzuMbwYY0fDpdLZPh0sLrR+7gcOip2NGbGieeoYUGVi6lHelSRRinHc8H9InJxGYikP4l3atkIrSVIspcjRGIL2mAArmK10gQhsUc2WWyVOytBRP1WRguFVW3LSQFtuwAFe0vvGYAs2KCy2qeEGagFEzJdEJOqDzFXjFY9C3layMg+yZggnTBpJk5SaUEvY9qDlZgniLlHwMQ0KYTFwtIiE2Js2tC3RHDpZFOWGQiBep/VPmS61kOe44a69WftgTEHnNRBeOx7sgkcqkl7FNqwwWclVGw9tddkY2CTIvZvQSQI5NF2/zt5ErrVAabsJN7WCqeKtDljBobeHpxjlnmBuX4+WdX/ep6n/+WsNg/HCFq8UgZHckxFCOdUZikoruQR+/hAr6yWRawHgo6SPcxT3CKhert/TLhyHBilqcXGch/hIdflfGGAelWAYEkV/L5E6bvSECmZd/NXt6E0EngU9CfvHgup8vlmxiQ4Wjm7Ot9ixceb3/bLxHf8cl0MbcAUrss+DrrifFjXbl5zeV+wFHieWj90OdP+7Wq6Pwi5xyDsa3zH4KYXF8vnWz4a/shTLtJwFyb4rG0C5sihfK1f9omPoH6md4AeK3BJLm0nPYpephNe5ndOM1r4OezekoH/uVfyEfLMVsDlidND+QTjPqoY/ptouWS7GBtrODQ/24pqlGV0vSUtwgDrQ6XFF2+g5ROlyEJhRvp6RVbCt2JLkh/qJGHRnMelLAXGjTZTTEOWPdkLWBgWDiqIvx1zG52y+oJbsq0m4rCvCxXPTY7tzlCv0byAZhB47kUqZKisnTrwsdJCZbd8lvB0jvbyCXQdk4RpSf5nQcTs1gT9K3SUkJwmuDiBXTfxyuvd82Su4tmiJIBk7dAXgLDDmQL0k7OJpcXvUAF5rmRBWRs+IokYVLwfBRkL7qjZysbZ1PLB6HLJAFQziSWlnkLCZU+Lq8ITQTY1vfln223CjVudyqUYonN/IEeYPvXhO6kEZ+YL2IxLq0PP7ck6sSqX7VA5BkUgi03cM3rnzwx/sH91m2p7N9fOTUB5fEOSyj1RugvnbJKvOkjRABO0FtetEasmVprqvEQDVOtu7SV4vCo1XzNI+jvYzG6TA1of9ytbE+mh00m4HQ9TP15BqqJzohS5/yYtAUrmHHUTEbaY2vCvQxEsMKG/aw4w+Sk9zFVS9Le+U3u+xjH98FqYYUtjyXKquS2bs+pB8d+qtVpY/Kk8LqP3GzS0yiJRYA7dD4Q/mX6i/r+iiAHM+BBIYAiW6drH8I9UetKt9QglPV+hwfkQsyjxP+xS4U3WgY+5AMLEiKy/DeCFneyF5EEMV9hP0aZ8M8pKI72HKBLa28VJQT7/Ohsasy4Z7rXLv2btszHGsvp5xQoX0AQopXmW79yDyJj9isPM5mPgtO4g3YxE31QWWOK+aufoOgJLXuFiCy6Widz2448z3qwMsuhGrmfo55wOaTL5tRRJ1At1X2nudsxew6PUWbU5T0XIBRNyHrPV3F6F6JQA3AXZoxf/fjvsk4LKZytQ7HC/EHSOtmmP2kGCYFanizP5o/xhbyxXvWWB+FuiTHjGbRV9MrWyUFPXLGBwgHGQACVP+r4+noB/8WJxmbQPUCyDFglMG23Vz9tcJPW2Naw+h36yF4R3UNb7BK
+          F2vFITzaTbrjK7A5YIk8zRIbvzAAi2HpuD3E5nnGfIALVyW+OySg6RJWpX5OAH1qn53fwSyN5zLMklElkdy3zXnPGRbDDv7QJD94v/cFU1DKN6yQ2WcN57rDu8yDlyJGRUtp500lR/swgHeT/M2wkMzgRT9ios5bxxaN9Tr54M5q2npiF7Vxkf5LVcq5mYEq5qMSgbGMR7z3pPEcSs6YSH82aBlmmHuEYPypl9b1emiI9iOOhI6tk5T2thzCHZ152dNM4oSNFMc8gPKSw0KnB6sFd5cfE9veYMY/KQ8D0NICWf99K7WGkYrMWfQObmRfmfqUmfCUw6kpjwfrRBFI1qptmi4RPSDYTt5ch+/hcShuPr5ei5Zz6ecfPRIguRcuwj7O1oS/PDWQ9wyonjU+2uMJSUSxkZckgEHmADlrNpXLE4Kvcn6NL7J10gwMhMYN/er4SnL2vV4DjIxwT7oq7MFW3ImBncFN/PlkEcJ6AR7qIPixuqlNgN31EnQmImMOLTT02QFq0VNCt6SSkia9iAJSJ6aC1pxUVJT3Fay6zWoqqqWh5WXIMFERvJs2PlIEq3w6tzDIURS5oEHSlze7fLYRYC5Tl95ylhA+pM4nn9LKNOaTHHtsJhw4mNf+vydyMvUAFC3Fch/bDezaQG4Mmj1EYhDSx7grxkZBbnRMIvnOA4Ul+gY0ZyrYVIzXLPDUeGOryFgDFQ9oRiza4YzfdsdntEj0p3z5B8TxmjUVozvKEOw8c7hs6cNnAtYTV5t/4Rb+VqglJAHJgFB96FXXPOuxV2kWQVXVg6UefrvL1gdApAour4l+ISHWqTaoBlSIEyi2i42KlMhYuQtqdnd/qtq/ZcbDnQmOqJ+tra3ZQNdUqK8sa94rqKWBdfl8W87XCBfrJez1faR7T5B3Vkx6hIyMG9wDb2IoSMStSlHn023gSQv/rV+eNzC4ow6z+xMqdvE4wLTkM+Ej/ia1A5wWVZmuNF9Wu2DPKX/d/X03yvwFqKHACZ3QVIIG4MonZo7CLdMFIl//a5bTV+hhXZOPQrd1YEEdp6XAe9x6U36+aVtXf/0SExB+WVz6Y90P2Ig18bptPZr4ViovU7bk73ORC2JeJFyXoUJr2PyebH+NgPM+mTTVMd9XDIQWyhTgbcXoGo3rFhYP85F2ohwnM99S5ASGA2kGy0vMKjtMWUw8THuDsYj+zANQwxDFSP/I+dMI1LSUqLCOYMG4UYCmOYvTlGBT7uoE0vfAwTC047GjZZG9WLUipUtW5m8UO1kuC87R3psbcrq0XwvwRIKqhucyVzmGbiU7b7MYvxvhci4Icg0gU45+/Cb3D+KbDqTO+v2sfE3UcWOtoCyc24BRxpbqrg9+mBPcWZWecmnDDJfAAAAfpOicyRFqkAABjCCLhwEABCLfrLHEZ/sCAAAAAARZWg==
+          VNERA_PATCH_XZ
 
       - name: Swipe local files into the queue and open playlists from the star
         shell: bash
@@ -7267,6 +6711,332 @@ jobs:
              ("Σε αποκωδικοποίηση από τη συσκευή, μπορεί να ενεργοποιηθεί στο επόμενο κομμάτι.",
               "Σε αποκωδικοποίηση από το υλικό, εφαρμόζεται στην επόμενη έναρξη αναπαραγωγής."))
 
+         PYTHON
+
+      - name: Smooth normalization startup and animate home artwork
+        if: github.ref == 'refs/heads/VNERaBase1.0.10'
+        shell: bash
+        run: |1
+         set -euo pipefail
+         cat > engine-android/src/main/kotlin/app/myspoti/engine/android/HomeMotionAudio.kt <<'VNERA_KOTLIN'
+         package app.myspoti.engine.android
+
+         import android.os.SystemClock
+         import java.nio.ByteBuffer
+         import java.nio.ByteOrder
+         import kotlin.math.exp
+         import kotlin.math.sqrt
+
+         /** Visual-only PCM levels; listening and playback continue if no level is available. */
+         object HomeMotionAudio {
+             private val observers = java.util.concurrent.atomic.AtomicInteger()
+             val enabled: Boolean get() = observers.get() > 0
+             fun attach() { observers.incrementAndGet() }
+             fun detach() { observers.decrementAndGet() }
+             val local = Level()
+             val native = Level()
+
+             class Level {
+                 private data class Value(val time: Long, val bass: Float, val overall: Float)
+                 @Volatile private var value = Value(-1_000L, 0f, 0f)
+
+                 internal fun publish(bass: Float, overall: Float) {
+                     value = Value(SystemClock.elapsedRealtime(), bass, overall)
+                 }
+
+                 fun read(followBass: Boolean): Float {
+                     val current = value
+                     if (SystemClock.elapsedRealtime() - current.time > 700) return 0f
+                     return if (followBass) current.bass else current.overall
+                 }
+             }
+         }
+
+         class HomeMotionMeter(private val output: HomeMotionAudio.Level) {
+             private var low = 0f
+             private var bassEnergy = 0f
+             private var fullEnergy = 0f
+             private var count = 0
+             private var rate = 0
+             private var coefficient = 0f
+
+             fun reset() {
+                 low = 0f
+                 bassEnergy = 0f
+                 fullEnergy = 0f
+                 count = 0
+             }
+
+             /** Reads a view of the input without changing its position, bytes, or timestamps. */
+             fun observe(buffer: ByteBuffer, sampleRate: Int, channels: Int, floating: Boolean) {
+                 if (!HomeMotionAudio.enabled || sampleRate <= 0 || channels <= 0) return
+                 if (rate != sampleRate) {
+                     rate = sampleRate
+                     coefficient = 1f - exp(-2f * Math.PI.toFloat() * 140f * 4f / rate)
+                 }
+                 val step = if (floating) 4 else 2
+                 val frameSize = step * channels
+                 val samples = buffer.duplicate().order(ByteOrder.nativeOrder())
+                 var pos = samples.position()
+                 while (pos + frameSize <= samples.limit()) {
+                     val x = if (floating) samples.getFloat(pos) else samples.getShort(pos) / 32768f
+                     low += coefficient * (x - low)
+                     bassEnergy += low * low
+                     fullEnergy += x * x
+                     if (++count >= rate / 100) {
+                         val bass = (sqrt(bassEnergy / count) * 3f).coerceIn(0f, 1f)
+                         val full = (sqrt(fullEnergy / count) * 2f).coerceIn(0f, 1f)
+                         output.publish(bass, full)
+                         bassEnergy = 0f
+                         fullEnergy = 0f
+                         count = 0
+                     }
+                     pos += frameSize * 4
+                 }
+             }
+         }
+         VNERA_KOTLIN
+         python3 <<'PYTHON'
+         from pathlib import Path
+
+         app = Path("app/src/main/java/com/music/spotui")
+         engine = Path("engine-android/src/main/kotlin/app/myspoti/engine/android")
+         def edit(path, *changes):
+             source = path.read_text()
+             for before, after in changes:
+                 assert source.count(before) == 1, (path, before)
+                 source = source.replace(before, after, 1)
+             path.write_text(source)
+
+         edit(engine / "SteadyVolumeProcessor.kt",
+             ("    private var ceilingGain = 1f", "    private var ceilingGain = 1f\n    private var bassGain = 1f"),
+             ("        peakRelease = 1f - exp(-1f / (0.09f * rate))", "        peakRelease = 1f - exp(-1f / (0.25f * rate))"),
+             ("    fun clear() {\n        resetMeter()\n        target = 1f\n        gain = 1f\n        ceilingGain = 1f", """    fun clear() {
+                 resetMeter()
+                 // Start conservatively before any PCM has been measured, then glide to the estimate.
+                 target = if (mode == SteadyVolumeMode.OFF) 1f else (mode.targetRms / 0.27f).coerceIn(0.18f, 1f)
+                 gain = target
+                 bassGain = if (mode == SteadyVolumeMode.BASS) 0.55f else 1f
+                 ceilingGain = 1f"""),
+             ("""            if (next == SteadyVolumeMode.OFF || mode == SteadyVolumeMode.OFF) clear()
+                     else if ((next == SteadyVolumeMode.BASS) != (mode == SteadyVolumeMode.BASS)) resetMeter()
+                     mode = next""", """            val previous = mode
+                     mode = next
+                     if (next == SteadyVolumeMode.OFF || previous == SteadyVolumeMode.OFF) clear()
+                     else if ((next == SteadyVolumeMode.BASS) != (previous == SteadyVolumeMode.BASS)) resetMeter()"""),
+             ("    fun process(frame: FloatArray) {", """    /** Use the front of the first audible buffer before passing any of it to the output. */
+             fun seed(input: ByteBuffer, channels: Int, floating: Boolean) {
+                 if (!measuring || average != 0.0 || mode == SteadyVolumeMode.BASS) return
+                 val bytes = if (floating) 4 else 2
+                 val stride = channels * bytes
+                 val pcm = input.duplicate().order(ByteOrder.nativeOrder())
+                 val frames = min(rate / 40, pcm.remaining() / stride)
+                 var sum = 0.0
+                 var count = 0
+                 for (frame in 0 until frames step 4) {
+                     for (ch in 0 until channels) {
+                         val pos = pcm.position() + frame * stride + ch * bytes
+                         val x = if (floating) pcm.getFloat(pos) else pcm.getShort(pos) / 32768f
+                         sum += x.toDouble() * x
+                         count++
+                     }
+                 }
+                 if (count == 0 || sum / count <= 0.00001) return
+                 average = sum / count
+                 setTarget()
+                 gain = min(gain, target)
+             }
+
+             fun process(frame: FloatArray) {"""),
+             ("        gain += (target - gain) * glide", "        gain += (target - gain) * glide\n        if (preserveBass && average > 0) bassGain += (1f - bassGain) * glide"),
+             ("if (preserveBass) bass[ch] else 0f", "if (preserveBass) bass[ch] * bassGain else 0f"),
+             ("    private val gain = SteadyVolumeGain()", "    private val gain = SteadyVolumeGain()\n    private val motion = HomeMotionMeter(HomeMotionAudio.native)\n    private var sampleRate = 0"),
+             ("        gain.configure(inputAudioFormat.sampleRate, frame.size)", "        sampleRate = inputAudioFormat.sampleRate\n        gain.configure(sampleRate, frame.size)"),
+             ("    override fun onFlush() = gain.clear()", "    override fun onFlush() { gain.clear(); motion.reset() }"),
+             ("        if (gain.begin(mode(), true)) {", "        if (gain.begin(mode(), true)) {\n            gain.seed(inputBuffer, frame.size, floating)"),
+             ("        val out = replaceOutputBuffer(inputBuffer.remaining())", "        motion.observe(inputBuffer, sampleRate, frame.size, floating)\n        val out = replaceOutputBuffer(inputBuffer.remaining())"))
+
+         edit(app / "di/EqualizerProcessor.kt",
+             ("import app.myspoti.engine.android.SteadyVolumeGain", "import app.myspoti.engine.android.HomeMotionMeter\nimport app.myspoti.engine.android.SteadyVolumeGain"),
+             ("    private val source: () -> EqTuning?", "    private val homeMotion: HomeMotionMeter? = null,\n    private val source: () -> EqTuning?"),
+             ("        steadyGain.clear()", "        steadyGain.clear()\n        homeMotion?.reset()"),
+             ("        val target = source()?.takeUnless", "        homeMotion?.observe(inputBuffer, sampleRate, channels, float)\n        val target = source()?.takeUnless"),
+             ("        if (target == null && settledFlat() && !normalize) {", "        if (normalize) steadyGain.seed(inputBuffer, channels, float)\n        if (target == null && settledFlat() && !normalize) {"))
+
+         edit(app / "di/LocalPlayer.kt",
+             ("                measureVolume = { !stage.isArmed },", """                measureVolume = { !stage.isArmed },
+                         homeMotion = app.myspoti.engine.android.HomeMotionMeter(app.myspoti.engine.android.HomeMotionAudio.local),"""),
+             ("        val on = !normalizing && LocalOffload.allowed(", """        val visualizer = com.music.spotui.ui.screens.VnFpsPref.run {
+                     homeBackgroundArtwork && homeCoverMotion && homeCoverMotionAuto
+                 }
+                 val on = !normalizing && !visualizer && LocalOffload.allowed("""))
+
+         edit(app / "ui/viewmodel/PlayerViewModel.kt",
+             ('internal data class CanvasTrackState(val trackId: String = "", val url: String? = null)',
+              'internal data class CanvasTrackState(val trackId: String = "", val url: String? = null, val resolved: Boolean = url != null)'),
+             ('state = CanvasTrackState(request.trackId, url?.takeIf { it.isNotBlank() })',
+              'state = CanvasTrackState(request.trackId, url?.takeIf { it.isNotBlank() }, resolved = true)'),
+             ('state = CanvasTrackState(trackId, url?.takeIf { it.isNotBlank() })',
+              'state = CanvasTrackState(trackId, url?.takeIf { it.isNotBlank() }, resolved = true)'))
+
+         edit(app / "ui/screens/VnFrameRateManager.kt",
+             ('    private const val KEY_HOME_BACKGROUND_ARTWORK', '''    private const val KEY_HOME_COVER_MOTION = "home_cover_motion"
+             private const val KEY_HOME_COVER_MOTION_AUTO = "home_cover_motion_auto"
+             private const val KEY_HOME_COVER_MOTION_AMOUNT = "home_cover_motion_amount"
+             private const val KEY_HOME_COVER_MOTION_BASS = "home_cover_motion_bass"
+             private const val KEY_HOME_BACKGROUND_ARTWORK'''),
+             ('    var homeBackgroundArtwork by', '''    var homeCoverMotion by mutableStateOf(false); private set
+             var homeCoverMotionAuto by mutableStateOf(false); private set
+             var homeCoverMotionAmount by mutableIntStateOf(45); private set
+             var homeCoverMotionBass by mutableStateOf(true); private set
+             var homeBackgroundArtwork by'''),
+             ('        homeBackgroundArtwork = sp.getBoolean', '''        homeCoverMotion = sp.getBoolean(KEY_HOME_COVER_MOTION, false)
+                 homeCoverMotionAuto = sp.getBoolean(KEY_HOME_COVER_MOTION_AUTO, false)
+                 homeCoverMotionAmount = sp.getInt(KEY_HOME_COVER_MOTION_AMOUNT, 45).coerceIn(0, 100)
+                 homeCoverMotionBass = sp.getBoolean(KEY_HOME_COVER_MOTION_BASS, true)
+                 homeBackgroundArtwork = sp.getBoolean'''),
+             ('    fun updateHomeBackgroundArtwork', '''    fun updateHomeCoverMotion(
+                 c: Context,
+                 enabled: Boolean = homeCoverMotion,
+                 auto: Boolean = homeCoverMotionAuto,
+                 amount: Int = homeCoverMotionAmount,
+                 bass: Boolean = homeCoverMotionBass,
+             ) {
+                 prefs(c).edit().putBoolean(KEY_HOME_COVER_MOTION, enabled)
+                     .putBoolean(KEY_HOME_COVER_MOTION_AUTO, auto)
+                     .putInt(KEY_HOME_COVER_MOTION_AMOUNT, amount.coerceIn(0, 100))
+                     .putBoolean(KEY_HOME_COVER_MOTION_BASS, bass).apply()
+             }
+
+             fun updateHomeBackgroundArtwork'''),
+             ('        KEY_HOME_BACKGROUND_ARTWORK,', '''        KEY_HOME_COVER_MOTION,
+                 KEY_HOME_COVER_MOTION_AUTO,
+                 KEY_HOME_COVER_MOTION_AMOUNT,
+                 KEY_HOME_COVER_MOTION_BASS,
+                 KEY_HOME_BACKGROUND_ARTWORK,'''),
+             ('            if (VnFpsPref.homeCustomBackground || VnFpsPref.homeBackgroundArtwork) {', '''            if (VnFpsPref.homeBackgroundArtwork) {
+                         VnCardDivider()
+                         VnNativeSwitchRow(
+                             title = "Κίνηση εξωφύλλου στην Αρχική",
+                             subtitle = "Κινεί το εξώφυλλο όσο παίζει μουσική, όταν δεν προβάλλεται Canvas.",
+                             checked = VnFpsPref.homeCoverMotion,
+                             onCheckedChange = { VnFpsPref.updateHomeCoverMotion(c, enabled = it) },
+                         )
+                         if (VnFpsPref.homeCoverMotion) {
+                             VnNativeSwitchRow(
+                                 title = "Αυτόματη κίνηση",
+                                 subtitle = "Συγχρονίζει την κίνηση με τον ήχο στο κινητό.",
+                                 checked = VnFpsPref.homeCoverMotionAuto,
+                                 onCheckedChange = { VnFpsPref.updateHomeCoverMotion(c, auto = it) },
+                             )
+                             Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp)) {
+                                 if (VnFpsPref.homeCoverMotionAuto) {
+                                     Text("Τι να ακολουθεί")
+                                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                         FilterChip(VnFpsPref.homeCoverMotionBass,
+                                             { VnFpsPref.updateHomeCoverMotion(c, bass = true) }, { Text("Μπάσο") })
+                                         FilterChip(!VnFpsPref.homeCoverMotionBass,
+                                             { VnFpsPref.updateHomeCoverMotion(c, bass = false) }, { Text("Συνολική ένταση") })
+                                     }
+                                 } else {
+                                     var amount by remember(VnFpsPref.homeCoverMotionAmount) {
+                                         mutableFloatStateOf(VnFpsPref.homeCoverMotionAmount / 100f)
+                                     }
+                                     Text("Κίνηση εξωφύλλου · ${(amount * 100).roundToInt()}%")
+                                     Slider(value = amount, onValueChange = { amount = it }, onValueChangeFinished = {
+                                         VnFpsPref.updateHomeCoverMotion(c, amount = (amount * 100).roundToInt())
+                                     })
+                                 }
+                             }
+                         }
+                     }
+                     if (VnFpsPref.homeCustomBackground || VnFpsPref.homeBackgroundArtwork) {'''))
+
+         edit(app / "ui/screens/VnHomeBackdrop.kt",
+             ("import androidx.compose.runtime.Composable", """import androidx.compose.runtime.Composable
+         import androidx.compose.runtime.DisposableEffect
+         import androidx.compose.runtime.mutableFloatStateOf
+         import androidx.compose.runtime.withFrameNanos
+         import app.myspoti.engine.android.HomeMotionAudio
+         import com.music.spotui.di.LocalPlayer
+         import kotlin.math.cos
+         import kotlin.math.sin"""),
+             ("""    val canvas = if (useArtwork && opacity > 0f && !reduceMotion && !PlayerSheet.hidesHomeCanvas) {
+                 rememberHomeCanvasUrl()
+             } else null""", """    val showArtworkMotion = useArtwork && opacity > 0f && !reduceMotion && !PlayerSheet.hidesHomeCanvas
+             val (canvas, settled) = if (showArtworkMotion) rememberHomeCanvasUrl() else null to false
+             val playing = Graph.currentSongState.playingState.value && !SongPlayer.isBuffering
+             val coverMotion = Modifier.homeCoverMotion(
+                 enabled = showArtworkMotion && settled && canvas == null && cover.isNotBlank() && VnFpsPref.homeCoverMotion,
+                 playing = playing,
+                 cover = cover,
+             )"""),
+             ("                modifier = Modifier.fillMaxSize(),\n            )", "                modifier = Modifier.fillMaxSize().then(coverMotion),\n            )"),
+             ("                playing = Graph.currentSongState.playingState.value && !SongPlayer.isBuffering,", "                playing = playing,"),
+             ("private fun rememberHomeCanvasUrl(): String? {", "private fun rememberHomeCanvasUrl(): Pair<String?, Boolean> {"),
+             ("    if (!allowed || trackId.isBlank()) return null", "    if (!allowed || trackId.isBlank()) return null to true"),
+             ("""    val known = remember(trackId) { Graph.api.knownCanvas(trackId)?.getOrNull() }
+             return if (result.trackId == trackId) result.url else known""",
+              """    val known = remember(trackId) { Graph.api.knownCanvas(trackId) }
+             return if (result.trackId == trackId && result.resolved) result.url to true
+                 else known?.getOrNull() to (known != null)"""))
+
+         edit(Path("app/src/test/java/com/music/spotui/ui/viewmodel/CanvasRequestsTest.kt"),
+             ('        assertEquals(CanvasTrackState("A"), requests.state)',
+              '        assertEquals(CanvasTrackState("A", resolved = true), requests.state)'))
+
+         edit(Path("engine-android/src/test/kotlin/app/myspoti/engine/android/SteadyVolumeProcessorTest.kt"),
+             ("    @Test fun changingLevelPreservesFramesAndOffIsExact() {", """    @Test fun quietStartsAttenuatedBeforeTheFirstMeasurement() {
+                 val processor = SteadyVolumeProcessor { SteadyVolumeMode.QUIET }
+                 processor.configure(AudioProcessor.AudioFormat(48_000, 2, C.ENCODING_PCM_16BIT))
+                 processor.flush()
+                 val input = ByteBuffer.allocateDirect(4).order(ByteOrder.nativeOrder())
+                 input.putShort(24_000.toShort()).putShort(24_000.toShort()).flip()
+                 processor.queueInput(input)
+                 val output = processor.output
+                 assertEquals(4, output.remaining())
+                 assertTrue(output.short.toInt() in 1..12_000)
+             }
+
+             @Test fun changingLevelPreservesFramesAndOffIsExact() {"""))
+
+         backdrop = app / "ui/screens/VnHomeBackdrop.kt"
+         with backdrop.open("a") as out:
+             out.write("""
+         @Composable
+         private fun Modifier.homeCoverMotion(enabled: Boolean, playing: Boolean, cover: String): Modifier {
+             if (!enabled) return this
+             val automatic = VnFpsPref.homeCoverMotionAuto
+             val followBass = VnFpsPref.homeCoverMotionBass
+             val manual = VnFpsPref.homeCoverMotionAmount / 100f
+             if (!automatic && manual == 0f) return this
+             val meter = if (LocalPlayer.active.value) HomeMotionAudio.local else HomeMotionAudio.native
+             val activeMeter = automatic && playing
+             DisposableEffect(activeMeter) {
+                 if (activeMeter) HomeMotionAudio.attach()
+                 onDispose { if (activeMeter) HomeMotionAudio.detach() }
+             }
+             var direction by remember(cover) { mutableFloatStateOf(0f) }
+             var strength by remember(cover) { mutableFloatStateOf(0f) }
+             LaunchedEffect(cover, playing, automatic, manual, followBass, meter) {
+                 if (!playing) return@LaunchedEffect
+                 var previous = 0L
+                 while (true) withFrameNanos { time ->
+                     val seconds = if (previous == 0L) 0f else ((time - previous) / 1e9f).coerceIn(0f, 0.06f)
+                     previous = time
+                     val wanted = if (automatic) meter.read(followBass) else manual
+                     strength += (wanted - strength) * (seconds * if (automatic) 5f else 2f).coerceAtMost(1f)
+                     direction = (direction + seconds * 0.52f) % 6.283185f
+                 }
+             }
+             return graphicsLayer {
+                 scaleX = 1f + strength * 0.10f
+                 scaleY = scaleX
+                 translationX = sin(direction) * size.width * strength * 0.032f
+                 translationY = cos(direction) * size.height * strength * 0.028f
+             }
+         }
+         """)
          PYTHON
 
       - name: Build Debug APK
