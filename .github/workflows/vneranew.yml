@@ -1554,10 +1554,11 @@ jobs:
                       print("Patched shuffle state observer in ImmersivePlayer")
 
           extra_c = ", ".join(f"Color(0xFF{c})" for c in ["E53935","FF5722","FF9800","FFC107","00BFA5","00BCD4","3F51B5","7C4DFF","E040FB","FF4081","64FFDA","FFAB91","B388FF","ECEFF1"])
+          liked_cover_colors = "Color(0xFF450AF5), Color(0xFF8E8EE5), Color(0xFFC4EFD9)"
           for kf in sorted(Path("app/src/main/java").rglob("*.kt")):
               if kf.name == "VnFrameRateManager.kt": continue
               o = kf.read_text()
-              u = re.sub(r'listOf\(((?:\s*Color\([^)]+\)\s*,?)+)\s*\)', lambda m: f"listOf({m.group(1).rstrip()}{'' if m.group(1).rstrip().endswith(',') else ','} {extra_c}\n)" if m.group(1).count("Color(") >= 3 and "0xFFE53935" not in m.group(1) else m.group(0), o)
+              u = re.sub(r'listOf\(((?:\s*Color\([^)]+\)\s*,?)+)\s*\)', lambda m: f"listOf({m.group(1).rstrip()}{'' if m.group(1).rstrip().endswith(',') else ','} {extra_c}\n)" if m.group(1).count("Color(") >= 3 and "0xFFE53935" not in m.group(1) and m.group(1).strip().rstrip(",").strip() != liked_cover_colors else m.group(0), o)
               if u != o: kf.write_text(u)
 
           def patch_material_theme_accent(src: str) -> str:
