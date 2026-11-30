@@ -4462,307 +4462,54 @@ jobs:
         if: github.ref == 'refs/heads/VNERaBase1.0.10'
         shell: bash
         run: |1
-         cat > app/src/main/java/com/music/spotui/ui/components/HomeShortcutEditor.kt <<'VNERA_KOTLIN'
-         package com.music.spotui.ui.components
-
-         import androidx.compose.foundation.layout.Arrangement
-         import androidx.compose.foundation.layout.Column
-         import androidx.compose.foundation.layout.Row
-         import androidx.compose.foundation.layout.fillMaxWidth
-         import androidx.compose.foundation.layout.heightIn
-         import androidx.compose.foundation.layout.navigationBarsPadding
-         import androidx.compose.foundation.layout.padding
-         import androidx.compose.foundation.layout.size
-         import androidx.compose.foundation.lazy.LazyColumn
-         import androidx.compose.foundation.lazy.items
-         import androidx.compose.foundation.lazy.rememberLazyListState
-         import androidx.compose.material.icons.Icons
-         import androidx.compose.material.icons.rounded.Add
-         import androidx.compose.material.icons.rounded.Close
-         import androidx.compose.material.icons.rounded.DragHandle
-         import androidx.compose.material3.Button
-         import androidx.compose.material3.ExperimentalMaterial3Api
-         import androidx.compose.material3.Icon
-         import androidx.compose.material3.IconButton
-         import androidx.compose.material3.MaterialTheme
-         import androidx.compose.material3.OutlinedTextField
-         import androidx.compose.material3.Text
-         import androidx.compose.material3.TextButton
-         import androidx.compose.runtime.Composable
-         import androidx.compose.runtime.LaunchedEffect
-         import androidx.compose.runtime.getValue
-         import androidx.compose.runtime.mutableIntStateOf
-         import androidx.compose.runtime.mutableStateOf
-         import androidx.compose.runtime.remember
-         import androidx.compose.runtime.setValue
-         import androidx.compose.ui.Alignment
-         import androidx.compose.ui.Modifier
-         import androidx.compose.ui.res.stringResource
-         import androidx.compose.ui.text.style.TextOverflow
-         import androidx.compose.ui.unit.dp
-         import app.myspoti.engine.R
-         import com.music.spotui.data.DataSaver
-         import com.music.spotui.data.api.Response
-         import com.music.spotui.data.entity.HomeItem
-         import com.music.spotui.data.entity.HomeSection
-         import com.music.spotui.data.entity.HomeSubChips
-         import com.music.spotui.data.entity.withoutDj
-         import com.music.spotui.data.entity.withoutPodcastShows
-         import com.music.spotui.data.preferences.HideDjPref
-         import com.music.spotui.data.preferences.ProfilePrefs
-         import com.music.spotui.di.Graph
-         import kotlinx.coroutines.flow.collect
-         import kotlinx.serialization.builtins.ListSerializer
-         import kotlinx.serialization.json.Json
-         import sh.calvin.reorderable.ReorderableItem
-         import sh.calvin.reorderable.rememberReorderableLazyListState
-
-         private const val MAX_SHORTCUTS = 8
-
-         internal object HomeShortcutSettings {
-             private val serializer = ListSerializer(HomeItem.serializer())
-             private val prefs get() = Graph.app.getSharedPreferences("vnera_home_shortcuts", 0)
-             private const val ENABLED = "enabled"
-             private const val TILES = "tiles"
-             private var revision by mutableIntStateOf(0)
-
-             internal class Layout(val enabled: Boolean, val tiles: List<HomeItem>?, val canEdit: Boolean) {
-                 fun visible(defaults: List<HomeItem>?): List<HomeItem>? = if (canEdit && tiles != null) {
-                     val sections = listOf(HomeSection("", tiles)).withoutPodcastShows()
-                     (if (HideDjPref.hidden) sections.withoutDj() else sections).firstOrNull()?.items.orEmpty()
-                 } else defaults
-             }
-
-             @Composable
-             fun layout(facet: String = ""): Layout {
-                 val enabledKey = ProfilePrefs.key(ENABLED)
-                 val tilesKey = ProfilePrefs.key(TILES)
-                 val version = revision
-                 val (enabled, tiles) = remember(enabledKey, tilesKey, version) {
-                     val saved = prefs.getString(tilesKey, null)
-                     prefs.getBoolean(enabledKey, false) to saved?.let {
-                         runCatching { Json.decodeFromString(serializer, it) }.getOrNull()?.take(MAX_SHORTCUTS)
-                     }
-                 }
-                 val parent = HomeSubChips.parentOf(facet) ?: facet
-                 return Layout(enabled, tiles, enabled && (parent.isEmpty() || parent.startsWith("music")))
-             }
-
-             fun setEnabled(enabled: Boolean) {
-                 prefs.edit().putBoolean(ProfilePrefs.key(ENABLED), enabled).apply()
-                 revision++
-             }
-
-             fun save(tiles: List<HomeItem>?) {
-                 val key = ProfilePrefs.key(TILES)
-                 val editor = prefs.edit()
-                 if (tiles == null) editor.remove(key)
-                 else editor.putString(key, Json.encodeToString(serializer, tiles.take(MAX_SHORTCUTS)))
-                 editor.apply()
-                 revision++
-             }
-         }
-
-         private fun HomeItem.shortcutKey(): String = when (this) {
-             is HomeItem.Album -> "album:" + id.ifBlank { "$name:$artists" }
-             is HomeItem.Artist -> "artist:" + id.ifBlank { name }
-             is HomeItem.Playlist -> "playlist:" + id.ifBlank { name }
-             is HomeItem.Show -> "show:" + uri.ifBlank { id.ifBlank { name } }
-         }
-
-         @Composable
-         internal fun HomeShortcutEditButton(
-             selected: List<HomeItem>,
-             suggestions: List<HomeItem>,
-             hasCustomLayout: Boolean,
-         ) {
-             var open by remember { mutableStateOf(false) }
-             Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp), horizontalArrangement = Arrangement.End) {
-                 TextButton(onClick = { open = true }) { Text(stringResource(R.string.vn_home_shortcuts_edit)) }
-             }
-             if (open) HomeShortcutEditSheet(selected, suggestions, hasCustomLayout) { open = false }
-         }
-
-         @OptIn(ExperimentalMaterial3Api::class)
-         @Composable
-         private fun HomeShortcutEditSheet(
-             selected: List<HomeItem>,
-             suggestions: List<HomeItem>,
-             hasCustomLayout: Boolean,
-             dismiss: () -> Unit,
-         ) {
-             var draft by remember { mutableStateOf(selected.distinctBy { it.shortcutKey() }.take(MAX_SHORTCUTS)) }
-             var query by remember { mutableStateOf("") }
-             var library by remember { mutableStateOf<List<HomeItem>>(emptyList()) }
-             LaunchedEffect(Unit) {
-                 if (DataSaver.active) return@LaunchedEffect
-                 Graph.api.getLibrary().collect { result ->
-                     if (result is Response.Success) library = result.data.filter { !it.isFolder && it.spotifyId.isNotBlank() }.map {
-                         if (it.isPlaylist) HomeItem.Playlist(it.name, it.coverUri, it.subtitle, it.spotifyId)
-                         else HomeItem.Album(it.spotifyId, it.name, it.coverUri, it.subtitle, it.artists)
-                     }
-                 }
-             }
-             val candidates = remember(draft, query, suggestions, library) {
-                 val selectedKeys = draft.mapTo(HashSet()) { it.shortcutKey() }
-                 (suggestions + library).distinctBy { it.shortcutKey() }.filter {
-                     it.shortcutKey() !in selectedKeys && matchesFind(query, it.name)
-                 }
-             }
-             val list = rememberLazyListState()
-             val reorder = rememberReorderableLazyListState(list) { from, to ->
-                 val source = draft.indexOfFirst { it.shortcutKey() == from.key }
-                 val target = draft.indexOfFirst { it.shortcutKey() == to.key }
-                 if (source >= 0 && target >= 0 && source != target) {
-                     draft = draft.toMutableList().apply { add(target, removeAt(source)) }
-                 }
-             }
-             LookSheet(onDismissRequest = dismiss, containerColor = MaterialTheme.colorScheme.surface) {
-                 Column(Modifier.fillMaxWidth().navigationBarsPadding().padding(horizontal = 20.dp)) {
-                     Text(stringResource(R.string.vn_home_shortcuts), style = MaterialTheme.typography.titleLarge)
-                     LazyColumn(state = list, modifier = Modifier.weight(1f, fill = false).heightIn(max = 460.dp)) {
-                         if (draft.isEmpty()) item("empty") {
-                             Text(stringResource(R.string.vn_home_shortcuts_empty), modifier = Modifier.padding(vertical = 12.dp))
-                         }
-                         items(draft, key = { it.shortcutKey() }) { entry ->
-                             val id = entry.shortcutKey()
-                             ReorderableItem(reorder, key = id, animateItemModifier = Modifier) {
-                                 Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                                     IconButton(onClick = { draft = draft.filterNot { it.shortcutKey() == id } }) {
-                                         Icon(Icons.Rounded.Close, stringResource(R.string.vn_home_shortcuts_remove, entry.name))
-                                     }
-                                     Text(entry.name, Modifier.weight(1f), maxLines = 2, overflow = TextOverflow.Ellipsis)
-                                     Icon(Icons.Rounded.DragHandle, stringResource(R.string.vn_home_shortcuts_move, entry.name),
-                                         modifier = Modifier.draggableHandle().size(44.dp).padding(10.dp))
-                                 }
-                             }
-                         }
-                         item("picker") {
-                             OutlinedTextField(value = query, onValueChange = { query = it }, singleLine = true,
-                                 label = { Text(stringResource(R.string.vn_home_shortcuts_find)) },
-                                 modifier = Modifier.fillMaxWidth().padding(vertical = 6.dp))
-                             if (draft.size >= MAX_SHORTCUTS) Text(stringResource(R.string.vn_home_shortcuts_full))
-                         }
-                         items(candidates, key = { "candidate:" + it.shortcutKey() }) { entry ->
-                             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                                 Text(entry.name, Modifier.weight(1f), maxLines = 2, overflow = TextOverflow.Ellipsis)
-                                 IconButton(enabled = draft.size < MAX_SHORTCUTS, onClick = {
-                                     if (draft.size < MAX_SHORTCUTS && draft.none { it.shortcutKey() == entry.shortcutKey() }) draft = draft + entry
-                                 }) {
-                                     Icon(Icons.Rounded.Add, stringResource(R.string.vn_home_shortcuts_add, entry.name))
-                                 }
-                             }
-                         }
-                     }
-                     Row(Modifier.fillMaxWidth().padding(top = 8.dp, bottom = 12.dp), horizontalArrangement = Arrangement.SpaceBetween) {
-                         TextButton(enabled = hasCustomLayout, onClick = { HomeShortcutSettings.save(null); dismiss() }) {
-                             Text(stringResource(R.string.vn_home_shortcuts_reset))
-                         }
-                         Button(onClick = { HomeShortcutSettings.save(draft); dismiss() }) {
-                             Text(stringResource(R.string.vn_home_shortcuts_save))
-                         }
-                     }
-                 }
-             }
-         }
-         VNERA_KOTLIN
-         cat > app/src/main/res/values/vnera_home_shortcuts.xml <<'VNERA_XML'
-         <resources>
-             <string name="vn_home_shortcuts">Home shortcuts</string>
-             <string name="vn_home_shortcuts_detail">Reorder, add or remove shortcuts at the top of Home.</string>
-             <string name="vn_home_shortcuts_edit">Edit shortcuts</string>
-             <string name="vn_home_shortcuts_find">Search Home and Library</string>
-             <string name="vn_home_shortcuts_full">Up to 8 shortcuts. Remove one to add another.</string>
-             <string name="vn_home_shortcuts_empty">No shortcuts selected</string>
-             <string name="vn_home_shortcuts_remove">Remove %1$s</string>
-             <string name="vn_home_shortcuts_move">Move %1$s</string>
-             <string name="vn_home_shortcuts_add">Add %1$s</string>
-             <string name="vn_home_shortcuts_reset">Restore defaults</string>
-             <string name="vn_home_shortcuts_save">Save</string>
-         </resources>
-         VNERA_XML
-         cat > app/src/main/res/values-el/vnera_home_shortcuts.xml <<'VNERA_XML'
-         <resources>
-             <string name="vn_home_shortcuts">Συντομεύσεις Αρχικής</string>
-             <string name="vn_home_shortcuts_detail">Άλλαξε τη σειρά, πρόσθεσε ή αφαίρεσε συντομεύσεις στην κορυφή της Αρχικής.</string>
-             <string name="vn_home_shortcuts_edit">Επεξεργασία συντομεύσεων</string>
-             <string name="vn_home_shortcuts_find">Αναζήτηση στην Αρχική και τη Βιβλιοθήκη</string>
-             <string name="vn_home_shortcuts_full">Μπορείς να έχεις έως 8 συντομεύσεις. Αφαίρεσε μία για να προσθέσεις άλλη.</string>
-             <string name="vn_home_shortcuts_empty">Δεν έχεις επιλέξει συντομεύσεις</string>
-             <string name="vn_home_shortcuts_remove">Αφαίρεση %1$s</string>
-             <string name="vn_home_shortcuts_move">Μετακίνηση %1$s</string>
-             <string name="vn_home_shortcuts_add">Προσθήκη %1$s</string>
-             <string name="vn_home_shortcuts_reset">Επαναφορά προεπιλογών</string>
-             <string name="vn_home_shortcuts_save">Αποθήκευση</string>
-         </resources>
-         VNERA_XML
-         python3 <<'VNERA_PYTHON'
-         from pathlib import Path
-
-         root = Path("app/src/main/java/com/music/spotui")
-
-         def replace(relative, old, new):
-             path = root / relative
-             source = path.read_text()
-             if source.count(old) != 1:
-                 raise SystemExit(f"Expected one matching block in {relative}: {old[:120]}")
-             path.write_text(source.replace(old, new, 1))
-
-         settings = "ui/screens/VnFrameRateManager.kt"
-         marker = '    VnSectionBlock(sectionTitle = "VNERA · ΕΜΦΑΝΙΣΗ", modifier = modifier) {'
-         replace(settings, marker, """    val shortcutSettings = com.music.spotui.ui.components.HomeShortcutSettings.layout()
-         """ + marker + """
-                 VnNativeSwitchRow(
-                     title = stringResource(R.string.vn_home_shortcuts),
-                     subtitle = stringResource(R.string.vn_home_shortcuts_detail),
-                     checked = shortcutSettings.enabled,
-                     onCheckedChange = com.music.spotui.ui.components.HomeShortcutSettings::setEnabled,
-                 )
-                 VnCardDivider()
-         """.rstrip())
-
-         common = """    val shortcuts = remember(gridSection, sections, facet, likedName) { homeShortcuts(gridSection?.items, sections.isEmpty(), facet, likedName) }"""
-         for home in ("ui/screens/HomeScreen.kt", "ui/immersive/screens/ImmersiveHomeScreen.kt"):
-             replace(home, common, """    val defaultShortcuts = remember(gridSection, sections, facet, likedName) {
-                 homeShortcuts(gridSection?.items, sections.isEmpty(), facet, likedName)
-             }
-             val shortcutSettings = com.music.spotui.ui.components.HomeShortcutSettings.layout(facet)
-             val shortcuts = shortcutSettings.visible(defaultShortcuts)
-             val shortcutSuggestions = remember(sections, defaultShortcuts, shortcutSettings.canEdit) {
-                 if (shortcutSettings.canEdit) defaultShortcuts.orEmpty() + sections.flatMap { it.items } else emptyList()
-             }""")
-
-         classic = "ui/screens/HomeScreen.kt"
-         replace(classic, """        shortcuts?.let { tiles ->
-         """ , """        if (shortcutSettings.canEdit) item(key = "home:edit-shortcuts") {
-                     com.music.spotui.ui.components.HomeShortcutEditButton(shortcuts.orEmpty(), shortcutSuggestions, shortcutSettings.tiles != null)
-                 }
-                 shortcuts?.takeIf { it.isNotEmpty() }?.let { tiles ->
-         """)
-
-         immersive = "ui/immersive/screens/ImmersiveHomeScreen.kt"
-         replace(immersive, """            when {
-                         feed != null && feed.sections.isNotEmpty() -> {
-                             shortcuts?.let { tiles ->
-                                 item(key = "home:shortcuts") {
-                                     // The feed fades in over its placeholder (see immersiveFeedSkeleton).
-                                     Box(arrivingRow()) {
-                                         ShortcutGrid(navController, tiles, playingContext)
-                                     }
-                                 }
-                             }
-         """, """            if (shortcutSettings.canEdit) item(key = "home:edit-shortcuts") {
-                         com.music.spotui.ui.components.HomeShortcutEditButton(shortcuts.orEmpty(), shortcutSuggestions, shortcutSettings.tiles != null)
-                     }
-                     shortcuts?.takeIf { it.isNotEmpty() }?.let { tiles ->
-                         item(key = "home:shortcuts") {
-                             Box(arrivingRow()) { ShortcutGrid(navController, tiles, playingContext) }
-                         }
-                     }
-                     when {
-                         feed != null && feed.sections.isNotEmpty() -> {
-         """)
-         VNERA_PYTHON
+         base64 --decode <<'VNERA_PATCH_XZ' | xz --decompress | bash -e -o pipefail
+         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
+         VNERA_PATCH_XZ
 
       - name: Fix narrow Immersive Genius notes
         if: github.ref == 'refs/heads/VNERaBase1.0.10'
@@ -6912,6 +6659,147 @@ jobs:
          +    <string name="nerd_native_retry_seconds">Song selections can retry in %1$d s</string>
          +    <string name="nerd_native_retry_ready">Select a song to retry</string>
           </resources>
+         VNERA_PATCH
+
+      - name: Recover once from a native runtime check and show the cause
+        run: |1
+         git apply <<'VNERA_PATCH'
+         diff --git a/app/src/main/java/com/music/spotui/di/NativeAudio.kt b/app/src/main/java/com/music/spotui/di/NativeAudio.kt
+         index d323cbb..e156f03 100644
+         --- a/app/src/main/java/com/music/spotui/di/NativeAudio.kt
+         +++ b/app/src/main/java/com/music/spotui/di/NativeAudio.kt
+         @@ -161,2 +161,3 @@ object NativeAudio : app.myspoti.spotify.AccountAudio, app.myspoti.spotify.sync.
+                  val code: String?,
+         +        val diagnostic: String?,
+              )
+         @@ -180,3 +181,9 @@ object NativeAudio : app.myspoti.spotify.AccountAudio, app.myspoti.spotify.sync.
+          
+         -    private fun setAside(why: String, startup: Boolean, failedEngine: NativeEngine? = engine, errorCode: String? = null) {
+         +    private fun setAside(
+         +        why: String,
+         +        startup: Boolean,
+         +        failedEngine: NativeEngine? = engine,
+         +        errorCode: String? = null,
+         +        diagnostic: String? = null,
+         +    ) {
+                  if (!enabled || failedEngine !== engine || usingWebFallback) return
+         @@ -187,3 +194,8 @@ object NativeAudio : app.myspoti.spotify.AccountAudio, app.myspoti.spotify.sync.
+                  val failedAt = SystemClock.elapsedRealtime()
+         -        lastFallback = Fallback(failedAt, failedAt + wait, attempt, startup, fallbackCode.find(why)?.value ?: errorCode)
+         +        val detail = diagnostic?.let {
+         +            app.myspoti.spotify.bridge.LogMask.shown(it.replace(Regex("""https?://\S+"""), "[URL]"), 220)
+         +        }
+         +        lastFallback = Fallback(
+         +            failedAt, failedAt + wait, attempt, startup, fallbackCode.find(why)?.value ?: errorCode, detail,
+         +        )
+                  log("left aside for ${wait / 1_000} s, the page plays: $why")
+         @@ -474,3 +486,4 @@ object NativeAudio : app.myspoti.spotify.AccountAudio, app.myspoti.spotify.sync.
+                      relaxAudioFocus = { SongPlayer.relaxCallFocus },
+         -            steadyVolumeMode = { com.music.spotui.ui.screens.VnFpsPref.steadyVolume.value }).also {
+         +            steadyVolumeMode = { com.music.spotui.ui.screens.VnFpsPref.steadyVolume.value },
+         +            retryRuntimeCheck = { vneraQueueEnabled && on && !mirrorHolds }).also {
+                      player = it
+         @@ -493,3 +506,3 @@ object NativeAudio : app.myspoti.spotify.AccountAudio, app.myspoti.spotify.sync.
+                          if (ev is EngineEvent.Failure && ev.message.startsWith("player:")) {
+         -                    setAside(ev.message, startup = false, failedEngine = e)
+         +                    setAside(ev.message, startup = false, failedEngine = e, diagnostic = ev.diagnostic)
+                          }
+         diff --git a/app/src/main/java/com/music/spotui/ui/components/StatsForNerdsSheet.kt b/app/src/main/java/com/music/spotui/ui/components/StatsForNerdsSheet.kt
+         index 586895a..82995c8 100644
+         --- a/app/src/main/java/com/music/spotui/ui/components/StatsForNerdsSheet.kt
+         +++ b/app/src/main/java/com/music/spotui/ui/components/StatsForNerdsSheet.kt
+         @@ -323,2 +323,3 @@ internal object NerdStats {
+                      rows += c.getString(R.string.nerd_native_failure) to listOfNotNull(stage, fallback.code).joinToString(" · ")
+         +            fallback.diagnostic?.let { rows += c.getString(R.string.nerd_native_error_detail) to it }
+                      val remaining = ((fallback.retryAt - SystemClock.elapsedRealtime() + 999L).coerceAtLeast(0L) / 1_000L).toInt()
+         diff --git a/app/src/main/res/values-el/nerd_strings.xml b/app/src/main/res/values-el/nerd_strings.xml
+         index f151e32..bd551c2 100644
+         --- a/app/src/main/res/values-el/nerd_strings.xml
+         +++ b/app/src/main/res/values-el/nerd_strings.xml
+         @@ -70,2 +70,3 @@
+              <string name="nerd_native_retry_ready">Επίλεξε τραγούδι για νέα δοκιμή</string>
+         +    <string name="nerd_native_error_detail">Λεπτομέρειες σφάλματος εγγενούς player</string>
+          </resources>
+         diff --git a/app/src/main/res/values/nerd_strings.xml b/app/src/main/res/values/nerd_strings.xml
+         index 6c92a69..aad9599 100644
+         --- a/app/src/main/res/values/nerd_strings.xml
+         +++ b/app/src/main/res/values/nerd_strings.xml
+         @@ -71,2 +71,3 @@
+              <string name="nerd_native_retry_ready">Select a song to retry</string>
+         +    <string name="nerd_native_error_detail">Native error details</string>
+          </resources>
+         diff --git a/engine-android/src/main/kotlin/app/myspoti/engine/android/Media3DrmPlayer.kt b/engine-android/src/main/kotlin/app/myspoti/engine/android/Media3DrmPlayer.kt
+         index b6886a0..b017680 100644
+         --- a/engine-android/src/main/kotlin/app/myspoti/engine/android/Media3DrmPlayer.kt
+         +++ b/engine-android/src/main/kotlin/app/myspoti/engine/android/Media3DrmPlayer.kt
+         @@ -99,2 +99,3 @@ class Media3DrmPlayer(
+              private val steadyVolumeMode: (() -> SteadyVolumeMode)? = null,
+         +    private val retryRuntimeCheck: () -> Boolean = { false },
+          ) : DrmPlayer {
+         @@ -130,2 +131,3 @@ class Media3DrmPlayer(
+              private var loadedSent = false
+         +    private var retriedRuntimeCheck = false
+              private var endedSent = false
+         @@ -269,2 +271,3 @@ class Media3DrmPlayer(
+                      loadedSent = false; endedSent = false; status = null; seekPending = false
+         +            retriedRuntimeCheck = false
+                      initialBufferingMs = 0; stallStartMs = 0; stalls = 0; stalledMs = 0; maxStalledMs = 0; seekStartMs = 0; seekRebufferingMs = 0
+         @@ -504,7 +507,29 @@ class Media3DrmPlayer(
+                  override fun onPlayerError(error: PlaybackException) {
+         -            val why = generateSequence(error.cause) { it.cause }.mapNotNull { it.message }.firstOrNull() ?: error.message
+         -            log("error ${error.errorCodeName}: $why")
+         +            val cause = generateSequence<Throwable>(error) { it.cause }.take(8).last()
+         +            val why = cause.message ?: error.message
+         +            val location = cause.stackTrace.firstOrNull()?.let {
+         +                "${it.className.substringAfterLast('.')}.${it.methodName}:${it.lineNumber}"
+         +            }
+         +            val diagnostic = listOfNotNull(cause.javaClass.simpleName, why, location).joinToString(" · ")
+         +            log("error ${error.errorCodeName}: $diagnostic")
+                      handler.removeCallbacks(ticker)
+                      status = null
+         -            emit(PlayerEvent.Error("${error.errorCodeName}: $why", position()))
+         +            val failure = PlayerEvent.Error("${error.errorCodeName}: $why", position(), diagnostic)
+         +            if (error.errorCode != PlaybackException.ERROR_CODE_FAILED_RUNTIME_CHECK ||
+         +                !retryRuntimeCheck() || retriedRuntimeCheck || !wantsPlay || current == null
+         +            ) {
+         +                emit(failure)
+         +                return
+         +            }
+         +            retriedRuntimeCheck = true
+         +            // Media3 reports the error before going idle. Retry this item once after its callback.
+         +            handler.post {
+         +                if (released || exo.playerError !== error || loadsPending.get() != 0) return@post
+         +                if (!retryRuntimeCheck() || !wantsPlay || exo.playbackState != Player.STATE_IDLE) {
+         +                    emit(failure)
+         +                    return@post
+         +                }
+         +                log("retrying the current native item after a failed runtime check")
+         +                runCatching { exo.prepare() }.onFailure { emit(failure) }
+         +            }
+                  }
+         diff --git a/engine/src/commonMain/kotlin/app/myspoti/engine/NativeEngine.kt b/engine/src/commonMain/kotlin/app/myspoti/engine/NativeEngine.kt
+         index 76bddef..bb4db89 100644
+         --- a/engine/src/commonMain/kotlin/app/myspoti/engine/NativeEngine.kt
+         +++ b/engine/src/commonMain/kotlin/app/myspoti/engine/NativeEngine.kt
+         @@ -34,3 +34,3 @@ sealed class EngineEvent {
+              data class RateLimited(val url: String, val retryAfterMs: Long, val attempt: Int) : EngineEvent()
+         -    data class Failure(val message: String) : EngineEvent()
+         +    data class Failure(val message: String, val diagnostic: String? = null) : EngineEvent()
+              /** The dealer WebSocket closed: no command reaches this device until it is started again. */
+         @@ -810,3 +810,3 @@ class NativeEngine(
+                      }
+         -            is PlayerEvent.Error -> emit(EngineEvent.Failure("player: ${e.message} at ${e.positionMs} ms"))
+         +            is PlayerEvent.Error -> emit(EngineEvent.Failure("player: ${e.message} at ${e.positionMs} ms", e.diagnostic))
+                  }
+         diff --git a/engine/src/commonMain/kotlin/app/myspoti/engine/Platform.kt b/engine/src/commonMain/kotlin/app/myspoti/engine/Platform.kt
+         index 7d7a55f..478425f 100644
+         --- a/engine/src/commonMain/kotlin/app/myspoti/engine/Platform.kt
+         +++ b/engine/src/commonMain/kotlin/app/myspoti/engine/Platform.kt
+         @@ -173,3 +173,3 @@ sealed class PlayerEvent {
+              data class Ended(val positionMs: Long) : PlayerEvent()
+         -    data class Error(val message: String, val positionMs: Long) : PlayerEvent()
+         +    data class Error(val message: String, val positionMs: Long, val diagnostic: String? = null) : PlayerEvent()
+          }
          VNERA_PATCH
 
       - name: Build Debug APK
