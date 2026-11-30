@@ -4569,914 +4569,46 @@ jobs:
       - name: Enable offline downloads mode and verify Spotify Web Player low quality
         shell: bash
         run: |
-          python3 <<'VNERA_PYTHON'
-          from pathlib import Path
-
-          app = Path("app/src/main")
-          src = app / "java/com/music/spotui"
-          host = Path("host-android/src/main/kotlin/app/myspoti/host/android")
-          spotify = Path("api-spotify/src/main")
-
-
-          def replace(path, old, new):
-              source = path.read_text(encoding="utf-8")
-              if source.count(old) != 1:
-                  raise SystemExit(f"Expected one match in {path}: {old[:120]!r}, found {source.count(old)}")
-              path.write_text(source.replace(old, new, 1), encoding="utf-8")
-
-
-          for lang, label, detail, unavailable in (
-              ("values", "Offline", "Play downloads and files on this device without streaming, even when connected.", "This track is unavailable offline."),
-              ("values-el", "Λειτουργία εκτός σύνδεσης", "Παίξε τις λήψεις και τα αρχεία της συσκευής σου, ακόμα κι όταν έχεις σύνδεση στο διαδίκτυο.", "Αυτό το κομμάτι δεν είναι διαθέσιμο εκτός σύνδεσης."),
-          ):
-              replace(
-                  app / "res" / lang / "strings_future.xml", "</resources>",
-                  f'    <string name="vn_offline_mode">{label}</string>\n'
-                  f'    <string name="vn_offline_mode_detail">{detail}</string>\n'
-                  f'    <string name="vn_offline_unavailable">{unavailable}</string>\n'
-                  '    <string name="vn_offline_badge">Offline</string>\n'
-                  "</resources>",
-              )
-
-          settings = src / "ui/screens/VnFrameRateManager.kt"
-          replace(
-              settings,
-              '''    VnSectionBlock(sectionTitle = "VNERA · ΑΝΑΠΑΡΑΓΩΓΗ", modifier = modifier) {
-                  if (VnFpsPref.PLAYER_VOLUME_HOLD_MUTE_AVAILABLE)''',
-              '''    VnSectionBlock(sectionTitle = "VNERA · ΑΝΑΠΑΡΑΓΩΓΗ", modifier = modifier) {
-                  VnNativeSwitchRow(
-                      title = stringResource(R.string.vn_offline_mode),
-                      subtitle = stringResource(R.string.vn_offline_mode_detail),
-                      checked = DataSaver.offlineMode,
-                      onCheckedChange = DataSaver::updateOfflineMode,
-                  )
-                  VnCardDivider()
-                  if (VnFpsPref.PLAYER_VOLUME_HOLD_MUTE_AVAILABLE)''',
-          )
-
-          data = src / "data/DataSaver.kt"
-          replace(data, 'import android.content.Context', 'import android.content.Context\nimport app.myspoti.host.android.MyspotiRuntime')
-          replace(data, '    private const val KEY = "DataSaver"', '''    private const val KEY = "DataSaver"
-              private const val KEY_OFFLINE_MODE = "OfflineMode"
-
-              var offlineMode by mutableStateOf(false)
-                  private set''')
-          replace(data, '    val active: Boolean get() = enabled && metered', '    val active: Boolean get() = offlineMode || (enabled && metered)')
-          replace(data, 'class Blocked : java.io.IOException("Data saver: no mobile data")',
-                  'class Blocked : java.io.IOException("Network held by offline mode or data saver")')
-          replace(
-              data,
-              '''    private fun changed() {
-                  val now = active''',
-              '''    private fun changed(restoreSpotify: Boolean = false) {
-                  val now = active''',
-          )
-          replace(
-              data,
-              '''            if (now) app.myspoti.host.android.MyspotiRuntime.suspendPlayer()
-                      else app.myspoti.host.android.MyspotiRuntime.resume()''',
-              '''            if (now != active) return@post
-                      if (now) app.myspoti.host.android.MyspotiRuntime.suspendPlayer()
-                      else app.myspoti.host.android.MyspotiRuntime.resume(loadPage = restoreSpotify)''',
-          )
-          replace(
-              data,
-              '''        enabled = app.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getBoolean(KEY, false)
-                  val cm =''',
-              '''        val prefs = app.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
-                  enabled = prefs.getBoolean(KEY, false)
-                  offlineMode = prefs.getBoolean(KEY_OFFLINE_MODE, false)
-                  MyspotiRuntime.setOfflineMode(offlineMode)
-                  val cm =''',
-          )
-          replace(
-              data, '    fun set(on: Boolean) {',
-              '''    fun updateOfflineMode(on: Boolean) {
-                  if (offlineMode == on) return
-                  offlineMode = on
-                  context?.getSharedPreferences(PREFS, Context.MODE_PRIVATE)?.edit()?.putBoolean(KEY_OFFLINE_MODE, on)?.apply()
-                  val spotify = com.music.spotui.data.preferences.AccountProviderPref.id == app.myspoti.api.account.AccountProviders.SPOTIFY
-                  app.myspoti.host.android.MyspotiRuntime.setOfflineMode(on)
-                  if (on) com.music.spotui.di.SongPlayer.enterOfflineMode()
-                  changed(restoreSpotify = !on && spotify)
-              }
-
-              fun set(on: Boolean) {''',
-          )
-
-          runtime = host / "MyspotiRuntime.kt"
-          replace(
-              runtime, '    val apiHttp: okhttp3.OkHttpClient by lazy {',
-              '''    @Volatile private var offlineMode = false
-
-              fun setOfflineMode(on: Boolean) {
-                  offlineMode = on
-                  if (!isStarted) return
-                  host.offlineMode = on
-                  if (on) apiHttp.dispatcher.cancelAll()
-              }
-
-              val apiHttp: okhttp3.OkHttpClient by lazy {''',
-          )
-          replace(
-              runtime,
-              '''        okhttp3.OkHttpClient.Builder()
-                      .connectTimeout''',
-              '''        okhttp3.OkHttpClient.Builder()
-                      .addInterceptor { chain ->
-                          if (offlineMode) throw java.io.IOException("Offline mode")
-                          chain.proceed(chain.request())
-                      }
-                      .connectTimeout''',
-          )
-          replace(runtime, '        host = WebPlayerHost(context)', '        host = WebPlayerHost(context).also { it.offlineMode = offlineMode }')
-          replace(runtime, '        if (pageHeld || pageWanted || !isStarted) return',
-                  '        if (offlineMode || pageHeld || pageWanted || !isStarted) return')
-          replace(runtime, '    fun resume() { pageHeld = false; if (pageWanted) host.load() }',
-                  '''    fun resume(loadPage: Boolean = false) {
-                  pageHeld = false
-                  if (loadPage) pageWanted = true
-                  if (pageWanted) host.load()
-              }''')
-          webview = host / "WebPlayerHost.kt"
-          replace(webview, '    fun load() = load(firstWatchMs = LOAD_WATCH_MS)',
-                  '''    @Volatile var offlineMode = false
-
-              fun load() = load(firstWatchMs = LOAD_WATCH_MS)''')
-          replace(webview, '    private fun load(firstWatchMs: Long) = main.post {',
-                  '''    private fun load(firstWatchMs: Long) = main.post {
-                  if (offlineMode) return@post''')
-          replace(webview, '    fun reload() = main.post {', '''    fun reload() = main.post {
-                  if (offlineMode) return@post''')
-          replace(
-              webview, '                if (AdBlock.isBlocked(url)) {',
-              '''                if (offlineMode && (request.url.scheme == "http" || request.url.scheme == "https")) {
-                              return WebResourceResponse("text/plain", "utf-8", 503, "Offline", emptyMap(), ByteArrayInputStream(ByteArray(0)))
-                          }
-                          if (AdBlock.isBlocked(url)) {''',
-          )
-
-          native = src / "di/NativeAudio.kt"
-          replace(native, '    override val on: Boolean get() = enabled && System.currentTimeMillis() >= asideUntil',
-                  '''    override val on: Boolean get() = enabled && !com.music.spotui.data.DataSaver.offlineMode &&
-                  System.currentTimeMillis() >= asideUntil
-
-              internal fun enterOfflineMode() {
-                  queuedSteps.set(0)
-                  player?.pause()
-                  scope.launch { if (com.music.spotui.data.DataSaver.offlineMode) stop() }
-              }''')
-          replace(
-              native, '    private suspend fun started(context: Context, forceL3: Boolean): NativeEngine = lock.withLock {',
-              '''    private suspend fun started(context: Context, forceL3: Boolean): NativeEngine = lock.withLock {
-                  check(!com.music.spotui.data.DataSaver.offlineMode) { "Offline mode" }''',
-          )
-
-          song = src / "di/SongPlayer.kt"
-          replace(
-              song, '    private fun applyState(s: PlayerState?) {\n        if (s == null) return',
-              '''    private fun applyState(s: PlayerState?) {
-                  if (s == null || com.music.spotui.data.DataSaver.offlineMode) return''',
-          )
-          replace(
-              song, '''        val gen = transportGen.incrementAndGet()
-                  val session = sessionGen.get()''',
-              '''        if (com.music.spotui.data.DataSaver.offlineMode) { done?.invoke(false); return }
-                  val gen = transportGen.incrementAndGet()
-                  val session = sessionGen.get()''',
-          )
-          replace(
-              song, '        // Data saver on mobile data: Spotify can\'t stream, only downloads and Local Files play.',
-              '''        if (com.music.spotui.data.DataSaver.offlineMode) {
-                      val speech = song.removePrefix("spotify:").takeIf { it.startsWith("episode:") || it.startsWith("chapter:") }
-                      val id = speech ?: spotifyTrackIdForPlayback(song)
-                      val store = com.music.spotui.data.offline.OfflineStore
-                      val picked = id?.let { store.tracks[it] }
-                      if (picked == null) {
-                          showOfflineUnavailable()
-                          return
-                      }
-                      val list = order?.mapNotNull { store.tracks[trackIdOf(it)] }
-                          ?: songs?.mapNotNull { store.tracks[it.spotifyTrackId.ifBlank { it.url }] }
-                      val index = list?.indexOfFirst { it.trackId == picked.trackId } ?: -1
-                      val playback = if (index >= 0) list.orEmpty() else listOf(picked)
-                      LocalPlayer.play(playback.map(store::toLocalTrack), index.coerceAtLeast(0),
-                          shuffle = index >= 0 && isShuffleOn(), context = contextUri?.let(::knownContextName)?.ifBlank { null },
-                          contextUri = contextUri.orEmpty(), startMs = positionMs ?: 0L)
-                      return
-                  }
-                  // Data saver on mobile data: Spotify can't stream, only downloads and Local Files play.''',
-          )
-          replace(
-              song, '    fun play(by: String = "user") {',
-              '''    internal fun enterOfflineMode() {
-                  val source = _nowPlaying.value
-                  val store = com.music.spotui.data.offline.OfflineStore
-                  val offlineTrack = if (LocalPlayer.active.value || _activeDevice.value != null) null
-                      else store.tracks[trackIdOf(source.uri).ifBlank { source.uri.removePrefix("spotify:") }]
-                  val offlineList = offlineTrack?.let { current ->
-                      listOf(current) + _queue.value.let { it.queued + it.nextUp }.mapNotNull { row ->
-                          store.tracks[trackIdOf(row.uri).ifBlank { row.uri.removePrefix("spotify:") }]
-                      }
-                  }
-                  val at = if (offlineTrack != null) getCurrentPosition() else 0L
-                  val wasPlaying = playing
-                  resumeWhenReady = false
-                  cancelBurst()
-                  invalidateHandoff()
-                  transportGen.incrementAndGet()
-                  runningTransport?.cancel()
-                  routeAsk.incrementAndGet()
-                  routingState.value = null
-                  routingSongs = null
-                  pendingTrackId = null
-                  pendingItemUri = null
-                  bufferingState.value = false
-                  MixedPlaylistQueue.clear()
-                  _activeDevice.value = null
-                  MyspotiRuntime.spotify.player.remoteControl = false
-                  MyspotiRuntime.spotify.player.stopOfflineReplay()
-                  NativeAudio.enterOfflineMode()
-                  if (LocalPlayer.active.value) LocalPlayer.enterOfflineMode()
-                  else {
-                      pauseSilently(send = false)
-                      SpeakerKeepAlive.set(false)
-                      _queue.value = EngineQueue()
-                      boundState?.updatePlayingState(false)
-                      if (offlineList != null) LocalPlayer.play(
-                          offlineList.map(store::toLocalTrack), 0, context = source.contextName.ifBlank { knownContextName(source.contextUri) }.ifBlank { null },
-                          contextUri = source.contextUri, startMs = at, paused = !wasPlaying,
-                      )
-                  }
-              }
-
-              private fun showOfflineUnavailable() {
-                  main.post {
-                      android.widget.Toast.makeText(Graph.app, app.myspoti.engine.R.string.vn_offline_unavailable,
-                          android.widget.Toast.LENGTH_SHORT).show()
-                  }
-              }
-
-              fun play(by: String = "user") {''',
-          )
-          replace(
-              song, '''        if (routing) return // the song asked for starts by itself''',
-              '''        if (com.music.spotui.data.DataSaver.offlineMode && !LocalPlayer.active.value) {
-                      val uri = _nowPlaying.value.uri
-                      if (uri.startsWith("local:") && resumeRestoredLocal()) return
-                      if (uri.startsWith(SPOTIFY_TRACK_PREFIX) || uri.startsWith("spotify:episode:") || uri.startsWith("spotify:chapter:")) {
-                          playSong(uri, positionMs = getCurrentPosition(), askExtensions = false)
-                      } else showOfflineUnavailable()
-                      return
-                  }
-                  if (routing) return // the song asked for starts by itself''',
-          )
-          for name in ("next", "previous"):
-              replace(song, f'    fun {name}(by: String = "user") {{',
-                      f'''    fun {name}(by: String = "user") {{
-                  if (com.music.spotui.data.DataSaver.offlineMode && !LocalPlayer.active.value) return''')
-          replace(song, '    fun transferTo(device: ConnectDevice) {', '''    fun transferTo(device: ConnectDevice) {
-                  if (com.music.spotui.data.DataSaver.offlineMode) return''')
-          replace(song, '    private fun queueUserSelection(uris: List<String>, next: Boolean = false) {',
-                  '''    private fun queueUserSelection(uris: List<String>, next: Boolean = false) {
-                  if (com.music.spotui.data.DataSaver.offlineMode) {
-                      if (!LocalPlayer.active.value) return
-                      val store = com.music.spotui.data.offline.OfflineStore
-                      val local = uris.mapNotNull { uri ->
-                          val id = trackIdOf(uri).ifBlank { uri.removePrefix("spotify:") }
-                          store.tracks[id]?.let(store::toLocalTrack)
-                      }
-                      if (local.isNotEmpty()) LocalPlayer.enqueueAll(local, next) else showOfflineUnavailable()
-                      return
-                  }''')
-          replace(song, '    private fun localQueue(trackId: String, next: Boolean) {',
-                  '''    private fun localQueue(trackId: String, next: Boolean) {
-                  if (com.music.spotui.data.DataSaver.offlineMode) {
-                      queueUserSelection(listOf(SPOTIFY_TRACK_PREFIX + trackId), next)
-                      return
-                  }''')
-          replace(
-              song, '    fun queueSongs(songs: List<SongsModel>, next: Boolean, done: (Int) -> Unit) {',
-              '''    fun queueSongs(songs: List<SongsModel>, next: Boolean, done: (Int) -> Unit) {
-                  if (com.music.spotui.data.DataSaver.offlineMode) {
-                      val store = com.music.spotui.data.offline.OfflineStore
-                      val local = songs.mapNotNull { store.tracks[it.spotifyTrackId.ifBlank { it.url }]?.let(store::toLocalTrack) }
-                      val count = if (LocalPlayer.active.value) local.size else 0
-                      if (count > 0) LocalPlayer.enqueueAll(local, next)
-                      done(count)
-                      return
-                  }''',
-          )
-
-          local = src / "di/LocalPlayer.kt"
-          replace(
-              local, '''    fun play(list: List<LocalTrack>, index: Int, shuffle: Boolean = false, context: String? = null, contextUri: String = "", startMs: Long = 0L, continues: Boolean = false, paused: Boolean = false) {
-                  MixedPlaylistQueue.clear()
-                  if (list.isEmpty()) return''',
-              '''    private fun fileForOffline(track: LocalTrack): LocalTrack? {
-                  if (!track.isRadio && (track.uri.scheme == "file" || track.uri.scheme == "content")) return track
-                  val store = com.music.spotui.data.offline.OfflineStore
-                  return store.tracks[spotifyId(track)]?.let(store::toLocalTrack)
-              }
-
-              internal fun enterOfflineMode() {
-                  CastPlayback.stop(back = true)
-                  val p = exo ?: return
-                  if (!active.value) return
-                  forgetRadio()
-                  endFade()
-                  continues = false
-                  val at = p.currentMediaItemIndex
-                  val snapshot = tracks.toList()
-                  val prepared = snapshot.mapIndexedNotNull { index, track -> fileForOffline(track)?.let { index to it } }
-                  if (prepared.size == snapshot.size && prepared.all { (i, track) -> track === snapshot[i] }) return
-                  val kept = prepared.indexOfFirst { it.first == at }
-                  if (prepared.isEmpty()) { stop(); return }
-                  val next = prepared.indexOfFirst { it.first > at }.coerceAtLeast(0)
-                  play(prepared.map { it.second }, if (kept >= 0) kept else next, context = listName, contextUri = listUri,
-                      startMs = if (kept >= 0) p.currentPosition else 0L, paused = kept < 0 || !p.playWhenReady)
-              }
-
-              fun play(list: List<LocalTrack>, index: Int, shuffle: Boolean = false, context: String? = null, contextUri: String = "", startMs: Long = 0L, continues: Boolean = false, paused: Boolean = false) {
-                  if (list.isEmpty()) return
-                  val offline = com.music.spotui.data.DataSaver.offlineMode
-                  if (!offline) {
-                      playPrepared(list, index, shuffle, context, contextUri, startMs, continues, paused)
-                      return
-                  }
-                  val picked = index.coerceIn(0, list.lastIndex)
-                  val prepared = list.mapIndexedNotNull { i, track -> fileForOffline(track)?.let { i to it } }
-                  val start = prepared.indexOfFirst { it.first >= picked }.takeIf { it >= 0 } ?: 0
-                  val position = if (prepared.getOrNull(start)?.first == picked) startMs else 0L
-                  playPrepared(prepared.map { it.second }, start, shuffle, context, contextUri, position, false, paused)
-              }
-
-              private fun playPrepared(list: List<LocalTrack>, index: Int, shuffle: Boolean, context: String?, contextUri: String, startMs: Long, continues: Boolean, paused: Boolean) {
-                  MixedPlaylistQueue.clear()
-                  if (list.isEmpty()) return''',
-          )
-          replace(local, 'if (isStation) list to emptyList<LocalTrack>() else AccountSync.withRemoteQueue',
-                  'if (isStation || com.music.spotui.data.DataSaver.offlineMode) list to emptyList<LocalTrack>() else AccountSync.withRemoteQueue')
-          replace(local, '        val queuedTrack = t.copy()', '''        val track = if (com.music.spotui.data.DataSaver.offlineMode) fileForOffline(t) ?: return else t
-                  val queuedTrack = track.copy()''')
-          replace(local, '        val songs = list.map { it.copy() }', '''        val allowed = if (com.music.spotui.data.DataSaver.offlineMode) list.mapNotNull(::fileForOffline) else list
-                  if (allowed.isEmpty()) return
-                  val songs = allowed.map { it.copy() }''')
-          cast = src / "cast/CastPlayback.kt"
-          replace(cast, '    fun start(d: CastDevice) {', '''    fun start(d: CastDevice) {
-                  if (com.music.spotui.data.DataSaver.offlineMode) return''')
-
-          nav = src / "ui/navigation/MyNavHost.kt"
-          replace(
-              nav, '''        page(Routes.Library.route) {
-                      if (isImmersive()) com.music.spotui.ui.immersive.screens.ImmersiveLibraryScreen(navHostController) else LibraryScreen(navHostController)
-                  }''',
-              '''        page(Routes.Library.route) {
-                      if (com.music.spotui.data.DataSaver.offlineMode) {
-                          if (isImmersive()) com.music.spotui.ui.immersive.pages.ImmersiveDownloadsScreen(navHostController, showBack = false)
-                          else com.music.spotui.ui.screens.DownloadsScreen(navHostController, showBack = false)
-                      } else if (isImmersive()) com.music.spotui.ui.immersive.screens.ImmersiveLibraryScreen(navHostController)
-                      else LibraryScreen(navHostController)
-                  }''',
-          )
-
-          immersive = src / "ui/immersive/pages/ImmersiveDownloadsScreen.kt"
-          classic = src / "ui/screens/DownloadsScreen.kt"
-          for screen, name in ((immersive, "ImmersiveDownloadsScreen"), (classic, "DownloadsScreen")):
-              replace(screen, f'fun {name}(navController: NavController) {{',
-                      f'fun {name}(navController: NavController, showBack: Boolean = true) {{')
-              replace(
-                  screen,
-                  '''    val waiting by remember { derivedStateOf { OfflineDownloader.requests.values.filter { !OfflineStore.isDownloaded(it.trackId) } } }''',
-                  '''    val offline = com.music.spotui.data.DataSaver.offlineMode
-              val waiting by remember {
-                  derivedStateOf {
-                      if (com.music.spotui.data.DataSaver.offlineMode) emptyList()
-                      else OfflineDownloader.requests.values.filter { !OfflineStore.isDownloaded(it.trackId) }
-                  }
-              }''',
-              )
-              replace(
-                  screen, '    val title = stringResource(R.string.collection_downloaded)',
-                  '''    val title = stringResource(R.string.collection_downloaded)
-              val heading = if (com.music.spotui.data.DataSaver.offlineMode)
-                  "$title · ${stringResource(R.string.vn_offline_badge)}" else title''',
-              )
-              replace(screen, '    val offline = com.music.spotui.data.DataSaver.offlineMode\n', '')
-          replace(immersive, '                        title = title,', '                        title = heading,')
-          replace(
-              immersive,
-              '        ImmersiveTopBar(title = title, listState = listState, onBack = { navController.navigateUp() })',
-              '''        ImmersiveTopBar(title = heading, listState = listState,
-                      onBack = if (showBack) ({ navController.navigateUp(); Unit }) else null)''',
-          )
-          replace(classic, '                    Text(title, color = AppText, fontSize = 26.sp',
-                  '                    Text(heading, color = AppText, fontSize = 26.sp')
-          replace(classic, '''        Box(
-                      contentAlignment = Alignment.Center,
-                      modifier = Modifier.statusBarsPadding().padding(12.dp).widePressable''',
-                  '''        if (showBack) Box(
-                      contentAlignment = Alignment.Center,
-                      modifier = Modifier.statusBarsPadding().padding(12.dp).widePressable''')
-          replace(
-              immersive, '                if (tracks.isNotEmpty()) item(key = "downloads:buttons") {',
-              '''                if (com.music.spotui.data.DataSaver.offlineMode) {
-                              val collections = com.music.spotui.data.offline.OfflineCollections.collections.values
-                              val downloaded = tracks.mapTo(HashSet()) { it.trackId }
-                              items(
-                                  collections.filter { collection -> collection.trackIds.any { it in downloaded } },
-                                  key = { "offline:${it.uri}" },
-                              ) { collection ->
-                                  ImmersiveGroupRow(
-                                      title = collection.name, chevron = true,
-                                      onClick = {
-                                          val id = collection.uri.substringAfterLast(':')
-                                          val route = when (collection.type) {
-                                              "album" -> com.music.spotui.ui.navigation.albumRoute(collection.name, "", id)
-                                              "liked" -> com.music.spotui.ui.navigation.Routes.Liked.route
-                                              else -> com.music.spotui.ui.navigation.playlistRoute(id, collection.name)
-                                          }
-                                          navController.navigate(route)
-                                      },
-                                  )
-                              }
-                          }
-                          if (tracks.isNotEmpty()) item(key = "downloads:buttons") {''',
-          )
-
-          visuals = src / "ui/components/AutoMixVisuals.kt"
-          replace(
-              visuals,
-              '''@Composable
-          fun PlaybackSpeedNote''',
-              '''@Composable
-          fun OfflinePlaybackBadge(modifier: Modifier = Modifier) {
-              if (!com.music.spotui.data.DataSaver.offlineMode) return
-              Text(stringResource(R.string.vn_offline_badge), color = Color.White.copy(alpha = 0.8f),
-                  fontSize = 11.sp, modifier = modifier.padding(vertical = 3.dp))
-          }
-
-          @Composable
-          fun PlaybackSpeedNote''',
-          )
-          controls = src / "ui/immersive/player/PlayerControls.kt"
-          replace(controls, '        com.music.spotui.ui.components.PlaybackSpeedNote(',
-                  '''        com.music.spotui.ui.components.OfflinePlaybackBadge(Modifier.align(Alignment.CenterHorizontally))
-                  com.music.spotui.ui.components.PlaybackSpeedNote(''')
-          classicPlayer = src / "ui/screens/PlayerScreen.kt"
-          replace(classicPlayer, '                com.music.spotui.ui.components.PlaybackSpeedNote(',
-                  '''                com.music.spotui.ui.components.OfflinePlaybackBadge(Modifier.align(Alignment.CenterHorizontally))
-                          com.music.spotui.ui.components.PlaybackSpeedNote(''')
-
-          bridge = spotify / "resources/bridge/player-bridge.js"
-          replace(
-              bridge, '''      if (!target) throw new Error('no audio quality setting');
-                return !!(await target.setMediaPlaybackQuality({ audio: a.level }));''',
-              '''      if (!a.verifyLow) {
-                  if (!target) throw new Error('no audio quality setting');
-                  return !!(await target.setMediaPlaybackQuality({ audio: a.level }));
-                }
-
-                const streamer = harmony && harmony._streamer;
-                // A ready bridge can still have a streamer without its player. Bound the wait so a
-                // quality check cannot hold a play command while the SDK is still creating the player.
-                let timer;
-                const player = streamer && streamer._playerPromise
-                  ? await Promise.race([
-                      Promise.resolve(streamer._playerPromise).catch(() => null),
-                      new Promise(resolve => { timer = setTimeout(() => resolve(null), 250); }),
-                    ]).finally(() => clearTimeout(timer))
-                  : null;
-                const preferred = () => {
-                  const value = player && player._preferredMediaPlaybackQuality;
-                  return value && typeof value.audio === 'string' ? value.audio.toLowerCase() : '';
-                };
-                if (preferred() === 'low') return true;
-                const candidates = [...new Set([target, harmony, player])];
-                for (const candidate of candidates) {
-                  if (!candidate || typeof candidate.setMediaPlaybackQuality !== 'function') continue;
-                  try {
-                    const answer = await candidate.setMediaPlaybackQuality({ audio: 'low' });
-                    const level = preferred();
-                    if (level === 'low' || (!level && answer === true)) return true;
-                  } catch (_) {
-                    // A facade can decline while another local quality setter is available.
-                  }
-                }
-                return false;''',
-          )
-
-          player = spotify / "kotlin/app/myspoti/spotify/SpotifyPlayer.kt"
-          replace(
-              player,
-              '''                if (!it) {
-                              // The page's queue went with it''',
-              '''                if (!it) {
-                              lowAccepted = false
-                              // The page's queue went with it''',
-          )
-          replace(
-              player, '''        preloadedFor = key
-                  runCatching { bridge.call("player.preloadNext"''',
-              '''        preloadedFor = key
-                  ensureLowestQuality(recheck = true)
-                  runCatching { bridge.call("player.preloadNext"''',
-          )
-          replace(
-              player, '''        var attempt = 0
-                  while (true) {
-                      try {
-                          return bridge.call(method, args, timeoutMs, label = label)''',
-              '''        if (method == "player.play" || method == "player.next" || method == "player.previous" ||
-                      method == "queue.skipTo" || method == "player.resume"
-                  ) ensureLowestQuality(recheck = true)
-                  var attempt = 0
-                  while (true) {
-                      try {
-                          return bridge.call(method, args, timeoutMs, label = label)''',
-          )
-          replace(
-              player, '''        lastTrackState = shown
-                  setPageState(shown)''',
-              '''        val itemChanged = shown?.item?.uri != lastTrackState?.item?.uri
-                  lastTrackState = shown
-                  setPageState(shown)
-                  if (itemChanged && shown?.item?.kind == ItemKind.TRACK && wantsLowestQuality()) {
-                      scope.launch { ensureLowestQuality() }
-                  }''',
-          )
-          replace(
-              player, '''    suspend fun setAudioQuality(level: String) {
-                  audioQuality = level''',
-              '''    suspend fun setAudioQuality(level: String) {
-                  if (audioQuality != level) lowAccepted = false
-                  audioQuality = level''',
-          )
-          replace(
-              player, '''        mirroring = on
-                  publish()
-                  if (bridge.ready.value) applyAudioQuality()''',
-              '''        mirroring = on
-                  lowAccepted = false
-                  publish()
-                  if (bridge.ready.value) applyAudioQuality()''',
-          )
-          replace(
-              player, '''    private suspend fun applyAudioQuality() {
-                  val level = streamingLevel
-                  runCatching { bridge.call("player.setAudioQuality", buildJsonObject { put("level", level) }) }
-                      .onFailure { bridge.logger?.invoke("audio quality $level not set: ${it.message}") }
-              }''',
-              '''    private fun wantsLowestQuality(): Boolean =
-                  audioQuality == "low" && !mirrored && !remoteActive && !remoteControl && !engineHolds()
-
-              private suspend fun ensureLowestQuality(recheck: Boolean = false) {
-                  if (!wantsLowestQuality() || (lowAccepted && !recheck) || !bridge.ready.value) return
-                  withTimeoutOrNull(850L) {
-                      lowQualityLock.withLock {
-                          if (!wantsLowestQuality() || (lowAccepted && !recheck) || !bridge.ready.value) return@withLock
-                          try {
-                              val answer = bridge.call("player.setAudioQuality",
-                                  buildJsonObject { put("level", "low"); put("verifyLow", true) }, timeoutMs = 750L)
-                              if (wantsLowestQuality() && bridge.ready.value) {
-                                  lowAccepted = answer == kotlinx.serialization.json.JsonPrimitive(true)
-                                  bridge.logger?.invoke(if (lowAccepted) "lowest audio preference accepted" else "lowest audio preference not confirmed")
-                              }
-                          } catch (e: app.myspoti.spotify.bridge.BridgeException) {
-                              bridge.logger?.invoke("lowest audio preference not set: ${e.message}")
-                          }
-                      }
-                  }
-              }
-
-              private suspend fun applyAudioQuality() {
-                  if (wantsLowestQuality()) {
-                      ensureLowestQuality()
-                      return
-                  }
-                  val level = streamingLevel
-                  runCatching { bridge.call("player.setAudioQuality", buildJsonObject { put("level", level) }) }
-                      .onFailure { bridge.logger?.invoke("audio quality $level not set: ${it.message}") }
-              }
-
-              /** A user-requested offline session must not revive a stream on the next WebView load. */
-              fun stopOfflineReplay() {
-                  pausedByUser = true
-                  playingAtLoss = null
-                  pickAfterReload = null
-                  pickBeforeAd = null
-                  pickAfterPause = null
-                  intent = null
-              }''',
-          )
-          replace(player, 'import kotlinx.coroutines.flow.first',
-                  'import kotlinx.coroutines.flow.first\nimport kotlinx.coroutines.sync.withLock')
-
-          context_screen = src / "ui/screens/ContextScreen.kt"
-          replace(
-              context_screen,
-              '''            val force = fresh.also { fresh = false }
-                      val flow = when (type) {''',
-              '''            if (com.music.spotui.data.DataSaver.offlineMode) {
-                          if (_page.value !is Response.Success) {
-                              _page.value = Response.Error(Graph.app.getString(R.string.vn_offline_unavailable))
-                              // Allow the page to load again once the user goes back online.
-                              key = null
-                          }
-                          return@launch
-                      }
-                      val force = fresh.also { fresh = false }
-                      val flow = when (type) {''',
-          )
-          replace(
-              context_screen,
-              '''    remember(type, id) { vm.load(type, id) }
-              val resp by vm.page.collectAsState()''',
-              '''    val offline = com.music.spotui.data.DataSaver.offlineMode
-              remember(type, id, offline) { vm.load(type, id) }
-              val resp by vm.page.collectAsState()''',
-          )
-          replace(
-              context_screen, '                is Response.Success -> ContextContent(navController, vm, r.data)',
-              '                is Response.Success -> ContextContent(navController, vm, visibleOfflineContext(r.data))',
-          )
-          replace(
-              context_screen,
-              '''@OptIn(ExperimentalGlideComposeApi::class, androidx.compose.material3.ExperimentalMaterial3Api::class)
-          @Composable
-          private fun ContextContent''',
-              '''@Composable
-          internal fun visibleOfflineContext(page: ContextPageModel): ContextPageModel {
-              if (!com.music.spotui.data.DataSaver.offlineMode) return page
-              val shown by remember(page) {
-                  derivedStateOf {
-                      page.copy(tracks = page.tracks.filter {
-                          com.music.spotui.data.offline.OfflineStore.isDownloaded(it.spotifyTrackId.ifBlank { it.url })
-                      })
-                  }
-              }
-              return shown
-          }
-
-          @OptIn(ExperimentalGlideComposeApi::class, androidx.compose.material3.ExperimentalMaterial3Api::class)
-          @Composable
-          private fun ContextContent''',
-          )
-
-          immersive_context = src / "ui/immersive/screens/ImmersiveContextScreen.kt"
-          replace(
-              immersive_context,
-              '''    remember(type, id) { vm.load(type, id) }
-              val resp by vm.page.collectAsState()''',
-              '''    val offline = com.music.spotui.data.DataSaver.offlineMode
-              remember(type, id, offline) { vm.load(type, id) }
-              val resp by vm.page.collectAsState()''',
-          )
-          replace(
-              immersive_context, '            is Response.Success -> ImmersiveContextContent(navController, vm, r.data, sleeve)',
-              '''            is Response.Success -> ImmersiveContextContent(navController, vm,
-                          com.music.spotui.ui.screens.visibleOfflineContext(r.data), sleeve)''',
-          )
-
-          replace(
-              player,
-              '''    @Volatile var audioQuality: String = "auto"
-                  private set''',
-              '''    @Volatile var audioQuality: String = "auto"
-                  private set
-              @Volatile private var lowAccepted = false
-              private val lowQualityLock = kotlinx.coroutines.sync.Mutex()''',
-          )
-          replace(
-              song,
-              '    private fun applyQueue(q: app.myspoti.api.Queue?) {',
-              '''    private fun applyQueue(q: app.myspoti.api.Queue?) {
-                  if (com.music.spotui.data.DataSaver.offlineMode) return''',
-          )
-          VNERA_PYTHON
+          # Existing source patch, stored as XZ to fit GitHub Actions' workflow size limit.
+          base64 --decode <<'VNERA_PATCH_XZ' | xz --decompress | bash -e -o pipefail
+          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
+          VNERA_PATCH_XZ
 
       - name: Apply VNEra streaming quality to the native Spotify player
         shell: bash
         run: |
-          python3 <<'VNERA_PYTHON'
-          from pathlib import Path
-
-
-          def replace(path, old, new):
-              text = path.read_text(encoding="utf-8")
-              if text.count(old) != 1:
-                  raise SystemExit(f"Expected one match in {path}: {old[:110]!r}")
-              path.write_text(text.replace(old, new, 1), encoding="utf-8")
-
-
-          core = Path("engine/src/commonMain/kotlin/app/myspoti/engine")
-          resolver = core / "Resolver.kt"
-          replace(
-              resolver,
-              '''    suspend fun resolve(track: SmTrack, filter: Long, lowest: Boolean = false): PlayableMedia {
-                  val file = chooseFile(track, filter, lowest)
-                      ?: throw EngineException.Protocol("no playable file for ${track.metadata.uri}")''',
-              '''    suspend fun resolve(track: SmTrack, file: ChosenFile): PlayableMedia {''',
-          )
-          replace(
-              resolver,
-              '''        fun chooseFile(track: SmTrack, filter: Long, lowest: Boolean = false): ChosenFile? {
-                      for (list in LISTS) {
-                          val best = track.manifest[list].orEmpty()
-                              .filter { it.fileId != null && it.trackType != "VIDEO" }
-                              .mapNotNull { f -> f.format?.toIntOrNull()?.let { f to it } }
-                              .filter { (_, fmt) -> filter == 0L || fmt in 0..62 && (filter shr fmt) and 1L == 1L }
-                              .let { files -> if (lowest) files.minByOrNull { (f, _) -> f.bitrate?.takeIf { it > 0 } ?: Int.MAX_VALUE } else files.maxByOrNull { (f, _) -> f.bitrate ?: 0 } }
-                          if (best != null) {
-                              val (f, fmt) = best
-                              return ChosenFile(f.fileId!!, fmt, f.bitrate ?: 0, f.audioQuality ?: "HIGH", f.gainDb)
-                          }
-                      }
-                      return null
-                  }''',
-              '''        fun chooseFile(track: SmTrack, filter: Long, lowest: Boolean = false, bitrateLimit: Int? = null): ChosenFile? {
-                      val candidates = LISTS.map { list ->
-                          track.manifest[list].orEmpty()
-                              .filter { it.fileId != null && it.trackType != "VIDEO" }
-                              .mapNotNull { file -> file.format?.toIntOrNull()?.let { file to it } }
-                              .filter { (_, format) -> filter == 0L || format in 0..62 && (filter shr format) and 1L == 1L }
-                      }
-                      val preferred = if (bitrateLimit != null && !lowest) {
-                          val known = candidates.flatten().filter { (file, _) -> (file.bitrate ?: 0) > 0 }
-                          known.filter { (file, _) -> file.bitrate!! <= bitrateLimit }
-                              .maxByOrNull { (file, _) -> file.bitrate!! }
-                              ?: known.minByOrNull { (file, _) -> file.bitrate!! }
-                      } else null
-                      val (file, format) = preferred ?: candidates.firstNotNullOfOrNull { files ->
-                          if (lowest) files.minByOrNull { (f, _) -> f.bitrate?.takeIf { it > 0 } ?: Int.MAX_VALUE }
-                          else files.maxByOrNull { (f, _) -> f.bitrate ?: 0 }
-                      } ?: return null
-                      return ChosenFile(file.fileId!!, format, file.bitrate ?: 0, file.audioQuality ?: "HIGH", file.gainDb)
-                  }''',
-          )
-          engine = core / "NativeEngine.kt"
-          replace(
-              engine, '''    private val scope: CoroutineScope,
-          ) {''', '''    private val scope: CoroutineScope,
-              private val bitrateLimit: () -> Int? = { null },
-          ) {''',
-          )
-          replace(
-              engine, '''        val speed: Double = 1.0,
-              )''', '''        val speed: Double = 1.0,
-                  val bitrate: Int = 0,
-                  val codec: String = "",
-              )''',
-          )
-          replace(
-              engine,
-              '''        publishNowTrack(p?.track, positionMs, playing, buffering)
-              }
-
-              private fun publishNowTrack(track: SmTrack?, positionMs: Long, playing: Boolean, buffering: Boolean = false) {''',
-              '''        publishNowTrack(p?.track, positionMs, playing, buffering, p?.media)
-              }
-
-              private fun publishNowTrack(
-                  track: SmTrack?, positionMs: Long, playing: Boolean, buffering: Boolean = false, media: PlayableMedia? = null,
-              ) {''',
-          )
-          replace(
-              engine, '''            effectiveSpeed(m.uri, track.contentType),
-                  )''', '''            effectiveSpeed(m.uri, track.contentType), media?.bitrate ?: 0, media?.codec.orEmpty(),
-                  )''',
-          )
-          for track in ('track', 'nextTrack'):
-              path = engine
-              old = f'Resolver.chooseFile({track}, formatFilter, lowestQuality)'
-              src = path.read_text(encoding="utf-8")
-              assert src.count(old) == (2 if track == 'track' else 1)
-              path.write_text(src.replace(old, f'chooseFile({track})'), encoding="utf-8")
-          replace(engine, '''    var lowestQuality = false''',
-                  '''    var lowestQuality = false
-
-              private fun chooseFile(track: SmTrack): ChosenFile? =
-                  Resolver.chooseFile(track, formatFilter, lowestQuality, bitrateLimit())''')
-          replace(
-              engine, '''            val media = resolver.resolve(track, formatFilter, lowestQuality)
-                      val playback''',
-              '''            val media = resolver.resolve(track, file)
-                      val playback''',
-          )
-          replace(
-              engine, '''            val media = resolver.resolve(track, formatFilter, lowestQuality)
-                      player.preload''',
-              '''            val file = chooseFile(track) ?: return
-                      val media = resolver.resolve(track, file)
-                      player.preload''',
-          )
-
-          app = Path("app/src/main")
-          src = app / "java/com/music/spotui"
-          prefs = src / "data/preferences/QualityPref.kt"
-          replace(
-              prefs, '''    val q = effectiveStreamingQuality(c)
-              runtime.scope.launch''', '''    val q = effectiveStreamingQuality(c)
-              com.music.spotui.di.NativeAudio.updateStreamingQuality(q)
-              runtime.scope.launch''',
-          )
-          native = src / "di/NativeAudio.kt"
-          replace(
-              native, '''    internal val useVneraQueue: Boolean get() = on && vneraQueueEnabled && !mirrors''',
-              '''    internal val useVneraQueue: Boolean get() = on && vneraQueueEnabled && !mirrors
-
-              @Volatile private var streamingQuality = com.music.spotui.data.preferences.StreamingQuality.AUTO
-
-              internal fun updateStreamingQuality(quality: com.music.spotui.data.preferences.StreamingQuality) {
-                  streamingQuality = quality
-              }
-
-              private fun preferredBitrateLimit(): Int? {
-                  if (!useVneraQueue) return null
-                  return when (streamingQuality) {
-                      com.music.spotui.data.preferences.StreamingQuality.AUTO -> null
-                      com.music.spotui.data.preferences.StreamingQuality.LOW -> 24_000
-                      com.music.spotui.data.preferences.StreamingQuality.NORMAL -> 96_000
-                      com.music.spotui.data.preferences.StreamingQuality.HIGH -> 160_000
-                      com.music.spotui.data.preferences.StreamingQuality.VERY_HIGH -> 256_000
-                  }
-              }''',
-          )
-          replace(native, '''        val e = NativeEngine(logged, NativeTokens(spotify.http), OkHttpWebSockets(MyspotiRuntime.apiHttp), Observed(p), AndroidEnvironment, config, scope)''',
-                  '''        val e = NativeEngine(logged, NativeTokens(spotify.http), OkHttpWebSockets(MyspotiRuntime.apiHttp), Observed(p), AndroidEnvironment, config, scope,
-                      bitrateLimit = ::preferredBitrateLimit)''')
-
-          spotify = Path("api-spotify/src/main/kotlin/app/myspoti/spotify/SpotifyPlayer.kt")
-          replace(
-              spotify, '''    /** What the page plays now: bitrate (bit/s, 0 = unknown) and codec ("audio/mp4; codecs=…"). */
-              suspend fun audioInfo(): Pair<Int, String> = runCatching {
-                  val o = bridge.call("player.audioInfo") as? JsonObject ?: return@runCatching 0 to ""
-                  (o["bitrate"]?.jsonPrimitive?.content?.toDoubleOrNull()?.toInt() ?: 0) to (o["mime"]?.jsonPrimitive?.content.orEmpty())
-              }.getOrDefault(0 to "")''',
-              '''    fun nativeAudioInfo(): Pair<Int, String>? =
-                  audio?.takeIf { engineHolds() && !mirrored && !remoteControl && !remoteActive }?.now?.value
-                      ?.let { it.bitrate to it.codec }
-
-              /** What is playing now: bitrate (bit/s, 0 = unknown) and codec. */
-              suspend fun audioInfo(): Pair<Int, String> = nativeAudioInfo() ?: runCatching {
-                  val o = bridge.call("player.audioInfo") as? JsonObject ?: return@runCatching 0 to ""
-                  (o["bitrate"]?.jsonPrimitive?.content?.toDoubleOrNull()?.toInt() ?: 0) to (o["mime"]?.jsonPrimitive?.content.orEmpty())
-              }.getOrDefault(0 to "")''',
-          )
-          stats = src / "ui/components/StatsForNerdsSheet.kt"
-          replace(
-              stats,
-              '''        // The level the page is given (the lowest one while it only mirrors), and what it says it plays aloud.
-                  rows += c.getString(R.string.nerd_requested) to c.getString(streamingLabel(StreamingQuality.of(page.streamingLevel)))''',
-              '''        val native = if (local) null else page.nativeAudioInfo()
-                  val requested = when {
-                      native == null -> StreamingQuality.of(page.streamingLevel)
-                      com.music.spotui.di.NativeAudio.useVneraQueue -> com.music.spotui.data.preferences.effectiveStreamingQuality(c)
-                      else -> StreamingQuality.AUTO
-                  }
-                  rows += c.getString(if (native == null) R.string.nerd_requested else R.string.nerd_native_requested) to
-                      c.getString(streamingLabel(requested))''',
-          )
-          replace(
-              stats,
-              '''            val (bitrate, mime) = page.audioInfo()
-                      rows += c.getString(R.string.nerd_page_reports) to''',
-              '''            val (bitrate, mime) = native ?: page.audioInfo()
-                      rows += c.getString(if (native == null) R.string.nerd_page_reports else R.string.nerd_native_actual) to''',
-          )
-          replace(stats, '''        return NerdSection(title, rows, c.getString(R.string.nerd_spotify_note))''',
-                  '''        return if (native == null) NerdSection(title, rows, c.getString(R.string.nerd_spotify_note))
-                  else NerdSection(c.getString(R.string.nerd_native_spotify), rows, c.getString(R.string.nerd_native_note))''')
-          for lang, title, chosen, actual, note in (
-              ("values", "Spotify (native player)", "Requested quality", "Playing file", "The native player uses the files Spotify makes available for this track and account."),
-              ("values-el", "Spotify (εγγενής player)", "Ζητούμενη ποιότητα", "Αρχείο αναπαραγωγής", "Ο εγγενής player χρησιμοποιεί τα αρχεία που διαθέτει το Spotify για το συγκεκριμένο κομμάτι και λογαριασμό."),
-          ):
-              replace(app / "res" / lang / "strings_future.xml", "</resources>",
-                      f'    <string name="nerd_native_spotify">{title}</string>\n'
-                      f'    <string name="nerd_native_requested">{chosen}</string>\n'
-                      f'    <string name="nerd_native_actual">{actual}</string>\n'
-                      f'    <string name="nerd_native_note">{note}</string>\n'
-                      "</resources>")
-
-          test = Path("engine/src/jvmTest/kotlin/app/myspoti/engine/MirrorModeTest.kt")
-          replace(test, '''    @Test
-              fun now_follows_load_play_pause_and_seek()''', '''    @Test
-              fun requested_bitrate_uses_only_supported_audio_and_falls_back_to_smallest() {
-                  val withDual = SmTrack(track.metadata, track.manifest + (
-                      "file_ids_mp4_dual" to listOf(file('d', 5, 24_000), file('e', 3, 96_000))
-                  ))
-                  val filter = (1L shl 3) or (1L shl 10) or (1L shl 11) or (1L shl 12)
-                  assertEquals(64_000, Resolver.chooseFile(withDual, filter, bitrateLimit = 24_000)!!.bitrate)
-                  assertEquals(24_000, Resolver.chooseFile(withDual, filter or (1L shl 5), bitrateLimit = 24_000)!!.bitrate)
-                  assertEquals(96_000, Resolver.chooseFile(withDual, filter, bitrateLimit = 96_000)!!.bitrate)
-                  assertEquals(128_000, Resolver.chooseFile(withDual, filter, bitrateLimit = 160_000)!!.bitrate)
-                  assertEquals(256_000, Resolver.chooseFile(withDual, filter)!!.bitrate)
-                  assertEquals(64_000, Resolver.chooseFile(withDual, filter, lowest = true, bitrateLimit = 160_000)!!.bitrate)
-              }
-
-              @Test
-              fun now_follows_load_play_pause_and_seek()''')
-          VNERA_PYTHON
+          # Existing source patch, stored as XZ to fit GitHub Actions' workflow size limit.
+          base64 --decode <<'VNERA_PATCH_XZ' | xz --decompress | bash -e -o pipefail
+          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
+          VNERA_PATCH_XZ
 
       - name: Refresh the audio quality sheet when playback changes
         shell: bash
@@ -8017,6 +7149,593 @@ jobs:
           </resources>
           """)
           PY
+
+      - name: Add personal ordering to playlists and local files
+        if: github.ref == 'refs/heads/VNERaBase1.0.10'
+        shell: bash
+        run: |
+          git apply <<'VNERA_PERSONAL_ORDER'
+          --- a/app/src/main/java/com/music/spotui/ui/screens/ContextScreen.kt
+          +++ b/app/src/main/java/com/music/spotui/ui/screens/ContextScreen.kt
+          @@ -684,2 +684,5 @@
+               var sort by remember(p.uri) { mutableStateOf(TrackOrder.load(ctx, p.uri)) }
+          +    val personalMenu = p.type == "playlist" || p.type == "liked"
+          +    var moving by remember(p.uri) { mutableStateOf(false) }
+          +    var selectedGenre by remember(p.uri) { mutableStateOf<com.music.spotui.data.api.LikedGenre?>(null) }
+               var askRemoveDownloads by remember { mutableStateOf(false) }
+          @@ -800,3 +803,2 @@
+               }
+          -    var selectedGenre by remember(p.uri) { mutableStateOf<com.music.spotui.data.api.LikedGenre?>(null) }
+               var playedGenre by remember(p.uri) { mutableStateOf<com.music.spotui.data.api.LikedGenre?>(null) }
+          @@ -813,4 +815,4 @@
+               // "Move" is on (asked on Discord).
+          -    var moving by remember(p.uri) { mutableStateOf(false) }
+          -    val canMove = remember(p, vm.editableContext.value, sort, find) {
+          +    val rowKeys = remember(all, sort.isPersonal) { if (sort.isPersonal) playlistKeys(all) else emptyMap() }
+          +    val canMove = if (sort.isPersonal) p.complete && selectedGenre == null && find.isBlank() && all.size > 1 else remember(p, vm.editableContext.value, sort, find) {
+                   PlaylistReorder.allowed(p.type, vm.editableContext.value, p.isBlend, sort.isCustom, p.complete, find, p.tracks.map { it.rowUid })
+          @@ -826,3 +828,5 @@
+                       val found = if (findable) playTracks.filter { com.music.spotui.ui.components.matchesFind(find, it.title, it.singer, it.album) } else playTracks
+          -            com.music.spotui.ui.components.withRowKeys(if (findable) sort.apply(found) else found) { if (reordering) PlaylistReorder.key(it) else it.id.toString() }
+          +            com.music.spotui.ui.components.withRowKeys(if (sort.isPersonal) sort.arrange(found) { rowKeys.getValue(it) } else if (findable) sort.apply(found) else found) {
+          +                if (reordering) "row:" + (if (sort.isPersonal) rowKeys.getValue(it) else it.rowUid) else it.id.toString()
+          +            }
+                   }
+          @@ -834,3 +838,10 @@
+               drag.rows = rows
+          -    drag.onDrop = { move ->
+          +    drag.rowId = { if (sort.isPersonal) rowKeys[it] ?: playlistKey(it) else it.rowUid }
+          +    drag.onDrop = drop@ { move ->
+          +        if (sort.isPersonal) {
+          +            val ordered = PlaylistReorder.applied(rows, move, drag.rowId) ?: return@drop false
+          +            sort = sort.withPersonalOrder(ordered.map(drag.rowId))
+          +            TrackOrder.save(ctx, p.uri, sort)
+          +            return@drop true
+          +        }
+                   vm.moveRow(move) { ok ->
+          @@ -840,3 +851,3 @@
+               // The page has the new order (or had it put back): its own rows are shown again.
+          -    LaunchedEffect(p, reordering) { drag.settle() }
+          +    LaunchedEffect(p, reordering, sort) { drag.settle() }
+               val pullState = androidx.compose.material3.pulltorefresh.rememberPullToRefreshState()
+          @@ -1064,3 +1075,11 @@
+                                       if (findable && all.isNotEmpty()) {
+          -                                TrackSortButton(sort) { sort = it; TrackOrder.save(ctx, p.uri, it) }
+          +                                TrackSortButton(sort, personalMenu) {
+          +                                    sort = it
+          +                                    moving = it.isPersonal
+          +                                    if (moving) {
+          +                                        find = ""
+          +                                        selectedGenre = null
+          +                                    }
+          +                                    TrackOrder.save(ctx, p.uri, it)
+          +                                }
+                                       }
+          @@ -1239,3 +1258,3 @@
+                   // While a song is moved: the rows in the order under the finger.
+          -        val (listed, keys) = drag.order?.takeIf { reordering }?.let { o -> o to o.map(PlaylistReorder::key) } ?: shown
+          +        val (listed, keys) = drag.order?.takeIf { reordering }?.let { o -> o to o.map(drag::key) } ?: shown
+                   itemsIndexed(listed, key = { i, _ -> keys[i] }) { _, song ->
+          @@ -1251,3 +1270,3 @@
+                           onSaved = { savedInSong = song },
+          -                handle = if (reordering) drag.handle(song.rowUid) else null,
+          +                handle = if (reordering) drag.handle(drag.rowId(song)) else null,
+                       ) }
+          @@ -1750,2 +1769,3 @@
+           enum class TrackSort(val label: Int) {
+          +    PERSONAL(R.string.your_library_sort_order_custom),
+               CUSTOM(R.string.your_library_sort_order_custom),
+          @@ -1761,3 +1781,3 @@
+                   return when (this) {
+          -            CUSTOM -> songs
+          +            PERSONAL, CUSTOM -> songs
+                       TITLE -> songs.sortedWith { a, b -> text.compare(a.title, b.title) }
+          @@ -1776,6 +1796,29 @@
+            */
+          -data class TrackOrder(val sort: TrackSort = TrackSort.CUSTOM, val reversed: Boolean = false) {
+          +data class TrackOrder(
+          +    val sort: TrackSort = TrackSort.CUSTOM,
+          +    val reversed: Boolean = false,
+          +    val personalKeys: List<String> = emptyList(),
+          +) {
+          +    val isPersonal get() = sort == TrackSort.PERSONAL
+          +
+          +    fun choose(option: TrackSort, personalMenu: Boolean): TrackOrder =
+          +        copy(sort = option, reversed = option == sort && !reversed &&
+          +            !(personalMenu && (option == TrackSort.PERSONAL || option == TrackSort.CUSTOM)))
+               val isCustom get() = sort == TrackSort.CUSTOM && !reversed
+           
+          -    fun apply(songs: List<SongsModel>): List<SongsModel> = sort.natural(songs).let { if (reversed) it.asReversed() else it }
+          +    fun apply(songs: List<SongsModel>): List<SongsModel> =
+          +        if (isPersonal) arrange(songs, playlistKeys(songs)::getValue)
+          +        else sort.natural(songs).let { if (reversed) it.asReversed() else it }
+          +
+          +    internal fun <T> arrange(rows: List<T>, key: (T) -> String): List<T> {
+          +        if (personalKeys.isEmpty()) return rows
+          +        val ranks = personalKeys.withIndex().associate { it.value to it.index }
+          +        return rows.sortedBy { ranks[key(it)] ?: Int.MAX_VALUE }
+          +    }
+          +
+          +    internal fun withPersonalOrder(keys: List<String>): TrackOrder {
+          +        val visible = keys.toHashSet()
+          +        val moved = keys.iterator()
+          +        return copy(personalKeys = (personalKeys + keys).distinct().map { if (it in visible) moved.next() else it })
+          +    }
+           
+          @@ -1784,2 +1827,3 @@
+                   val ordered = when (sort) {
+          +            TrackSort.PERSONAL -> arrange(tracks) { it.id.toString() }
+                       TrackSort.CUSTOM -> tracks
+          @@ -1798,5 +1842,7 @@
+                   fun load(context: android.content.Context, uri: String): TrackOrder {
+          -            val v = context.getSharedPreferences(PREFS, android.content.Context.MODE_PRIVATE).getString(uri, null) ?: return TrackOrder()
+          -            val sort = TrackSort.entries.firstOrNull { it.name == v.substringBefore(':') } ?: return TrackOrder()
+          -            return TrackOrder(sort, v.endsWith(":reversed"))
+          +            val prefs = context.getSharedPreferences(PREFS, android.content.Context.MODE_PRIVATE)
+          +            val v = prefs.getString(uri, "").orEmpty()
+          +            val sort = TrackSort.entries.firstOrNull { it.name == v.substringBefore(':') } ?: TrackSort.CUSTOM
+          +            val keys = prefs.getString("personal:$uri", "").orEmpty().lineSequence().filter { it.isNotEmpty() }.toList()
+          +            return TrackOrder(sort, v.endsWith(":reversed"), keys)
+                   }
+          @@ -1805,3 +1851,5 @@
+                       context.getSharedPreferences(PREFS, android.content.Context.MODE_PRIVATE).edit().apply {
+          -                if (order == TrackOrder()) remove(uri) else putString(uri, order.sort.name + if (order.reversed) ":reversed" else "")
+          +                if (order.isCustom) remove(uri) else putString(uri, order.sort.name + if (order.reversed) ":reversed" else "")
+          +                if (order.personalKeys.isEmpty()) remove("personal:$uri")
+          +                else putString("personal:$uri", order.personalKeys.joinToString("\n"))
+                       }.apply()
+          @@ -1813,3 +1861,3 @@
+           @Composable
+          -private fun TrackSortButton(sort: TrackOrder, onSort: (TrackOrder) -> Unit) {
+          +internal fun TrackSortButton(sort: TrackOrder, personalMenu: Boolean = false, onSort: (TrackOrder) -> Unit) {
+               var open by remember { mutableStateOf(false) }
+          @@ -1823,6 +1871,6 @@
+                           modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp))
+          -            TrackSort.entries.forEach { option ->
+          +            sortOptions(personalMenu).forEach { option ->
+                           androidx.compose.material3.DropdownMenuItem(
+          -                    text = { Text(stringResource(option.label), color = if (option == sort.sort) SpotifyGreen else AppText) },
+          -                    trailingIcon = if (option == sort.sort) { {
+          +                    text = { Text(stringResource(sortLabel(option, personalMenu)), color = if (option == sort.sort) SpotifyGreen else AppText) },
+          +                    trailingIcon = if (option == sort.sort && sortHasDirection(option, personalMenu)) { {
+                                   Icon(if (sort.reversed) Icons.Default.ArrowUpward else Icons.Default.ArrowDownward,
+          @@ -1830,3 +1878,3 @@
+                               } } else null,
+          -                    onClick = { open = false; onSort(if (option == sort.sort) sort.copy(reversed = !sort.reversed) else TrackOrder(option)) },
+          +                    onClick = { open = false; onSort(sort.choose(option, personalMenu)) },
+                           )
+          --- a/app/src/main/java/com/music/spotui/ui/screens/PlaylistReorder.kt
+          +++ b/app/src/main/java/com/music/spotui/ui/screens/PlaylistReorder.kt
+          @@ -69,5 +69,2 @@
+               }
+          -
+          -    /** A row's key in the list while its rows can move: its own id, so it keeps its key wherever it goes. */
+          -    fun key(song: SongsModel) = "row:" + song.rowUid
+           }
+          @@ -90,2 +87,5 @@
+               /** Set at every composition by the page: the rows it shows now, and what a drop does. */
+          +    var rowId: (SongsModel) -> String = SongsModel::rowUid
+          +    fun key(song: SongsModel) = "row:" + rowId(song)
+          +
+               var rows: List<SongsModel> = emptyList()
+          @@ -95,3 +95,3 @@
+                   order = rows
+          -        start = rows.map { it.rowUid }
+          +        start = rows.map(rowId)
+                   dragged = uid
+          @@ -103,10 +103,10 @@
+               fun follow() {
+          -        val key = "row:" + (dragged ?: return)
+          +        val draggedKey = "row:" + (dragged ?: return)
+                   val info = listState.layoutInfo.visibleItemsInfo
+          -        val item = info.firstOrNull { it.key == key } ?: return
+          +        val item = info.firstOrNull { it.key == draggedKey } ?: return
+                   val centre = item.offset + offset + item.size / 2f
+          -        val target = info.firstOrNull { it.key != key && (it.key as? String)?.startsWith("row:") == true && centre.toInt() in it.offset until it.offset + it.size } ?: return
+          +        val target = info.firstOrNull { it.key != draggedKey && (it.key as? String)?.startsWith("row:") == true && centre.toInt() in it.offset until it.offset + it.size } ?: return
+                   val current = order ?: return
+          -        val from = current.indexOfFirst { PlaylistReorder.key(it) == key }
+          -        val to = current.indexOfFirst { PlaylistReorder.key(it) == target.key }
+          +        val from = current.indexOfFirst { key(it) == draggedKey }
+          +        val to = current.indexOfFirst { key(it) == target.key }
+                   if (from < 0 || to < 0) return
+          @@ -124,3 +124,3 @@
+                   haptic.performHapticFeedback(HapticFeedbackType.GestureEnd)
+          -        val move = order?.let { PlaylistReorder.rowMove(start, it.map(SongsModel::rowUid), uid) }
+          +        val move = order?.let { PlaylistReorder.rowMove(start, it.map(rowId), uid) }
+                   // Back where it was, or the page could not take it: the rows as the page has them.
+          @@ -189,3 +189,3 @@
+           fun LazyItemScope.movableRow(drag: PlaylistDrag, song: SongsModel, lifted: Color): Modifier {
+          -    val held = drag.dragged == song.rowUid
+          +    val held = drag.dragged == drag.rowId(song)
+               val still = com.music.spotui.ui.look.rememberReduceMotion()
+          @@ -198 +198,22 @@
+           }
+          +
+          +/** Provider row IDs keep duplicates distinct. Some providers only supply track identities. */
+          +internal fun playlistKey(song: SongsModel): String =
+          +    android.net.Uri.encode(song.rowUid.takeIf(String::isNotBlank)?.let { "uid:$it" }
+          +        ?: "track:" + song.url.substringBefore('|').ifBlank { song.id.toString() })
+          +
+          +internal fun playlistKeys(songs: List<SongsModel>): Map<SongsModel, String> {
+          +    val keys = com.music.spotui.ui.components.withRowKeys(songs, ::playlistKey).second
+          +    return java.util.IdentityHashMap<SongsModel, String>().apply {
+          +        songs.forEachIndexed { index, song -> put(song, keys[index]) }
+          +    }
+          +}
+          +
+          +internal fun sortOptions(personalMenu: Boolean) =
+          +    TrackSort.entries.filter { personalMenu || it != TrackSort.PERSONAL }
+          +
+          +internal fun sortHasDirection(option: TrackSort, personalMenu: Boolean) =
+          +    !personalMenu || (option != TrackSort.PERSONAL && option != TrackSort.CUSTOM)
+          +
+          +internal fun sortLabel(option: TrackSort, personalMenu: Boolean) =
+          +    if (personalMenu && option == TrackSort.CUSTOM) app.myspoti.engine.R.string.vn_local_sort_default else option.label
+          --- /dev/null
+          +++ b/app/src/main/java/com/music/spotui/ui/screens/PhonePlaylistOrder.kt
+          @@ -0,0 +1,84 @@
+          +package com.music.spotui.ui.screens
+          +
+          +import android.content.Context
+          +import androidx.compose.foundation.lazy.LazyListState
+          +import androidx.compose.foundation.lazy.LazyItemScope
+          +import androidx.compose.material.icons.Icons
+          +import androidx.compose.material.icons.rounded.DragHandle
+          +import androidx.compose.material3.Icon
+          +import androidx.compose.foundation.layout.padding
+          +import androidx.compose.foundation.layout.size
+          +import androidx.compose.runtime.Composable
+          +import androidx.compose.runtime.getValue
+          +import androidx.compose.runtime.mutableStateOf
+          +import androidx.compose.runtime.rememberUpdatedState
+          +import androidx.compose.runtime.setValue
+          +import androidx.compose.ui.Modifier
+          +import androidx.compose.ui.res.stringResource
+          +import androidx.compose.ui.unit.dp
+          +import app.myspoti.engine.R
+          +import com.music.spotui.data.local.LocalItem
+          +import sh.calvin.reorderable.ReorderableItem
+          +import sh.calvin.reorderable.rememberReorderableLazyListState
+          +
+          +internal class PhonePlaylistOrder(private val context: Context, private val key: String) {
+          +    var sort by mutableStateOf(TrackOrder.load(context, key))
+          +        private set
+          +    var editing by mutableStateOf(false)
+          +        private set
+          +
+          +    fun choose(order: TrackOrder) {
+          +        editing = order.isPersonal
+          +        save(order)
+          +    }
+          +
+          +    fun done() { editing = false }
+          +
+          +    fun move(keys: List<String>) = save(sort.withPersonalOrder(keys))
+          +
+          +    private fun save(order: TrackOrder) {
+          +        sort = order
+          +        TrackOrder.save(context, key, order)
+          +    }
+          +
+          +    fun items(items: List<LocalItem>): List<LocalItem> {
+          +        if (sort.isPersonal) return sort.arrange(items, LocalItem::key)
+          +        if (sort.isCustom) return items
+          +        val tracks = items.mapIndexed { index, item ->
+          +            item.toTrack().copy(id = index.toLong(), dateAddedSeconds = index.toLong())
+          +        }
+          +        return sort.applyLocal(tracks).map { items[it.id.toInt()] }
+          +    }
+          +}
+          +
+          +@Composable
+          +internal fun rememberPhoneOrderRows(
+          +    listState: LazyListState,
+          +    order: PhonePlaylistOrder,
+          +    keys: List<String>,
+          +    enabled: Boolean = order.editing,
+          +): @Composable LazyItemScope.(String, @Composable (Modifier?) -> Unit) -> Unit {
+          +    val liveKeys by rememberUpdatedState(keys)
+          +    val canEdit by rememberUpdatedState(enabled)
+          +    val reorder = rememberReorderableLazyListState(listState) { from, to ->
+          +        if (canEdit) {
+          +            val ids = liveKeys.toMutableList()
+          +            val source = (from.key as? String)?.let(ids::indexOf) ?: -1
+          +            val target = (to.key as? String)?.let(ids::indexOf) ?: -1
+          +            if (source >= 0 && target >= 0 && source != target) {
+          +                ids.add(target, ids.removeAt(source))
+          +                order.move(ids)
+          +            }
+          +        }
+          +    }
+          +    return { key, row ->
+          +        if (enabled) ReorderableItem(reorder, key = key) { row(Modifier.draggableHandle()) }
+          +        else row(null)
+          +    }
+          +}
+          +
+          +@Composable
+          +internal fun PhoneOrderHandle(handle: Modifier) {
+          +    Icon(Icons.Rounded.DragHandle, stringResource(R.string.edit_playlist_items_move_chip),
+          +        modifier = handle.size(40.dp).padding(8.dp))
+          +}
+          --- a/app/src/main/java/com/music/spotui/ui/screens/LibraryExtras.kt
+          +++ b/app/src/main/java/com/music/spotui/ui/screens/LibraryExtras.kt
+          @@ -435,3 +435,3 @@
+           @Composable
+          -private fun LocalItemRow(item: LocalItem, current: Boolean, onClick: () -> Unit) {
+          +private fun LocalItemRow(item: LocalItem, current: Boolean, handle: Modifier? = null, onClick: () -> Unit) {
+               Row(
+          @@ -449,2 +449,3 @@
+                   }
+          +        if (handle != null) PhoneOrderHandle(handle)
+               }
+          @@ -476,2 +477,8 @@
+               }
+          +    val context = LocalContext.current
+          +    val order = remember(context, id) { PhonePlaylistOrder(context, "vnera:phone-playlist:$id") }
+          +    val items = remember(playlist.items, order.sort) { order.items(playlist.items) }
+          +    val tracks = remember(items) { items.map { it.toTrack() } }
+          +    val listState = androidx.compose.foundation.lazy.rememberLazyListState()
+          +    val orderRow = rememberPhoneOrderRows(listState, order, items.map { it.key })
+               if (menu) com.music.spotui.ui.components.LookSheet(onDismissRequest = { menu = false }, containerColor = SheetColor) {
+          @@ -494,3 +501,3 @@
+                       modifier = Modifier.padding(20.dp))
+          -        else LazyColumn(contentPadding = PaddingValues(bottom = com.music.spotui.ui.components.bottomBarsSpace()), modifier = Modifier.fillMaxSize()) {
+          +        else LazyColumn(state = listState, contentPadding = PaddingValues(bottom = com.music.spotui.ui.components.bottomBarsSpace()), modifier = Modifier.fillMaxSize()) {
+                       item {
+          @@ -498,2 +505,5 @@
+                               Spacer(Modifier.weight(1f))
+          +                    if (order.editing) androidx.compose.material3.TextButton(onClick = order::done) {
+          +                        Text(stringResource(R.string.done))
+          +                    } else TrackSortButton(order.sort, personalMenu = true, onSort = order::choose)
+                               Box(
+          @@ -501,3 +511,3 @@
+                                   modifier = Modifier.size(52.dp).pressable(0.92f) {
+          -                            LocalPlayer.play(playlist.items.map { it.toTrack() }, 0, context = playlist.name)
+          +                            LocalPlayer.play(tracks, 0, context = playlist.name)
+                                   }.clip(CircleShape).background(Green),
+          @@ -508,3 +518,12 @@
+                       }
+          -            localItems(playlist.items, playlist.name) { LocalPlaylists.remove(id, it.key) }
+          +            itemsIndexed(items, key = { _, item -> item.key }) { index, item ->
+          +                orderRow(item.key) { handle ->
+          +                    val np = SongPlayer.nowPlaying.value
+          +                    SwipeToRemove(item.key, onRemove = { LocalPlaylists.remove(id, item.key) }) {
+          +                        LocalItemRow(item, LocalPlayer.active.value && np.uri == "local:${tracks[index].id}", handle) {
+          +                            LocalPlayer.play(tracks, index, context = playlist.name)
+          +                        }
+          +                    }
+          +                }
+          +            }
+                   }
+          --- a/app/src/main/java/com/music/spotui/ui/immersive/screens/ImmersiveContextScreen.kt
+          +++ b/app/src/main/java/com/music/spotui/ui/immersive/screens/ImmersiveContextScreen.kt
+          @@ -55,2 +55,3 @@
+           import androidx.compose.material.icons.rounded.SwapVert
+          +import androidx.compose.material.icons.rounded.Check
+           import androidx.compose.material.icons.rounded.ArrowDownward
+          @@ -144,3 +145,7 @@
+           import com.music.spotui.ui.screens.TrackOrder
+          -import com.music.spotui.ui.screens.TrackSort
+          +import com.music.spotui.ui.screens.playlistKey
+          +import com.music.spotui.ui.screens.playlistKeys
+          +import com.music.spotui.ui.screens.sortOptions
+          +import com.music.spotui.ui.screens.sortHasDirection
+          +import com.music.spotui.ui.screens.sortLabel
+           import com.music.spotui.ui.viewmodel.PlayerViewModel
+          @@ -272,2 +277,5 @@
+               var sort by remember(p.uri) { mutableStateOf(TrackOrder.load(context, p.uri)) }
+          +    val personalMenu = p.type == "playlist" || p.type == "liked"
+          +    var moving by remember(p.uri) { mutableStateOf(false) }
+          +    var selectedGenre by remember(p.uri) { mutableStateOf<com.music.spotui.data.api.LikedGenre?>(null) }
+               var sortMenu by remember { mutableStateOf(false) }
+          @@ -348,4 +356,11 @@
+                   onDismiss = { sortMenu = false },
+          +        manualOrder = personalMenu,
+                   onSort = {
+                       sort = it
+          +            moving = it.isPersonal
+          +            if (moving) {
+          +                finding = false
+          +                find = ""
+          +                selectedGenre = null
+          +            }
+                       TrackOrder.save(context, p.uri, it)
+          @@ -404,3 +419,2 @@
+               }
+          -    var selectedGenre by remember(p.uri) { mutableStateOf<com.music.spotui.data.api.LikedGenre?>(null) }
+               var playedGenre by remember(p.uri) { mutableStateOf<com.music.spotui.data.api.LikedGenre?>(null) }
+          @@ -417,4 +431,4 @@
+               // "Move" is on, as on the Classic page.
+          -    var moving by remember(p.uri) { mutableStateOf(false) }
+          -    val canMove = remember(p, vm.editableContext.value, sort, find) {
+          +    val rowKeys = remember(all, sort.isPersonal) { if (sort.isPersonal) playlistKeys(all) else emptyMap() }
+          +    val canMove = if (sort.isPersonal) p.complete && selectedGenre == null && find.isBlank() && all.size > 1 else remember(p, vm.editableContext.value, sort, find) {
+                   PlaylistReorder.allowed(p.type, vm.editableContext.value, p.isBlend, sort.isCustom, p.complete, find, p.tracks.map { it.rowUid })
+          @@ -429,3 +443,5 @@
+                       val found = if (findable) playTracks.filter { matchesFind(find, it.title, it.singer, it.album) } else playTracks
+          -            withRowKeys(if (findable) sort.apply(found) else found) { if (reordering) PlaylistReorder.key(it) else it.id.toString() }
+          +            withRowKeys(if (sort.isPersonal) sort.arrange(found) { rowKeys.getValue(it) } else if (findable) sort.apply(found) else found) {
+          +                if (reordering) "row:" + (if (sort.isPersonal) rowKeys.getValue(it) else it.rowUid) else it.id.toString()
+          +            }
+                   }
+          @@ -471,3 +487,10 @@
+               drag.rows = rows
+          -    drag.onDrop = { move ->
+          +    drag.rowId = { if (sort.isPersonal) rowKeys[it] ?: playlistKey(it) else it.rowUid }
+          +    drag.onDrop = drop@ { move ->
+          +        if (sort.isPersonal) {
+          +            val ordered = PlaylistReorder.applied(rows, move, drag.rowId) ?: return@drop false
+          +            sort = sort.withPersonalOrder(ordered.map(drag.rowId))
+          +            TrackOrder.save(context, p.uri, sort)
+          +            return@drop true
+          +        }
+                   vm.moveRow(move) { ok ->
+          @@ -477,3 +500,3 @@
+               // The page has the new order (or had it put back): its own rows are shown again.
+          -    LaunchedEffect(p, reordering) { drag.settle() }
+          +    LaunchedEffect(p, reordering, sort) { drag.settle() }
+               val findFocus = remember { FocusRequester() }
+          @@ -588,3 +611,3 @@
+                       // While a song is moved: the rows in the order under the finger.
+          -            val (listed, keys) = drag.order?.takeIf { reordering }?.let { o -> o to o.map(PlaylistReorder::key) } ?: shown
+          +            val (listed, keys) = drag.order?.takeIf { reordering }?.let { o -> o to o.map(drag::key) } ?: shown
+                       itemsIndexed(listed, key = { i, _ -> keys[i] }) { index, song ->
+          @@ -616,3 +639,3 @@
+                                                   tint = Immersive.TextSecondary,
+          -                                        modifier = Modifier.padding(start = if (m != null) 8.dp else 0.dp).then(drag.handle(song.rowUid)).size(28.dp),
+          +                                        modifier = Modifier.padding(start = if (m != null) 8.dp else 0.dp).then(drag.handle(drag.rowId(song))).size(28.dp),
+                                               )
+          @@ -689,3 +712,8 @@
+                               )
+          -                    if (findable) ImmersiveBarAction(
+          +                    if (sort.isPersonal && reordering) ImmersiveBarAction(
+          +                        icon = Icons.Rounded.Check,
+          +                        contentDescription = stringResource(R.string.done),
+          +                        onClick = { moving = false },
+          +                        tint = Immersive.Accent,
+          +                    ) else if (findable) ImmersiveBarAction(
+                                   icon = Icons.Rounded.SwapVert,
+          @@ -991,3 +1019,3 @@
+           @Composable
+          -internal fun TrackSortSheet(sort: TrackOrder, onDismiss: () -> Unit, customLabel: Int = TrackSort.CUSTOM.label, onSort: (TrackOrder) -> Unit) {
+          +internal fun TrackSortSheet(sort: TrackOrder, onDismiss: () -> Unit, manualOrder: Boolean = false, onSort: (TrackOrder) -> Unit) {
+               ImmersiveGlassSheet(onDismiss) {
+          @@ -999,4 +1027,5 @@
+                       )
+          -            for (option in TrackSort.entries) {
+          +            for (option in sortOptions(manualOrder)) {
+                           val selected = option == sort.sort
+          +                val directional = sortHasDirection(option, manualOrder)
+                           Row(
+          @@ -1006,3 +1035,3 @@
+                                   .clickable(role = Role.Button) {
+          -                            onSort(if (selected) sort.copy(reversed = !sort.reversed) else TrackOrder(option))
+          +                            onSort(sort.choose(option, manualOrder))
+                                       onDismiss()
+          @@ -1012,3 +1041,3 @@
+                               Text(
+          -                        text = stringResource(if (option == TrackSort.CUSTOM) customLabel else option.label),
+          +                        text = stringResource(sortLabel(option, manualOrder)),
+                                   style = Immersive.Body.copy(color = if (selected) Immersive.Accent else Immersive.Text),
+          @@ -1016,3 +1045,3 @@
+                               )
+          -                    if (selected) {
+          +                    if (selected && directional) {
+                                   Icon(
+          --- a/app/src/main/java/com/music/spotui/ui/immersive/pages/ImmersiveActivityScreens.kt
+          +++ b/app/src/main/java/com/music/spotui/ui/immersive/pages/ImmersiveActivityScreens.kt
+          @@ -98,3 +98,5 @@
+           import com.music.spotui.ui.screens.LocalFoldersSheet
+          -import com.music.spotui.ui.screens.TrackOrder
+          +import com.music.spotui.ui.screens.PhonePlaylistOrder
+          +import com.music.spotui.ui.screens.PhoneOrderHandle
+          +import com.music.spotui.ui.screens.rememberPhoneOrderRows
+           import com.music.spotui.ui.screens.VnFpsPref
+          @@ -208,5 +210,6 @@
+               val sorting = VnFpsPref.localFileSort
+          -    val sortKey = "vnera:local-files"
+          -    var sort by remember(context) { mutableStateOf(TrackOrder.load(context, sortKey)) }
+          +    val order = remember(context) { PhonePlaylistOrder(context, "vnera:local-files") }
+          +    val sort = order.sort
+               var sortOpen by remember { mutableStateOf(false) }
+          +    val canEdit = sorting && order.editing
+               val ordered = remember(tracks, sorting, sort) {
+          @@ -214,7 +217,9 @@
+               }
+          +    val listState = rememberLazyListState()
+          +    val orderRow = rememberPhoneOrderRows(listState, order, ordered.map { it.id.toString() }, canEdit)
+               if (sorting && sortOpen) TrackSortSheet(
+          -        sort, onDismiss = { sortOpen = false }, customLabel = R.string.vn_local_sort_default,
+          +        sort, onDismiss = { sortOpen = false }, manualOrder = true,
+               ) {
+          -        sort = it
+          -        TrackOrder.save(context, sortKey, it)
+          +        order.choose(it)
+          +        if (order.editing) find = ""
+               }
+          @@ -225,2 +230,3 @@
+                   title = title,
+          +        listState = listState,
+                   subtitle = if (granted && tracks != null) pluralStringResource(R.plurals.local_files_count, n, n) else null,
+          @@ -229,3 +235,6 @@
+                       {
+          -                if (sorting && n > 0) ImmersiveBarAction(
+          +                if (canEdit) ImmersiveBarAction(
+          +                    Icons.Rounded.Check, stringResource(R.string.done), onClick = order::done,
+          +                    tint = Immersive.Accent,
+          +                ) else if (sorting && n > 0) ImmersiveBarAction(
+                               Icons.Rounded.SwapVert, stringResource(R.string.filter_and_sort_sort_section_title),
+          @@ -267,3 +276,6 @@
+                           }
+          -                item(key = "find") {
+          +                if (canEdit) item(key = "reorder-hint") {
+          +                    SectionHeader(stringResource(R.string.playlist_reorder_hint))
+          +                }
+          +                if (!canEdit) item(key = "find") {
+                               ImmersiveSearchField(
+          @@ -278,5 +290,5 @@
+                           }
+          -                items(shown, key = { it.id }) { t ->
+          +                items(shown, key = { it.id.toString() }) { t ->
+                               val current = playingLocal && np.uri == "local:${t.id}"
+          -                    Column(immersiveItemPlacement()) {
+          +                    val row: @Composable (Modifier?) -> Unit = { handle ->
+                                   com.music.spotui.ui.components.LocalFileSwipeToQueue(t, strip = Immersive.Accent, iconTint = Color.White, background = Immersive.Page) {
+          @@ -288,2 +300,3 @@
+                                           onMore = { adding = t },
+          +                                trailing = if (handle == null) null else ({ PhoneOrderHandle(handle) }),
+                                       )
+          @@ -291,2 +304,4 @@
+                               }
+          +                    if (canEdit) orderRow(t.id.toString(), row)
+          +                    else Column(immersiveItemPlacement()) { row(null) }
+                           }
+          --- a/app/src/main/java/com/music/spotui/ui/immersive/pages/ImmersiveLibraryPages.kt
+          +++ b/app/src/main/java/com/music/spotui/ui/immersive/pages/ImmersiveLibraryPages.kt
+          @@ -8,2 +8,8 @@
+           import androidx.compose.foundation.lazy.rememberLazyListState
+          +import androidx.compose.material.icons.rounded.Check
+          +import androidx.compose.material.icons.rounded.SwapVert
+          +import com.music.spotui.ui.immersive.screens.TrackSortSheet
+          +import com.music.spotui.ui.screens.PhonePlaylistOrder
+          +import com.music.spotui.ui.screens.PhoneOrderHandle
+          +import com.music.spotui.ui.screens.rememberPhoneOrderRows
+           import androidx.compose.material.icons.Icons
+          @@ -207,5 +213,12 @@
+               val playingHere = LocalPlayer.active.value && LocalPlayer.contextName == playlist.name
+          -    val tracks = playlist.items.map { it.toTrack() }
+          +    val order = remember(context, id) { PhonePlaylistOrder(context, "vnera:phone-playlist:$id") }
+          +    var sortOpen by remember { mutableStateOf(false) }
+          +    if (sortOpen) TrackSortSheet(order.sort, { sortOpen = false }, manualOrder = true, onSort = order::choose)
+          +    val items = remember(playlist.items, order.sort) { order.items(playlist.items) }
+          +    val tracks = remember(items) { items.map { it.toTrack() } }
+          +    val listState = rememberLazyListState()
+          +    val orderRow = rememberPhoneOrderRows(listState, order, items.map { it.key })
+               ImmersivePage(
+                   title = playlist.name,
+          +        listState = listState,
+                   subtitle = stringResource(R.string.local_playlist_subtitle) + " • " +
+          @@ -214,2 +227,5 @@
+                   actions = {
+          +            if (order.editing) ImmersiveBarAction(Icons.Rounded.Check, stringResource(R.string.done), onClick = order::done)
+          +            else if (items.isNotEmpty()) ImmersiveBarAction(Icons.Rounded.SwapVert,
+          +                stringResource(R.string.filter_and_sort_sort_section_title), onClick = { sortOpen = true })
+                       ImmersiveBarAction(Icons.Rounded.MoreHoriz, stringResource(R.string.content_description_context_menu), onClick = { menu = true })
+          @@ -234,5 +250,5 @@
+                   }
+          -        itemsIndexed(playlist.items, key = { _, item -> item.key }) { index, item ->
+          +        itemsIndexed(items, key = { _, item -> item.key }) { index, item ->
+                       val current = LocalPlayer.active.value && np.uri == "local:${tracks[index].id}"
+          -            Column(Modifier.animateItem()) {
+          +            orderRow(item.key) { handle ->
+                           ImmersiveSwipeToRemove(item.key, onRemove = { LocalPlaylists.remove(id, item.key) }) {
+          @@ -245,2 +261,3 @@
+                                   onClick = { LocalPlayer.play(tracks, index, context = playlist.name) },
+          +                        trailing = if (handle == null) null else ({ PhoneOrderHandle(handle) }),
+                               )
+          VNERA_PERSONAL_ORDER
 
       - name: Build Debug APK
         run: |
