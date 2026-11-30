@@ -6495,223 +6495,41 @@ jobs:
         if: github.ref == 'refs/heads/VNERaBase1.0.10'
         shell: bash
         run: |1
-         set -euo pipefail
-         cat > engine-android/src/main/kotlin/app/myspoti/engine/android/SteadyVolumeProcessor.kt <<'VNERA_KOTLIN'
-         package app.myspoti.engine.android
-
-         import androidx.annotation.OptIn
-         import androidx.media3.common.C
-         import androidx.media3.common.audio.AudioProcessor
-         import androidx.media3.common.audio.BaseAudioProcessor
-         import androidx.media3.common.util.UnstableApi
-         import java.nio.ByteBuffer
-         import java.nio.ByteOrder
-         import kotlin.math.abs
-         import kotlin.math.exp
-         import kotlin.math.max
-         import kotlin.math.min
-         import kotlin.math.sqrt
-
-         enum class SteadyVolumeMode(val targetRms: Float) {
-             OFF(0f), QUIET(0.050f), NORMAL(0.089f), LOUD(0.133f), BASS(0.079f),
-         }
-
-         /** Shared gain stage. Its caller owns the interleaved buffer and the playback clock. */
-         class SteadyVolumeGain {
-             private var bass = FloatArray(0)
-             private var rate = 0
-             private var lowPass = 0f
-             private var glide = 0f
-             private var peakRelease = 0f
-             private var mode = SteadyVolumeMode.OFF
-             private var measuring = false
-             private var energy = 0.0
-             private var average = 0.0
-             private var samples = 0
-             private var target = 1f
-             private var gain = 1f
-             private var ceilingGain = 1f
-
-             fun configure(sampleRate: Int, channels: Int) {
-                 rate = sampleRate
-                 bass = FloatArray(channels)
-                 lowPass = 1f - exp(-2f * Math.PI.toFloat() * 140f / rate)
-                 glide = 1f - exp(-1f / (0.9f * rate))
-                 peakRelease = 1f - exp(-1f / (0.09f * rate))
-                 clear()
-             }
-
-             private fun resetMeter() {
-                 bass.fill(0f)
-                 energy = 0.0
-                 average = 0.0
-                 samples = 0
-             }
-
-             fun clear() {
-                 resetMeter()
-                 target = 1f
-                 gain = 1f
-                 ceilingGain = 1f
-             }
-
-             fun begin(next: SteadyVolumeMode, measure: Boolean): Boolean {
-                 measuring = measure
-                 if (next != mode) {
-                     if (next == SteadyVolumeMode.OFF || mode == SteadyVolumeMode.OFF) clear()
-                     else if ((next == SteadyVolumeMode.BASS) != (mode == SteadyVolumeMode.BASS)) resetMeter()
-                     mode = next
-                     if (average > 0) setTarget()
-                 }
-                 return mode != SteadyVolumeMode.OFF
-             }
-
-             private fun setTarget() {
-                 target = (mode.targetRms / sqrt(average)).toFloat().coerceIn(0.18f, 2f)
-             }
-
-             fun process(frame: FloatArray) {
-                 val preserveBass = mode == SteadyVolumeMode.BASS
-                 for (ch in frame.indices) {
-                     val x = frame[ch]
-                     if (preserveBass) {
-                         bass[ch] += lowPass * (x - bass[ch])
-                         frame[ch] = x - bass[ch]
-                     }
-                     if (measuring) energy += frame[ch].toDouble() * frame[ch]
-                 }
-                 if (measuring && ++samples >= rate / 10) {
-                     val block = energy / (samples * frame.size)
-                     if (block > 0.00001) {
-                         average = if (average == 0.0) block else average * 0.97 + block * 0.03
-                         setTarget()
-                     }
-                     samples = 0
-                     energy = 0.0
-                 }
-                 gain += (target - gain) * glide
-                 var peak = 0f
-                 for (ch in frame.indices) {
-                     frame[ch] = frame[ch] * gain + if (preserveBass) bass[ch] else 0f
-                     peak = max(peak, abs(frame[ch]))
-                 }
-                 ceilingGain = min(ceilingGain + (1f - ceilingGain) * peakRelease, 0.89f / max(peak, 0.89f))
-                 for (ch in frame.indices) frame[ch] *= ceilingGain
-             }
-         }
-
-         @OptIn(UnstableApi::class)
-         class SteadyVolumeProcessor(private val mode: () -> SteadyVolumeMode) : BaseAudioProcessor() {
-             private val gain = SteadyVolumeGain()
-             private var frame = FloatArray(0)
-             private var floating = false
-
-             override fun onConfigure(inputAudioFormat: AudioProcessor.AudioFormat): AudioProcessor.AudioFormat {
-                 val enc = inputAudioFormat.encoding
-                 if (inputAudioFormat.sampleRate <= 0 || inputAudioFormat.channelCount <= 0 ||
-                     (enc != C.ENCODING_PCM_16BIT && enc != C.ENCODING_PCM_FLOAT)
-                 ) return AudioProcessor.AudioFormat.NOT_SET
-                 floating = enc == C.ENCODING_PCM_FLOAT
-                 frame = FloatArray(inputAudioFormat.channelCount)
-                 gain.configure(inputAudioFormat.sampleRate, frame.size)
-                 return inputAudioFormat
-             }
-
-             override fun onFlush() = gain.clear()
-
-             override fun queueInput(inputBuffer: ByteBuffer) {
-                 val out = replaceOutputBuffer(inputBuffer.remaining())
-                 if (gain.begin(mode(), true)) {
-                     val count = inputBuffer.remaining() / (frame.size * if (floating) 4 else 2)
-                     inputBuffer.order(ByteOrder.nativeOrder())
-                     repeat(count) {
-                         for (ch in frame.indices) frame[ch] = if (floating) inputBuffer.float else inputBuffer.short / 32768f
-                         gain.process(frame)
-                         for (x in frame) {
-                             if (floating) out.putFloat(x) else out.putShort((x * 32768f).toInt().toShort())
-                         }
-                     }
-                 }
-                 out.put(inputBuffer).flip()
-             }
-         }
-         VNERA_KOTLIN
-         python3 <<'PYTHON'
-         from pathlib import Path
-
-         root = Path("app/src/main/java/com/music/spotui/di")
-         def edit(path, *changes):
-             source = path.read_text()
-             for before, after in changes:
-                 assert source.count(before) == 1, (path, before)
-                 source = source.replace(before, after, 1)
-             path.write_text(source)
-
-         edit(root / "EqualizerProcessor.kt",
-             ("import androidx.media3.common.C", """import app.myspoti.engine.android.SteadyVolumeGain
-         import app.myspoti.engine.android.SteadyVolumeMode
-         import androidx.media3.common.C"""),
-             ("class EqualizerProcessor(private val source: () -> EqTuning? = { Equalizer.current }) : BaseAudioProcessor() {", """class EqualizerProcessor(
-             private val volumeMode: () -> SteadyVolumeMode = { SteadyVolumeMode.OFF },
-             private val measureVolume: () -> Boolean = { true },
-             private val source: () -> EqTuning? = { Equalizer.current },
-         ) : BaseAudioProcessor() {
-             private val steadyGain = SteadyVolumeGain()"""),
-             ("        frame = FloatArray(channels)", "        frame = FloatArray(channels)\n        steadyGain.configure(sampleRate, channels)"),
-             ("    override fun onFlush() {", "    override fun onFlush() {\n        steadyGain.clear()"),
-             ("        if (target == null && settledFlat()) {", """        val mode = volumeMode()
-                 val normalize = steadyGain.begin(mode, mode != SteadyVolumeMode.OFF && measureVolume())
-                 if (target == null && settledFlat() && !normalize) {"""),
-             ("""                var peak = 0f
-                         for (c in 0 until channels) {
-                             var s = if (float) inputBuffer.float else inputBuffer.short * (1f / 32768f)
-                             for (k in 0 until n) s = section(active[k], c, s)""", """                var peak = 0f
-                         for (c in 0 until channels) frame[c] = if (float) inputBuffer.float else inputBuffer.short * (1f / 32768f)
-                         if (normalize) steadyGain.process(frame)
-                         for (c in 0 until channels) {
-                             var s = frame[c]
-                             for (k in 0 until n) s = section(active[k], c, s)"""))
-
-         edit(root / "LocalPlayer.kt",
-             ("""            return com.music.spotui.automix.SegueSink(builder.setAudioProcessors(arrayOf(
-                         stage,
-                         app.myspoti.engine.android.SteadyVolumeProcessor(measure = { !stage.isArmed }) {
-                             com.music.spotui.ui.screens.VnFpsPref.steadyVolume.value
-                         },
-                         EqualizerProcessor(), SpatialProcessor(),
-                     )).build(), stage)""", """            val equalizer = EqualizerProcessor(
-                         volumeMode = { com.music.spotui.ui.screens.VnFpsPref.steadyVolume.value },
-                         measureVolume = { !stage.isArmed },
-                     )
-                     return com.music.spotui.automix.SegueSink(builder.setAudioProcessors(arrayOf(stage, equalizer, SpatialProcessor())).build(), stage)"""),
-             ("""            // Match the new item's output; changing volume presets never reconfigures a live sink.
-                     // A deck taking over a mix already uses PCM and keeps that route during the handover.
-                     if (!startingFade && outgoing == null && exo === p) offload(p)
-         """, ""),
-             ("        val p = player()\n        p.shuffleModeEnabled = false", """        val p = player()
-                 offload(p)
-                 p.shuffleModeEnabled = false"""))
-         edit(Path("app/src/test/java/com/music/spotui/di/EqualizerProcessorTest.kt"),
-             ("    @Test fun offIsAnExactCopy() {", """    @Test fun steadyVolumeWithoutEqPreservesFramesAndCanBeDisabled() {
-                 var mode = app.myspoti.engine.android.SteadyVolumeMode.NORMAL
-                 val processor = EqualizerProcessor(volumeMode = { mode }, source = { null })
-                 processor.configure(AudioProcessor.AudioFormat(rate, 2, C.ENCODING_PCM_16BIT))
-                 processor.flush()
-                 val input = sine(440.0, 0.5, rate)
-                 val leveled = run(processor, input)
-                 assertEquals(input.size, leveled.size)
-                 assertTrue(rms(leveled, rate) < rms(input, rate))
-                 mode = app.myspoti.engine.android.SteadyVolumeMode.OFF
-                 assertArrayEquals(input, run(processor, input))
-             }
-
-             @Test fun offIsAnExactCopy() {"""))
-
-         edit(Path("app/src/main/java/com/music/spotui/ui/screens/VnFrameRateManager.kt"),
-             ("Σε αποκωδικοποίηση από τη συσκευή, μπορεί να ενεργοποιηθεί στο επόμενο κομμάτι.",
-              "Σε αποκωδικοποίηση από το υλικό, εφαρμόζεται στην επόμενη έναρξη αναπαραγωγής."))
-
-         PYTHON
+         base64 --decode <<'VNERA_PATCH_XZ' | xz --decompress | bash -e -o pipefail
+         /Td6WFoAAATm1rRGAgAhARwAAAAQz1jM4CUjCyRdADmZSuojhsA5IvQFjnwrKzHQpbZh2TsvEU4nZChk6aL9Va8ROgiGYHEYKrsoXP9xj8iKerEJJWDAVFx5
+         2IiJenDGIioKeUiTe/erLLo5W3Yr9T8Bia67Qk4hJeBCtYmVnZMhBO9xkoXw7qT205vYwViFSLbVSdIE2VTyKO+6IxNlEAGgCmDO2xHAqFb/nbTQjpvaq8Pi
+         bFOUQva5m2j65LEInynmGaMwisTkbCGLfoTIKVUXngt1ipA4nMZ7MRVPRC647iRW7GP+UfHOBP/TYCNUE+YEvSp9LY6yWKCrmb4y/1twRp001Sr/q+O72uk0
+         fw2UE6BtaB8LtR69tHxxjusTmCyMelNaQ25PRmbDGURr5Tt4nOg0ugfZGEuIjjxD+r6GNeBrBPlIL5Rxac1RM5zIVxkLzv9rVK1tzNlfwkTx2r85rqo7BLEv
+         qcws4d0yd8HfysIAw3IuOyXZvqBCtYsvPNcdxZWXtMj/PvddkqlMTV1ayZI6xHTvb7yZqH4ixJCGC7bISzx8GezFpa56svqrvTHYosFfGCNSTYv5ed3D5enc
+         3l9lEyVWnH0lfHeMszOzKcQsJcJOvmqet2QhHnD+nvoCbRVK9U6A3/dqYRvjVkZoKhwfMZLVQ4AIT99V5IcGL0x3AMNaZLGADfr2Ra6uHLxJCVEbiPgc/+5Q
+         sPtu8R2Lmq/jIDEDkGCbztHIMEM5Xry4DRxlrkLr+BWMw29jTA6KGAD89BABLZ9+eH+hIkM6EKJCzxhDZ4rEnyiDix8OcLHHfJLZb0oGhJiemHcxTg+YJSoX
+         jwmPesPd8Wyz64vYHAgX1tT7QnhZfLFkaT5nlkk0jSmVbqEo+on3MP6FOQ7YKt221t9gE1WCXGfCFjD44PYLq4SXA+ROJhMAjcXcRcIHulQsdCdBJ9lpgWph
+         WSQmg5VALvoZwrr77DApV+cx4UeafIyBvjw1zj3SQPSDHMSSRLXeYbGikP10gED37PWdUlwbmBhaI5ozc/WrNZzJFyIE8JbzU/A5en8lE0fvUDbpTEynaWBr
+         sqKJ7BTef5eagT+OLKOvcBk31BbG3l75yfshJnGB3+brq/7mwLHK32/NyuY9/HQYnPnfYa4OkCzJfBk2toCz3veUu2iADEap+Hg/SSRK9dDhvng98HDhbhoy
+         JhtkmvJLh4eh3ebGSUe+P0nhxpRpqeGr0IoMgdMjdvgCZWKUcG9aXVJppNFwGt2k7cwDsycIs3p//9ye1Vr7MNZysk8NTc2SJf7JPg3SB7saCNQvwqgVLKHg
+         cMZ20oLPRBWnFXku05ey2kU5TAVYDvZfyDtQGRPFn5cAs3BsZ21p9HvtVDZW+so2h0CGu/sLuH2nUIgFLWvoHacENXb8D2PM4jQQOE4Dqq3H9cWXQRoJq6bk
+         zEqOenu5FfMJyyW86FmX245HQYVoOdUmADWG9GLzWzjm7qmDlceLz7AEgNIyI0w9co9lRjvHHFflKoe8PEidhU5m2Er6I47sDsLCcd7sTjwopPDlSKVwX5vQ
+         8nv36un/26/KaQAQGvojMnnM3FdvUvcL+YsfO+AjGKQl/xtjJSfmv9rJbrByjQIMRMWKqzxavJbbxuQg8ak6NTEYVjOp0+Aszv8GE2JmJfYDrfktGvL1GX+7
+         tfyMk6RYZY69ULpbyFQrgspJHyHtHvpIxKurMOTE16JRRzVDMECrCvfgwUUcLZuoBsbmEhRlJuQLU50DvPU5ieLM/OkpyT7eTpYnwR3blzViUObWVRkkoKMX
+         TutAv/OcdQ5ENctPVuFmwifpoc/YtXIplS6nGceqVSGPj0UnKCSeBywfxK2bQASPx3WjRI5HJE2VL+7sw3XNk1I+jJHonwNc4Rvts29NwOmqHyMjk2cRZRik
+         DQ10Jmbihcs1G76H7c6FKoQMCeHy+gThftQPbeBPHq/oE6tX5GdlKR9lS6UDKGMI+LHP/Ei82F22Rdcrph4qvVDjKlFkh9Yag7ZpXhr1p4G6r/pCdtNcFSqi
+         1LyhghDjqW+5phd/SNuKunRgVWp3vGVOoc10hdYxqqybnXCyEuGIB4C0/mBmIGMzW+N+S8jy9Olz7P1x5vRCNzrRUpbII0bFVlqlZ+oBiPwxMhO+m5nwHZXb
+         uz+VYuO3KHVBSD0ml9PCxGrarm9ryrxG1lM0sdnLcs9KA/yP0o9b++RiLLJvpKr+ZDhp9qQvA59TNW3BtDOQ0VEZPmBQdNj9UOz4vYQJMLhfAYIWeqh2bOCu
+         p1K3RTE9iBf0M56M0SuerQVzL8EAUczRvg3ApZ3LCT13/BORe02rl0Hu1mC0z2T6x0wxNPA3OdBzFNYSYCK2+r1lLkT2B3y7JDkgyPmKrBT5QZYltXIiuuzY
+         eritC7ypKmCCfaO8vXieL9bTD+3BzCrgolBwQA01kmsoxAQ3Gw+nQAcfwS8YtiAatYGJVdVRgS67OR9qIVGnd86Ow6Sqkc1N57E7q20e8QmIMlVpPrTLeAY3
+         OYTXn0uX/gOIXHSsJWgRA58REep283eH53ewLdviDF+Ueqb/EZthhSj3/EJBPcczyXh4NrhC9BJj+3LPGWP2q+QdAnuFeo+pHRPxKjC1iggPtu5wa+p+7jjL
+         ZNk/JSz7/pJBzXAIUxMJ6hVPbDJS4OFIqloHjDREOi/LKx48i0Gh6FpV0OwUWjwjhuvuO7Q48wzN+9C7R0os/sh6zVyJa8g5qG568wtGFLKj6MQgz2jJKY8Z
+         I0XX9Gc+Uc3v0no4qE3AN4O/DWZFfnupO+JnbYepVrmxExeo8kgzTCLRAwsGNLXXjZPbeKF3Tv8LpXGpMbpmAAdFzhnPwrI8STFoWfpkrAQC6q8kfcfHP1wY
+         S54bODvPW+fBA5gwByvJ3AWMejqC1y1wiEe3dXMxyObf4dCvPZSdVHPj8RXQ5PoRJpf6iJJmSLWwTlAy0GVZ5ras9zjMlyP69AfzhF6USN5uyY31gk9hJRw0
+         fhdIwwlUiuU+NbeVCGZYg7xgu0O3eNGFr42EL1ZsQalo8plvCUYxG+IEAdjo6SPRp8VWIrRAZQwq5wD7Prn86mDJizvi+HSpbcyOxcNakTT3Md8E3EGUg+fC
+         HWOog6rWW83tBhsC2je9I+Y+31kMePO6F4D+RAvYC6rj9ZUrXq4FjzIixlihCP9QtsksxV5Qyu9XiMCqURunWKLdEXZea5XkmmHmAjC0tbOkR3gcXQ9kWxVp
+         FXd1l3qxucIZpmP65iSin3pRurKemSmoXiKVUJYQULjbldKZmxfbvENrBW9rLjOY50R0tAPVUXLeq6EW2a0jbkG04mn6F0Wzg0F//I5HO+mSwchzaA1YoDSi
+         u8lzlctcAP6dQC41/Zoo7EHAmea9e5Sv63Qiqxfe2J7eXQHI3NPJxPHK2u/foqYtbKIKlh+1qf0/32wDOMFOcMw3WoeDoMoV0ROvaFsOSCjliv50p8Bsr6B/
+         ixp3NY/oKEusMURyRIE+oXJv6d0Gza7CK0sCCEHveQyTeZamWBL3XRbGlIZQ5wkYVirWnswlWovKUuOpuuMeks2L8Ihj4cX9bXITtWrcX9mA59C+jvybsn4j
+         yRxYJO95KVnc1r3e73Ls24P8dmciVccw1EliIfF66JtlcLxYRnE7pbTa9nyuS0AOVWxTls1DLnT6eUOIrRJ20ZYgBed+EPw7J9AbzSj3EIkC+FZ39DfbUYsF
+         s+PGINGqJ9R+ejYVlc62ghoMeHuof1Ej+6PzDKJPUVy4pkLqxhyTGVRZ86m/Ql21SbMJGXorEfGzAp7SRKDgrVmxRcpkLYS+yfKOnPute+1KBITODLsEk3QB
+         8kAAADNseLwRvDZ9AAHAFqRKAAAPLhmCscRn+wIAAAAABFla
+         VNERA_PATCH_XZ
 
       - name: Smooth normalization startup and animate home artwork
         if: github.ref == 'refs/heads/VNERaBase1.0.10'
@@ -7038,6 +6856,204 @@ jobs:
          }
          """)
          PYTHON
+
+      - name: Add Spotify playback badge and device-button statistics shortcut
+        run: |1
+         git apply <<'VNERA_PATCH'
+         diff --git a/api-spotify/src/main/kotlin/app/myspoti/spotify/SpotifyPlayer.kt b/api-spotify/src/main/kotlin/app/myspoti/spotify/SpotifyPlayer.kt
+         index 4462ee7..5a8a3cb 100644
+         --- a/api-spotify/src/main/kotlin/app/myspoti/spotify/SpotifyPlayer.kt
+         +++ b/api-spotify/src/main/kotlin/app/myspoti/spotify/SpotifyPlayer.kt
+         @@ -645,2 +645,3 @@ class SpotifyPlayer(private val bridge: Bridge, private val scope: CoroutineScop
+              @Volatile private var lastMedia: Media? = null
+         +    @Volatile private var lastMediaUri: String? = null
+              /** When the watcher read [lastMedia] (its tick's start). */
+         @@ -790,2 +791,3 @@ class SpotifyPlayer(private val bridge: Bridge, private val scope: CoroutineScop
+                      // at once, the song going on where it was.
+         +            val sampledUri = _state.value?.item?.uri
+                      val read = runCatching { readMedia() }
+         @@ -826,2 +828,3 @@ class SpotifyPlayer(private val bridge: Bridge, private val scope: CoroutineScop
+                      lastMedia = media
+         +            lastMediaUri = sampledUri.takeIf { it == _state.value?.item?.uri }
+                      lastMediaAt = now
+         @@ -2332,2 +2335,19 @@ class SpotifyPlayer(private val bridge: Bridge, private val scope: CoroutineScop
+          
+         +    /** Checks playback on this phone, including a Spotify session used as a quiet mirror. */
+         +    fun isTrackPlayingOnPhone(uri: String): Boolean {
+         +        if (remoteControl || remoteActive) return false
+         +        if (engineHolds()) {
+         +            return audio?.now?.value?.let { it.uri == uri && it.playing && !it.buffering } == true
+         +        }
+         +        val state = _state.value ?: return false
+         +        if (!bridge.ready.value || pageSuspect || _adPlaying.value || _stalled.value ||
+         +            state.item?.uri != uri || lastMediaUri != uri || state.isPaused || state.isBuffering
+         +        ) return false
+         +        val tick = if (mirroring) WATCH_MIRROR_TICK_MS else WATCH_TICK_MS
+         +        if (clock() - lastMediaAt > tick + MEDIA_TIMEOUT_MS) return false
+         +        val media = lastMedia ?: return false
+         +        return !media.paused && media.active != false && media.error == null &&
+         +            media.readyState !in 0 until HAVE_FUTURE_DATA
+         +    }
+         +
+              fun nativeAudioInfo(): Pair<Int, String>? =
+         diff --git a/app/src/main/java/com/music/spotui/di/SongPlayer.kt b/app/src/main/java/com/music/spotui/di/SongPlayer.kt
+         index 52b2365..c0ccec7 100644
+         --- a/app/src/main/java/com/music/spotui/di/SongPlayer.kt
+         +++ b/app/src/main/java/com/music/spotui/di/SongPlayer.kt
+         @@ -4182,2 +4182,8 @@ object SongPlayer {
+          
+         +    fun isSpotifyPlayingThisTrack(): Boolean {
+         +        if (!MyspotiRuntime.isStarted || _activeDevice.value != null) return false
+         +        val uri = if (LocalPlayer.active.value) localSpotifyUri(LocalPlayer.current()) else _nowPlaying.value.uri
+         +        return !uri.isNullOrBlank() && MyspotiRuntime.spotify.player.isTrackPlayingOnPhone(uri)
+         +    }
+         +
+              /** The uri a like of the song shown saves ("" or a local: uri for a file of the device). */
+         diff --git a/app/src/main/java/com/music/spotui/ui/immersive/player/ImmersivePlayer.kt b/app/src/main/java/com/music/spotui/ui/immersive/player/ImmersivePlayer.kt
+         index 2a27b66..b2eaaaa 100644
+         --- a/app/src/main/java/com/music/spotui/ui/immersive/player/ImmersivePlayer.kt
+         +++ b/app/src/main/java/com/music/spotui/ui/immersive/player/ImmersivePlayer.kt
+         @@ -1470,2 +1470,3 @@ private fun PlayerControlsBlock(
+                  onOpenDevices = onOpenDevices,
+         +        onHoldDevices = onSourceLong?.takeIf { com.music.spotui.ui.screens.VnFpsPref.playerDeviceStatsHold },
+              )
+         diff --git a/app/src/main/java/com/music/spotui/ui/immersive/player/PlayerControls.kt b/app/src/main/java/com/music/spotui/ui/immersive/player/PlayerControls.kt
+         index 8610a4c..0c0dca9 100644
+         --- a/app/src/main/java/com/music/spotui/ui/immersive/player/PlayerControls.kt
+         +++ b/app/src/main/java/com/music/spotui/ui/immersive/player/PlayerControls.kt
+         @@ -56,3 +56,5 @@ import androidx.compose.material.icons.rounded.Cast
+          import androidx.compose.material.icons.rounded.CastConnected
+         +import androidx.compose.material.icons.rounded.Check
+          import androidx.compose.material.icons.rounded.ChevronRight
+         +import androidx.compose.material.icons.rounded.Close
+          import androidx.compose.material.icons.rounded.Headphones
+         @@ -73,2 +75,3 @@ import com.music.spotui.ui.look.toSwept
+          import androidx.compose.runtime.remember
+         +import androidx.compose.runtime.produceState
+          import androidx.compose.runtime.rememberCoroutineScope
+         @@ -120,2 +123,3 @@ import com.music.spotui.ui.viewmodel.LyricsViewModel
+          import kotlin.math.roundToInt
+         +import kotlinx.coroutines.delay
+          import kotlinx.coroutines.launch
+         @@ -1042,2 +1046,3 @@ private fun PillDivider() {
+          
+         +@OptIn(ExperimentalFoundationApi::class)
+          @Composable
+         @@ -1050,2 +1055,4 @@ private fun PillSegment(
+              width: Dp = PILL_SEGMENT_WIDTH,
+         +    onLongClick: (() -> Unit)? = null,
+         +    spotifyPlaying: Boolean? = null,
+          ) {
+         @@ -1056,9 +1063,8 @@ private fun PillSegment(
+                      .background(if (highlighted) LocalPlayerTint.current.copy(alpha = 0.14f) else Color.Transparent)
+         -            .clickable(
+         +            .combinedClickable(
+                          interactionSource = remember { MutableInteractionSource() },
+                          indication = null,
+         -            ) {
+         -                Haptics.click()
+         -                onClick()
+         -            }
+         +                onClick = { Haptics.click(); onClick() },
+         +                onLongClick = onLongClick,
+         +            )
+                      .semantics { this.contentDescription = contentDescription },
+         @@ -1083,2 +1089,5 @@ private fun PillSegment(
+                  }
+         +        spotifyPlaying?.let {
+         +            SpotifyPlaybackBadge(it, Modifier.align(Alignment.TopEnd).padding(top = 2.dp, end = 2.dp))
+         +        }
+              }
+         @@ -1095,2 +1104,3 @@ private fun BottomGlyph(
+              onLongClick: (() -> Unit)? = null,
+         +    spotifyPlaying: Boolean? = null,
+          ) {
+         @@ -1119,2 +1129,5 @@ private fun BottomGlyph(
+                  )
+         +        spotifyPlaying?.let {
+         +            SpotifyPlaybackBadge(it, Modifier.align(Alignment.TopEnd).padding(top = 3.dp, end = 3.dp))
+         +        }
+              }
+         @@ -1122,2 +1135,14 @@ private fun BottomGlyph(
+          
+         +@Composable
+         +private fun SpotifyPlaybackBadge(playing: Boolean, modifier: Modifier) {
+         +    val tint = if (playing) Color(0xFFB7F1CF) else Color(0xFFF2C7CD)
+         +    val background = if (playing) Color(0xFF1E4734) else Color(0xFF502C34)
+         +    Icon(
+         +        imageVector = if (playing) Icons.Rounded.Check else Icons.Rounded.Close,
+         +        contentDescription = if (playing) "Το Spotify παίζει αυτό το κομμάτι" else "Το Spotify δεν παίζει αυτό το κομμάτι",
+         +        tint = tint,
+         +        modifier = modifier.size(16.dp).background(background, CircleShape).padding(2.dp),
+         +    )
+         +}
+         +
+          @Composable
+         @@ -1136,3 +1161,13 @@ internal fun PlayerActionRow(
+              onOpenDevices: () -> Unit,
+         +    onHoldDevices: (() -> Unit)?,
+          ) {
+         +    val spotifyPlaying = if (com.music.spotui.ui.screens.VnFpsPref.playerIconStyle) {
+         +        val playing by produceState(initialValue = false) {
+         +            while (true) {
+         +                value = SongPlayer.isSpotifyPlayingThisTrack()
+         +                delay(750L)
+         +            }
+         +        }
+         +        playing
+         +    } else null
+              val alwaysModes = com.music.spotui.data.preferences.PlayerModesPref.on
+         @@ -1218,2 +1253,4 @@ internal fun PlayerActionRow(
+                                          highlighted = deviceActive,
+         +                                onLongClick = onHoldDevices,
+         +                                spotifyPlaying = spotifyPlaying,
+                                      )
+         @@ -1226,2 +1263,4 @@ internal fun PlayerActionRow(
+                                      highlighted = deviceActive,
+         +                            onLongClick = onHoldDevices,
+         +                            spotifyPlaying = spotifyPlaying,
+                                  )
+         diff --git a/app/src/main/java/com/music/spotui/ui/screens/VnFrameRateManager.kt b/app/src/main/java/com/music/spotui/ui/screens/VnFrameRateManager.kt
+         index 50af70b..6ed0a2b 100644
+         --- a/app/src/main/java/com/music/spotui/ui/screens/VnFrameRateManager.kt
+         +++ b/app/src/main/java/com/music/spotui/ui/screens/VnFrameRateManager.kt
+         @@ -93,2 +93,3 @@ object VnFpsPref {
+              private const val KEY_PLAYER_ICON_STYLE = "player_icon_style"
+         +    private const val KEY_PLAYER_DEVICE_STATS_HOLD = "player_device_stats_hold"
+              private const val KEY_QUEUE_HOLD_REORDER = "queue_hold_reorder"
+         @@ -175,2 +176,4 @@ object VnFpsPref {
+                  private set
+         +    var playerDeviceStatsHold by mutableStateOf(false)
+         +        private set
+              var manualQueueBadge by mutableStateOf(false)
+         @@ -389,2 +392,3 @@ object VnFpsPref {
+                  playerIconStyle = sp.getBoolean(KEY_PLAYER_ICON_STYLE, false)
+         +        playerDeviceStatsHold = sp.getBoolean(KEY_PLAYER_DEVICE_STATS_HOLD, false)
+                  queueHoldReorder = sp.getBoolean(KEY_QUEUE_HOLD_REORDER, false)
+         @@ -530,2 +534,8 @@ object VnFpsPref {
+          
+         +    fun updatePlayerDeviceStatsHold(c: Context, enabled: Boolean) {
+         +        ensureInit(c)
+         +        playerDeviceStatsHold = enabled
+         +        prefs(c).edit().putBoolean(KEY_PLAYER_DEVICE_STATS_HOLD, enabled).apply()
+         +    }
+         +
+              fun updateQueueMoodsVisible(c: Context, visible: Boolean) {
+         @@ -756,2 +766,3 @@ object VnFpsPref {
+                  KEY_PLAYER_ICON_STYLE,
+         +        KEY_PLAYER_DEVICE_STATS_HOLD,
+                  KEY_QUEUE_PROVIDERS_VISIBLE,
+         @@ -2553,2 +2564,9 @@ fun VnAppearanceSettingsCard(modifier: Modifier = Modifier) {
+                  VnCardDivider()
+         +        VnNativeSwitchRow(
+         +            title = "Στατιστικά με παρατεταμένο πάτημα",
+         +            subtitle = "Κράτα πατημένο το κουμπί συσκευών για να ανοίξεις τα Στατιστικά για σπασίκλες.",
+         +            checked = VnFpsPref.playerDeviceStatsHold,
+         +            onCheckedChange = { VnFpsPref.updatePlayerDeviceStatsHold(c, it) },
+         +        )
+         +        VnCardDivider()
+                  if (VnFpsPref.PLAYER_FOCUS_AVAILABLE) {
+         VNERA_PATCH
 
       - name: Build Debug APK
         run: |
