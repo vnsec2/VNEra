@@ -3217,111 +3217,31 @@ jobs:
 
       - name: Report offered and playable Spotify bitrates
         shell: bash
-        run: |
-          python3 <<'VNERA_PYTHON'
-          from pathlib import Path
-
-          def replace(path, old, new):
-              text = path.read_text(encoding="utf-8")
-              assert text.count(old) == 1, (str(path), old[:100])
-              path.write_text(text.replace(old, new, 1), encoding="utf-8")
-
-          core = Path("engine/src/commonMain/kotlin/app/myspoti/engine")
-          resolver = core / "Resolver.kt"
-          replace(resolver,
-              'class ChosenFile(val fileId: String, val format: Int, val bitrate: Int, val audioQuality: String, val gainDb: Double?)',
-              '''class ChosenFile(
-              val fileId: String, val format: Int, val bitrate: Int, val audioQuality: String, val gainDb: Double?,
-              val offeredBitrates: List<Int> = emptyList(),
-              val playableBitrates: List<Int> = emptyList(),
-              val requestedBitrate: Int? = null,
-          )''')
-          replace(resolver, '            val candidates = LISTS.map { list ->', '            val offered = LISTS.map { list ->')
-          replace(resolver,
-              '''                    .mapNotNull { file -> file.format?.toIntOrNull()?.let { file to it } }
-                              .filter { (_, format) -> filter == 0L || format in 0..62 && (filter shr format) and 1L == 1L }
-                      }
-                      val preferred''',
-              '''                    .mapNotNull { file -> file.format?.toIntOrNull()?.let { file to it } }
-                      }
-                      val candidates = offered.map { files ->
-                          files.filter { (_, format) -> filter == 0L || format in 0..62 && (filter shr format) and 1L == 1L }
-                      }
-                      fun bitrates(files: List<List<Pair<ManifestFile, Int>>>): List<Int> =
-                          files.flatten().mapNotNull { (file, _) -> file.bitrate?.takeIf { it > 0 } }.distinct().sorted()
-                      val preferred''')
-          replace(resolver,
-              '            return ChosenFile(file.fileId!!, format, file.bitrate ?: 0, file.audioQuality ?: "HIGH", file.gainDb)',
-              '''            return ChosenFile(
-                          file.fileId!!, format, file.bitrate ?: 0, file.audioQuality ?: "HIGH", file.gainDb,
-                          offeredBitrates = bitrates(offered),
-                          playableBitrates = bitrates(candidates),
-                          requestedBitrate = targetBitrate.takeUnless { lowest },
-                      )''')
-
-          engine = core / "NativeEngine.kt"
-          replace(engine, '        val codec: String = "",',
-              '''        val codec: String = "",
-                  val offeredBitrates: List<Int> = emptyList(),
-                  val playableBitrates: List<Int> = emptyList(),
-                  val requestedBitrate: Int? = null,''')
-          replace(engine,
-              '''        publishNowTrack(p?.track, positionMs, playing, buffering, p?.media)''',
-              '''        publishNowTrack(p?.track, positionMs, playing, buffering, p)
-          '''.rstrip())
-          replace(engine,
-              '''        track: SmTrack?, positionMs: Long, playing: Boolean, buffering: Boolean = false, media: PlayableMedia? = null,''',
-              '''        track: SmTrack?, positionMs: Long, playing: Boolean, buffering: Boolean = false, playback: Playback? = null,''')
-          replace(engine,
-              '''            effectiveSpeed(m.uri, track.contentType), media?.bitrate ?: 0, media?.codec.orEmpty(),''',
-              '''            effectiveSpeed(m.uri, track.contentType), playback?.media?.bitrate ?: 0, playback?.media?.codec.orEmpty(),
-                      playback?.file?.offeredBitrates.orEmpty(), playback?.file?.playableBitrates.orEmpty(),
-                      playback?.file?.requestedBitrate,''')
-
-          spotify = Path("api-spotify/src/main/kotlin/app/myspoti/spotify/SpotifyPlayer.kt")
-          replace(spotify,
-              '''    fun nativeAudioInfo(): Pair<Int, String>? =
-                  audio?.takeIf { engineHolds() && !mirrored && !remoteControl && !remoteActive }?.now?.value
-                      ?.let { it.bitrate to it.codec }''',
-              '''    fun nativeAudioState(): app.myspoti.engine.NativeEngine.Now? =
-                  audio?.takeIf { engineHolds() && !mirrored && !remoteControl && !remoteActive }?.now?.value
-
-              fun nativeAudioInfo(): Pair<Int, String>? =
-                  nativeAudioState()?.let { it.bitrate to it.codec }''')
-          app = Path("app/src/main")
-          stats = app / "java/com/music/spotui/ui/components/StatsForNerdsSheet.kt"
-          replace(stats, '        val native = if (local) null else page.nativeAudioInfo()',
-                         '        val native = if (local) null else page.nativeAudioState()')
-          replace(stats, '            val (bitrate, mime) = native ?: page.audioInfo()',
-              '''            val (bitrate, mime) = native?.let { it.bitrate to it.codec } ?: page.audioInfo()
-                      if (native != null && bitrate > 0) {
-                          fun rates(values: List<Int>): String =
-                              if (values.isEmpty()) c.getString(R.string.nerd_page_reports_none)
-                              else values.joinToString(" / ") { (it / 1000).toString() } + " kbit/s"
-                          native.requestedBitrate?.let {
-                              rows += c.getString(R.string.nerd_native_load_target) to rates(listOf(it))
-                          }
-                          rows += c.getString(R.string.nerd_native_offered) to rates(native.offeredBitrates)
-                          rows += c.getString(R.string.nerd_native_playable) to rates(native.playableBitrates)
-                      }''')
-          for lang, target, offered, playable in (
-              ("values", "Target at load", "AAC files offered by Spotify", "AAC files playable here"),
-              ("values-el", "Στόχος κατά τη φόρτωση", "AAC που έστειλε το Spotify", "AAC που μπορεί να παίξει"),
-          ):
-              replace(app / "res" / lang / "strings_future.xml", "</resources>",
-                      f'    <string name="nerd_native_load_target">{target}</string>\n'
-                      f'    <string name="nerd_native_offered">{offered}</string>\n'
-                      f'    <string name="nerd_native_playable">{playable}</string>\n'
-                      "</resources>")
-
-          test = Path("engine/src/jvmTest/kotlin/app/myspoti/engine/MirrorModeTest.kt")
-          replace(test, '''        assertEquals(64_000, Resolver.chooseFile(withDual, filter, targetBitrate = 24_000)!!.bitrate)''',
-              '''        val chosen = Resolver.chooseFile(withDual, filter, targetBitrate = 24_000)!!
-                  assertEquals(64_000, chosen.bitrate)
-                  assertEquals(24_000, chosen.requestedBitrate)
-                  assertEquals(listOf(24_000, 64_000, 96_000, 128_000, 256_000), chosen.offeredBitrates)
-                  assertEquals(listOf(64_000, 96_000, 128_000, 256_000), chosen.playableBitrates)''')
-          VNERA_PYTHON
+        run: |1
+         base64 --decode <<'VNERA_PATCH_XZ' | xz --decompress | bash -e -o pipefail
+         /Td6WFoAAATm1rRGAgAhARwAAAAQz1jM4Bg/B0hdADgeStB875BE/WWe4sgWgMNM/xLWriqxpeIs2t5Ffk6yj9CDd5jvSzg8ax5byFiDFI7BshfABe7gZVNn
+         1q94y7xTl6AtKlJ0UnJk09Vp8R4671zz/g070+MU9uPaNCcA4rfpz+1mvKAO2EHoVN/crCjSohjyCuY0zW+lB1yMttpHhlmEMPVVYz/RhjE2y9BvDdVDDDHl
+         6F6tOQhjuO76hb8kKB7xbA0i2nhQTYsK06hUDRUmVk4sA/qyNuGIK+nv7h+yQ5E7TVpf/vNhQGP5eWz8dc/bfJWn/s55ni9+sk0GeFhH9t64FxWlF3Qf2ng6
+         RrdvSeG8oiuLkRgAvOhR6A1bPwj7HYObPJoZX+naOhAQuCVpkDzsVl7sNe+40jceMcLU4/2dcs3qqEjUehdRACJDPUi1b/iMPHOWo4UYLCDOlw0hdCJ0K80Y
+         IeDyus2UfkH5Yi3rLSOfcCPak0F8+bZl92Ug00EPsO/BJ72o/86FaEIxxeGFJ9yvqThd3X9oLc5D9E7U7Iw4D056XlolYGpl66nUWpE6EmYqdQYL9wzBs3uD
+         CYQV9c3V+9nttfHHyd8TBEcvHNu0r0s33XHNLOwk4otE1MV9CuDW+pwZe6AEEfv3dYMLY4Xj8gU1gbzPxJusqYfOO4swe09Pzlo6G92VkchydU72exw0NYYk
+         aqDWXjKgCz5Zp8quXsOfTuPr0p2x1KrYPCClT2R3uc1N4/TAP3qAW8NmjqvCWngMIuCg+5qqKLMj2E0QkcbJS6jvciMm+lqy8mMyS18Xtu4U/ZcCdG3roiZH
+         Sk0zcY0vh6DGALJ2LIlHRooLaSo6EyPq05UG6dlrAUxPe4ojc6D6EbuCXwcJaVKAd7hgeTBwRkq+deh93RT0DIffRJIawYAgH7I6Y8NwzU0co/qb+tVSyzdf
+         3LuX4KMf2njC00Co8+6r/iy0/QkJvJxcU7ubmCV7m+KF6CYayB5sslHkvA/BC6PpMLA04eOziMNNAYB1CR8wHYRzQqSsmTzJJ6yR/BtIsvBAnFJQQdgr5Y12
+         5h6C30Hb6S1nS61OIgyCVjV+fb+/scEsurUJd/AqE2gH4dzqyErFB5QPrsg/mRyVY9xTehXLXruFu0y5lN8Akz3Tj/416SutyJ8DtCBombwL22LwtvDHx2d6
+         Q1shsZfFh0tjCMrHpy0uuiuEzl8NT47We2gvthuKWUHQs4Ogl2E682f8z3Gf/mYjaINoPcMuEL4tPXWZBOzdaoxos2CatyBY+YfMVo+4KnQ8zY3EIlP0HCby
+         MlGSSalK1+JDJ2ZVW65cN+xQfTL3CHdgTA2rodDBwOu0SGBVDm8wRT6MAefqxI0ZbuQd1Hu+Pit7mExLCXla1dPe5OLUEBdd389+VhANRL1qwTu1oRj+W7VX
+         iYqvLJNxKrLD0W0hGTyzoCxfMl5Upvp4sbSLVS5C6B+KxTLYeB4Kc51IrYb58yl75mBYt1zwejCP4EKK1faWesa90VALZVBt6BqnogiwaGqwSJwNVYSO2Jsv
+         4/qBAo+EwsdiiJ4STuYFwDzdRaHyOFcCn5qvCi5/UsdiLpiumE4v6L7TbZvpXlMdzTFuxXvkjTMLUdSm3LZn6auxWJJeeTAlp02ZelMhKKTDtMSNWXU3Ks8D
+         5furJ58n42ZZCIHqW9EYu7TudIk0ryY9qLKVWhAEyHZ6Er+61wsub7IGmyHJBLamdnoKI5h3cQBENHgtbgV480tah4AvxllzMDfFlspSmSD3M31ItR1fB8kW
+         dvnGfWDDfEaC/xI1oFtuDbFWgqKVL3BLLMZbmR0jFPN1CXxROYB8t08iWP/c75vJdBsRiAZ7O1B0BjnzRtB/C91nk8qOPxK8D6w1lVe7CUH1OhjtxTE94s8M
+         lAN5Bps1wIfR4MRxJ/8TlJmE0LgG4nwOm+SmLkR4wQGnCO5ZJdTO1SgmP8XVbioOHgbKDzICmX0YSiH/dSzWYQjHKSflYLcWUeSPO2wjN64Q90JzRstIETGp
+         KnyrOO8uB+Jbk9rKtDAGbzbXVfKMpgBjbmZRFAJvUPgKtbSbpcA1ZLvZR0/X2hqxHkp17ehMWCjvB9nHb8nnOWrMDClAbxoNUeYSB2WxXSv+svhKM2WniOew
+         ftFOKhsqLRrr0OyaVLMhtE6rh/+nRYTsVXmSnAvwFFusUIAnLyMlGZErHLFZJtJN4VrvuaQpP3Tklx1SsVy08iIxBdZH0ItEiL1lBp/WcvLO4+sd3Ajpv+jL
+         veUi2MiGuAgATWb6wJnPDSUdO377w8YX8uGodrQ5BtawFgjMO3PxRrtniWdJ3qtHl6JRKGyrJxDdGbuw5cTuIizb4r2e3UK4LNrAF7WTYOFl9pXOEMdHXcJt
+         O+YMo8LbYpIc25BnQ/ZWyNrYrjyyLbam3krfLxfnEk5I3CDrPF+Ze3OaoUjPzYm/zQaCqETYF4bGs5OUMr7Ookam7mk4fnnRCMN4BGfgmFy7NjkarrYrLoSt
+         LV3ILgAA8AyRVk5LpFAAAeQOwDAAAL44lqOxxGf7AgAAAAAEWVo=
+         VNERA_PATCH_XZ
 
       - name: Delay next-track preload in the VNEra Spotify mirror
         shell: bash
@@ -6527,6 +6447,47 @@ jobs:
          RwaiGrvzp0L6NYYDjoxNu1qwlJxEk4wA9s2MsK6Yi+wHU/ha0EWAQGSarRo112vUM3UEvwJPiOwtmoQQMCtbwdmIT4K6Kx7/6PJk0bFcuHB5aPDVAerX5u1E
          bWL+v+NhbrTRAnoEIjJz8feDCkvFUIHr1HE1/iAO9JthSgIZsZzfWukyhlfLRuUP1YKBnlE0rqrbTbVLv5sQqhwN2eVALBmhHwuT87CvXT4KxngL3bnVHbDE
          VMJ511aIRfpDdiLnKlL70+wd1NuQ1XaA6vl09ykgOQvIpQUkt8+TGVFQx/S/9um1AABfr7ryB8V4BgAB5BucaAAAXu/i6LHEZ/sCAAAAAARZWg==
+         VNERA_PATCH_XZ
+
+      - name: Show an optional weak connection warning for online playback
+        run: |1
+         base64 --decode <<'VNERA_PATCH_XZ' | xz --decompress | bash -e -o pipefail
+         /Td6WFoAAATm1rRGAgAhARwAAAAQz1jM4CidDGJdADOaSuolTRILzDw6j/G2NblOIt3SzBaCH0iRbbvPiIKMYcYH9mQL+nlv42IxrnK7AVXV1QiIUMSGfDly
+         j3s3CWoTjjzYgPtevNsSeSo/J2xRuuNifcQZAV31pYMPIu4C59+g5KyA3MVRO/OoHq+T4c/K0bfpw67oDpyoqu/FNJDUH7TWAHNeqP5//xBNfXS2p4BHmu4Q
+         57L22UpedP9wR7b3Z+Xu9bYsDTL+G0f4cAEssjGQsCiPzXsEma2wABO/N5LF2NudvIcokAwL0WqWB/WnKxiyaXMbT1nfu20/lHLENV1pNlEv7+o/AlWHrA+M
+         rvM/JZplx7eNfV/5DONPC6cHzeQypjL8ViKGm3qSDYqflNHmQF5vPrzpxChcDCyBXljUA3EKY6YUOG92fnGnJ8NsM5DBM5yun7m0ONJaWjNcUuUta5k+oXjv
+         DKAbQ2ZRLjfbUSBCAlsp0lq1edFUAzsikReU+83ztUMmyb3PU6hGJ0psq6VnL2M0NqfjYimFEOUUeRj84lMhzb4l4JnIO5gp+oCMxEtG23HCJK087awB8/xX
+         +ALxiwBiVbBT+BavcfV1+zDZciBHrRbQxQFNFxXv5mIOxrxGXu3IUBf4wNCURVcprFiPwHNeOLmmefqMROU4bWV2gWMIbdsOAu0Kyfgm/3jjfMF7Fp1FHcGL
+         MPI8YwXk064EBBOw4KE2cB5OcTGFtR9HiVYZkzDbe/ahZyCix32hWxziqYPfZL4SYoHKzglHfvtcyCcj4Z4BCNNlIvEVuxwL/3MN6GdPNwqksFvwkwrblHIJ
+         vjJ+FyC47MGLftGlP7t6J/FwohLVgYKS27+eY6Sw8FIdKV8m5fAgfVEXmiZVhG1/9Oy9WvDDFQMedbYIIwq56ieXIIqIVixhSPl+Nm5uMRqBxG6Kw06hzM2S
+         OzEwX9bUvvnp1OhNOAgjUTtIP6+qb59MTBdgiMaKnrbGv0SXgkQ9J0xoVhJaVwIRBh2FuLfGrTJc6EMFTUSZmex8zqaJ0E/goTdI3Vj8MatDW55Q1bAgHHqA
+         QrVnozAAYzXG/4E+UAUGWdoFE/zP56+pvoPy91VoNEUgOKs/+A5hiBM8+dvlhNGnpye74DP7MBKh+d3Nwlk+uVfJx7GC9/uEkAq2kXpD4wFL8dEfK9v6WYat
+         ubr2Y6pdUx9HhNW3IDiYS24OU/K3LRhpd6+tTxuEbogKVpBBwh4dobJepb60hpaMe/eWidaHBj2nxQNchxQrBlXFUqCIdOOFKu+KDtLpvFV2xjgfDIcYrAZv
+         1TWX1Tdb1iHSkDmRFiQtCVNk7ftO7DEgDWqKwLlexAR/hOR27IR/mM/TNLdOplEVNKvlFDQ3v0TPCMSHZuro2a5REbyUG4OxCrLd8PtuMVQ3pa22+47hgdLH
+         TsORQ6miSpkUN1KotPfVUqCkH2GtZPiacJzX1wV+RbGTwReqLxb+4lleg+45RCnpbuhVSzjy4mHCZ+/OElvSc6ajzl3KuqKAR5r1MsM4tLkaLxwPLKZFTYkX
+         72XdZLAvvuSE5I/ueWQI/yUSsNmPAubpIuq7GN9SvUQvPun4IIwrzDH2IBOKFZCIvgvKu2rOVgMIqBA0gELpEjs4RGBaQUWqGYrh8eKhRWZMt3A4Al4QNMJh
+         RqZMIYdWnB2bSNLrkbezUW8YLHEMnq74CUEXwYLNMOCwGSGUGvxpVfJP32KgJCxEeriu3cjrrVjOrIDHPwhBmsWLuu9XKOgaTl9BiZF/PKmaUzibpKYVundj
+         0145EO7V93xD1DbbSQBfue/jePUwfM3LZ9yOVoN4l4MesHBpbhXSEc9ALbecjuyJi7sC5UINNBW7ViAoXhEV3HqZfqxssgeTQcl36qOdtkOfrRh5ptJwuFc3
+         Vb3QsH+hgKlHZB7xic5/gVhD/RiP9OQ/zdZtHEjRAvhu5jlYs7Iu2xmmXAaVI1CJFMND+YaQMbxGs7nS4M8BwCu2t542x0urMm/N0i5/URLZ1zvZ2Kl6bzYD
+         Ch1/7RWWV4Vu4MVy1/6xTTPLZBcODE34jkYj8a0apohEEw/zoEeNHrYKO9AX1wCvSzaCooWWSOjdDzGr++VdTPB83bI2fOcDQ/nxrrRT5DvcES+Zs8B2A78S
+         GkDnpPceHixVPCDcqJhmQkqxp1uUYCVwpOa9qZO2p0gfFOOp0ADcDc74IHoBm8QHlR4OmFBT+mU4KRJw55Cud9g6mk+qKXhi3pZwlriSmqbi31zvtcA8Tvah
+         TeL2PY1Jcp0NHkENdHV7Jz6FQsebUSBDC4VLj2SvIFfVTMGk1bqj+8KVvm8MhH9EYJEy2tdBEIRA5gwzusOcC0y5F1V7WPbjk4F+lUB+PL78m15lLpQe3Glb
+         7UcHDHNDV6gCvVujTQTSYnY23QYdHsejZxivQeP8ilRIT407fpodWqqsdmn8kgt29f4A+fGoHOn8GdHAYzpYbhF7DySy7rxo7LTH320wdD8J58Dr1gjRQBrQ
+         Lm+6M9qMkjX4Z4Dco0FCnXLHOOYXbP2p41QxrWVUgzgjs7jIe8/w1lGUGTPCKS0aZJhZ8vt8qluANQMPoPBNA5YKkaQKIk60T0UBQH7LadMZzJwUjlLYyjvP
+         DpqvOGOHVFc+MIYZMPrviSzBOMzJIeDxHxsI49xz0hu598jq+XeGdlOogfm02Efw73pw5miNN/0VjRcXnOW1f39dQeN78sEWL9oSnpHLH9ODfR1ysfgE76mc
+         d6iWk5WdnfmKZH61vI8wPQ9fVkNjio5i6A9qDo2Gh2pLFBiwzHfqkmJ5yUmFawVrBKO4LC9R+DJIugIg0SV2tA93lqaIqgU/4Txw+2FIBsiybWfo/bFUKxGS
+         kGTPr+6S8C1KRGa+vEJdjHL6AqMTY6Fzd8/O8F0oT5RMw+27xT+VNQS6FTha7zJg8bp9Uxn+2kA2T3SSDros+S6ioMe/6tp9lbbyp4WPZ+piXpP6SrUWkB+b
+         p6Fy60goFI+f5T5o9A8MPvmpDpUuXUcKry1cfnStzuy1jPo56zYdmkuw8fAgbSBhGKP9aSFuz2q1y0Gp4vgfpniEf837HMWiqro57U0HeFkR2VfwaKrQJtw3
+         MbMaf3iBMmHGc0B4F+xx9L88MgPUnv25w8ixHWkXAaa89Y/fuRO68PEPh+5d4PQMQMR92GvM1Ijgrc25pxKoZQXPE2HEyq8kRagsGJMhCbmxUtCB2db88JDm
+         ejYCRF1irJJU1wY0m+0XKp+EKyyX/oxO7gYVqHfnMvDNqTV+ByrF4tkC0UqzawNTWLrG9TzystNsU42U6LpEgUg1OmZn8f9MIP5CRlARe1xnwRAcT22GUsmI
+         sUdjQCH+q6UUOWlolB6niqA+ZlMi7To/r0T0CgR6CxVQ+Tcqsq4zpUZAhIFVXwJ2bQRn8miN7b19eMdtT4wZ6+uNtw5SiOOhgN5c8Bp7WN46DmtiX5PEDoXQ
+         W39dkNsnFnOdZmJowdWFkTTCpGNnrQKFBQ1nWQjbkt2AJArQMC5vZsBgznhmkG4MC/F9vCzupEygHNQ+F2DmCUzrGaM5CSDYHs7fe654i+U3y/rrGbXRqik7
+         v+37/ORH/oggPEcDZ8zI66D+bL4XKvLZ/s612KkkxvZTsXk3oM8Y8577RIA11WPSHrwePweZIswpPKWlYp7Lfh8bnCflZXRUR2Pvkqy3ZZyqdaXi7tjbkvox
+         YCt1Xe5xIjo+OKPaxIkqfZVCLILEVHR25zoXk3BxSb9FBBfHoOqG0UoUDAVzJJXwVj2NHZyj0Yzm5NvNFO0uSXJjKEhGIrrEgzqP4nEa+RRnqdX8/JlFexnT
+         p59ZWoExoGS7wSWmepvAOVceKKpetrc4EX9hoiTNP/Lohm1EZGVC58xVaMHb/f2hsxLc87EryDQ0bfZ2AzRPvxCtnP9Xc9eCWI3zKzXZJ8YFJqKgxI5NoFSr
+         KrcS4mmEzaDvBg5E5Yfg+4+XIcr38+SjhNJ383d6sp5Ie5PBJ4+j6Rh0K81E09wkkJz9eW4dVkPW4ymItKtA5qiVN26nH09M77H8RXOF7fyAt4Pp+fZHRx5N
+         /0mPIbeXa+7s9jAn+9TIjG1+cQ3Turv5Z/k57czz8JvtPLI7SBO+O4YeMpCuAqh37wslVp9EjjrTp+TSCzjQA3v6i3eZPa8XiwsB3RhvVrZAACwp2uU6Jdrq
+         EKmSnac/UWW3geLs97eq6ZBID98Vmi/v4PBvtOeAZjZZQXUnWRqPLtIM053hPsuDm3EAAAAAWHoMkjlFkuUAAf4YnlEAAOeivIyxxGf7AgAAAAAEWVo=
          VNERA_PATCH_XZ
 
       - name: Build Debug APK
