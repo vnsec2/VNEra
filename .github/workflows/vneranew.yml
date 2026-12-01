@@ -5221,274 +5221,56 @@ jobs:
 
       - name: Verify the Spotify handoff and show mirror playback details
         run: |1
-         git apply <<'VNERA_HANDOFF'
-         diff --git a/api-spotify/src/main/kotlin/app/myspoti/spotify/SpotifyPlayer.kt b/api-spotify/src/main/kotlin/app/myspoti/spotify/SpotifyPlayer.kt
-         index d42279d..9b489cf 100644
-         --- a/api-spotify/src/main/kotlin/app/myspoti/spotify/SpotifyPlayer.kt
-         +++ b/api-spotify/src/main/kotlin/app/myspoti/spotify/SpotifyPlayer.kt
-         @@ -2371,2 +2371,20 @@ class SpotifyPlayer(private val bridge: Bridge, private val scope: CoroutineScop
-          
-         +    /** Refresh without pulling the queue. An intervening push takes precedence over this reply. */
-         +    internal suspend fun refreshMirrorPlayback() {
-         +        val sequence = stateSeq
-         +        val response = bridge.call("player.state", timeoutMs = MEDIA_TIMEOUT_MS, quiet = true) as? JsonObject ?: return
-         +        if (sequence == stateSeq && mirroring) {
-         +            onState(playerState(response))
-         +            mirrorMediaWake.trySend(Unit)
-         +        }
-         +    }
-         +
-         +    fun sampledMirrorPositionMs(uri: String, maxAgeMs: Long = WATCH_MIRROR_TICK_MS + MEDIA_TIMEOUT_MS): Long? {
-         +        val media = lastMedia ?: return null
-         +        if (lastMediaUri != uri || media.active == false || media.error != null ||
-         +            !bridge.ready.value || clock() - lastMediaAt > maxAgeMs
-         +        ) return null
-         +        return (media.time * 1_000).toLong().coerceAtLeast(0)
-         +    }
-         +
-              fun nativeAudioInfo(): Pair<Int, String>? =
-         diff --git a/api-spotify/src/main/kotlin/app/myspoti/spotify/sync/EngineSyncPage.kt b/api-spotify/src/main/kotlin/app/myspoti/spotify/sync/EngineSyncPage.kt
-         index b229f76..a91d603 100644
-         --- a/api-spotify/src/main/kotlin/app/myspoti/spotify/sync/EngineSyncPage.kt
-         +++ b/api-spotify/src/main/kotlin/app/myspoti/spotify/sync/EngineSyncPage.kt
-         @@ -171,2 +171,5 @@ class EngineSyncPage(
-               */
-         +    override fun sampledPositionMs(uri: Uri): Long? =
-         +        engine.current.value?.sampledPositionMs(uri)
-         +
-              override suspend fun refreshDevices() {
-         diff --git a/api-spotify/src/main/kotlin/app/myspoti/spotify/sync/SpotifyListenSync.kt b/api-spotify/src/main/kotlin/app/myspoti/spotify/sync/SpotifyListenSync.kt
-         index c3d27c0..2efa4cb 100644
-         --- a/api-spotify/src/main/kotlin/app/myspoti/spotify/sync/SpotifyListenSync.kt
-         +++ b/api-spotify/src/main/kotlin/app/myspoti/spotify/sync/SpotifyListenSync.kt
-         @@ -116,2 +116,3 @@ class SpotifyListenSync(
-              private var firstPlay = false
-         +    private var handoffUri: String? = null
-              /** The play waiting in [sendPlay] is for a new song of the local player (not a play sent again). */
-         @@ -335,3 +336,24 @@ class SpotifyListenSync(
-                  val state = page.state.value
-         -        if (!recoverUnconfirmedMirror(state)) state?.let(::onProviderState)
-         +        val initialUri = handoffUri
-         +        handoffUri = null
-         +        if (initialUri != null && handoffNeedsRecovery(initialUri)) {
-         +            log("the mirror did not reach the local track or position after the handoff: retrying")
-         +            playNow(initialUri, initialUri, handoffRetry = true)
-         +        } else if (!recoverUnconfirmedMirror(state)) state?.let(::onProviderState)
-         +    }
-         +
-         +    private fun handoffNeedsRecovery(uri: String): Boolean {
-         +        if (!recoverMissingPlayback() || !running || !host.enabled || host.dataSaver ||
-         +            host.routing || pendingContext != null || stalled || want?.uri != uri || want?.paused != false ||
-         +            !pageUsable() || page.playsElsewhere.value || page.licenceLimited() ||
-         +            page.licenceRefusedWithin(LICENCE_SKIP_MS) || clock() < adExpectedUntil
-         +        ) return false
-         +        val local = host.local()?.takeIf { it.live && it.playing && it.audible && !it.buffering && it.rate == 1f }
-         +            ?: return false
-         +        if (uriOf(local.track) != uri) return false
-         +        val state = page.state.value ?: return true
-         +        if (state.item?.uri != uri || state.isBuffering || (!landed && state.isPaused)) return true
-         +        if (state.isPaused) return false
-         +        val position = page.sampledPositionMs(uri) ?: state.positionAt(wallClock())
-         +        return local.positionMs >= 8_000 && position <= 1_000
-              }
-         @@ -456,2 +478,3 @@ class SpotifyListenSync(
-                  previousUri = want?.uri
-         +        handoffUri = null
-                  want = Want(uri, paused = false); landed = false; retries = 0; resends = 0; lastWeb = null; gapFrom = null
-         @@ -494,3 +517,3 @@ class SpotifyListenSync(
-               */
-         -    private fun playNow(uri: String, context: String, newSong: Boolean = false) {
-         +    private fun playNow(uri: String, context: String, newSong: Boolean = false, handoffRetry: Boolean = false) {
-                  val at = host.local()?.positionMs ?: 0L
-         @@ -498,2 +521,3 @@ class SpotifyListenSync(
-                  firstPlay = false
-         +        if (first && recoverMissingPlayback()) handoffUri = uri
-                  recentPlays.addLast(uri to clock())
-         @@ -505,2 +529,3 @@ class SpotifyListenSync(
-                  command(PLAY_ECHO_MS) { live ->
-         +            if (handoffRetry && !handoffNeedsRecovery(uri)) return@command
-                      // Before the play: the page picks the song's file with the quality it has then.
-         @@ -516,5 +541,21 @@ class SpotifyListenSync(
-                      if (!live()) return@command
-         +            if (first && recoverMissingPlayback()) {
-         +                withTimeoutOrNull(1_500L) {
-         +                    try {
-         +                        page.refreshMirrorPlayback()
-         +                    } catch (cancelled: kotlinx.coroutines.CancellationException) {
-         +                        throw cancelled
-         +                    } catch (error: Exception) {
-         +                        log("handoff state refresh failed: ${error.message}")
-         +                    }
-         +                }
-         +                if (!live() || want?.uri != uri || want?.paused != false) return@command
-         +            }
-         +            if (handoffRetry && !handoffNeedsRecovery(uri)) return@command
-                      val s = page.state.value
-         +            val position = if (handoffRetry) host.local()?.positionMs ?: at else at
-                      val queued = page.queue.value?.queued.orEmpty()
-         -            val way = if (newSong) QueueSyncRules.way(uri, s?.item?.uri, s?.isPaused == false, queued.map { it.uri }) else QueueSyncRules.Way.Play
-         +            val way = if (newSong) QueueSyncRules.way(uri, s?.item?.uri,
-         +                s != null && !s.isPaused && (!first || !recoverMissingPlayback() || !s.isBuffering),
-         +                queued.map { it.uri }) else QueueSyncRules.Way.Play
-                      // Spotify has an ad due at the end of the page's song: a play or a skip to another song
-         @@ -537,3 +578,3 @@ class SpotifyListenSync(
-                          }
-         -                QueueSyncRules.Way.Play -> page.play(context, trackUri = uri.takeIf { it != context }, positionMs = at)
-         +                QueueSyncRules.Way.Play -> page.play(context, trackUri = uri.takeIf { it != context }, positionMs = position)
-                      }
-         @@ -553,2 +594,3 @@ class SpotifyListenSync(
-                  val heard = pauseRemote && want?.paused == false && !page.playsElsewhere.value
-         +        handoffUri = null
-                  want = null; previousUri = null; lastWeb = null; gapFrom = null; landed = false; stalled = false
-         diff --git a/api-spotify/src/main/kotlin/app/myspoti/spotify/sync/SyncPage.kt b/api-spotify/src/main/kotlin/app/myspoti/spotify/sync/SyncPage.kt
-         index 27da602..a1495df 100644
-         --- a/api-spotify/src/main/kotlin/app/myspoti/spotify/sync/SyncPage.kt
-         +++ b/api-spotify/src/main/kotlin/app/myspoti/spotify/sync/SyncPage.kt
-         @@ -54,2 +54,5 @@ interface SyncPage {
-          
-         +    suspend fun refreshMirrorPlayback() {}
-         +    fun sampledPositionMs(uri: Uri): Long? = null
-         +
-              suspend fun refreshDevices()
-         @@ -96,2 +99,4 @@ class SpotifyApiPage(
-              override suspend fun refreshDevices() = api().devices.refresh()
-         +    override suspend fun refreshMirrorPlayback() = player.refreshMirrorPlayback()
-         +    override fun sampledPositionMs(uri: Uri): Long? = player.sampledMirrorPositionMs(uri, maxAgeMs = 3_000L)
-              override suspend fun pullHere() = api().devices.pullHere()
-         diff --git a/api-spotify/src/test/kotlin/app/myspoti/spotify/sync/SpotifyListenSyncTest.kt b/api-spotify/src/test/kotlin/app/myspoti/spotify/sync/SpotifyListenSyncTest.kt
-         index e9489db..9ec847c 100644
-         --- a/api-spotify/src/test/kotlin/app/myspoti/spotify/sync/SpotifyListenSyncTest.kt
-         +++ b/api-spotify/src/test/kotlin/app/myspoti/spotify/sync/SpotifyListenSyncTest.kt
-         @@ -51,2 +51,5 @@ class SpotifyListenSyncTest {
-                  override suspend fun refreshDevices() { calls += "devices" }
-         +        override suspend fun refreshMirrorPlayback() { calls += "refresh mirror" }
-         +        var sampledMs: Long? = null
-         +        override fun sampledPositionMs(uri: Uri): Long? = sampledMs
-                  override suspend fun pullHere() { calls += "pull" }
-         @@ -137,2 +140,17 @@ class SpotifyListenSyncTest {
-          
-         +    @Test fun `VNEra checks the handoff and retries a mirror stuck at zero`() = runTest {
-         +        val r = rig(repair = true)
-         +        r.host.now = live()
-         +        r.sync.onLocal(r.host.now!!)
-         +        advanceTimeBy(301); runCurrent()
-         +        assertTrue("refresh mirror" in r.page.calls)
-         +        r.page.sampledMs = 0L
-         +        r.page.state.value = state(a, paused = false, at = 0, time = testScheduler.currentTime)
-         +        advanceTimeBy(6_101); runCurrent()
-         +        val plays = r.page.calls.filter { it.startsWith("play ") }
-         +        assertEquals(2, plays.size)
-         +        assertTrue(plays[1].startsWith("play $a null "))
-         +        assertTrue(r.host.calls.isEmpty())
-         +    }
-         +
-              @Test fun `VNEra retries a mirror that never reports playback without pausing local audio`() = runTest {
-         diff --git a/app/src/main/java/com/music/spotui/di/SongPlayer.kt b/app/src/main/java/com/music/spotui/di/SongPlayer.kt
-         index 88abf2a..889fb88 100644
-         --- a/app/src/main/java/com/music/spotui/di/SongPlayer.kt
-         +++ b/app/src/main/java/com/music/spotui/di/SongPlayer.kt
-         @@ -4182,9 +4182,12 @@ object SongPlayer {
-          
-         +    internal fun currentSpotifyPlaybackUri(): String? {
-         +        if (!LocalPlayer.active.value) return _nowPlaying.value.uri.takeIf { it.isNotBlank() }
-         +        val track = LocalPlayer.current() ?: return null
-         +        return localSpotifyUri(track) ?: AccountSync.matchingSpotifyMirrorUri(track)
-         +    }
-         +
-              fun isSpotifyPlayingThisTrack(): Boolean {
-                  if (!MyspotiRuntime.isStarted || _activeDevice.value != null) return false
-         -        val uri = if (LocalPlayer.active.value) {
-         -            val track = LocalPlayer.current() ?: return false
-         -            localSpotifyUri(track) ?: AccountSync.matchingSpotifyMirrorUri(track)
-         -        } else _nowPlaying.value.uri
-         -        return !uri.isNullOrBlank() && MyspotiRuntime.spotify.player.isTrackPlayingOnPhone(uri)
-         +        val uri = currentSpotifyPlaybackUri() ?: return false
-         +        return MyspotiRuntime.spotify.player.isTrackPlayingOnPhone(uri)
-              }
-         diff --git a/app/src/main/java/com/music/spotui/ui/components/StatsForNerdsSheet.kt b/app/src/main/java/com/music/spotui/ui/components/StatsForNerdsSheet.kt
-         index 82995c8..731547b 100644
-         --- a/app/src/main/java/com/music/spotui/ui/components/StatsForNerdsSheet.kt
-         +++ b/app/src/main/java/com/music/spotui/ui/components/StatsForNerdsSheet.kt
-         @@ -287,3 +287,29 @@ internal object NerdStats {
-                  val extension = Extensions.mirrorBy.value
-         +        val detailedMirror = local && NativeAudio.vneraQueueEnabled
-         +        val nativeMirror = if (detailedMirror && NativeAudio.mirrors) NativeAudio.now.value else null
-         +        val webMirror = if (detailedMirror && nativeMirror == null) page.pageState.value else null
-         +        val mirrorUri = nativeMirror?.uri ?: webMirror?.item?.uri
-         +        val expectedUri = if (detailedMirror) SongPlayer.currentSpotifyPlaybackUri() else null
-         +        if (detailedMirror) {
-         +            val status = when {
-         +                mirrorUri == null -> R.string.nerd_mirror_waiting
-         +                expectedUri != null && expectedUri != mirrorUri -> R.string.nerd_mirror_other_track
-         +                nativeMirror?.buffering == true || webMirror?.isBuffering == true -> R.string.nerd_mirror_loading
-         +                nativeMirror?.playing == false || webMirror?.isPaused == true -> R.string.nerd_mirror_paused
-         +                SongPlayer.isSpotifyPlayingThisTrack() -> R.string.nerd_mirror_confirmed
-         +                else -> R.string.nerd_mirror_waiting
-         +            }
-         +            (nativeMirror?.name ?: webMirror?.item?.name)?.takeIf { it.isNotBlank() }?.let {
-         +                rows += c.getString(R.string.nerd_mirror_track) to it
-         +            }
-         +            val positionMs = if (nativeMirror != null) {
-         +                NativeAudio.current.value?.sampledPositionMs(nativeMirror.uri) ?: nativeMirror.positionMs
-         +            } else mirrorUri?.let { page.sampledMirrorPositionMs(it) } ?: webMirror?.positionMs
-         +            positionMs?.let {
-         +                rows += c.getString(R.string.nerd_mirror_position) to com.music.spotui.ui.immersive.player.formatTime(it)
-         +            }
-         +            rows += c.getString(R.string.nerd_mirror_state) to c.getString(status)
-         +        }
-                  rows += c.getString(R.string.nerd_mirror) to when {
-         +            detailedMirror && (extension != null || AccountSync.holdsSpotify) -> c.getString(R.string.nerd_mirror_sync_on)
-                      extension != null -> c.getString(R.string.nerd_mirror_extension, extension)
-         @@ -332,2 +358,5 @@ internal object NerdStats {
-                  } else R.string.nerd_spotify_note
-         +        if (nativeMirror != null) {
-         +            return NerdSection(c.getString(R.string.nerd_native_spotify), rows, c.getString(R.string.nerd_native_note))
-         +        }
-                  return NerdSection(title, rows, c.getString(note))
-         diff --git a/app/src/main/res/values-el/nerd_strings.xml b/app/src/main/res/values-el/nerd_strings.xml
-         index bd551c2..dfabdbe 100644
-         --- a/app/src/main/res/values-el/nerd_strings.xml
-         +++ b/app/src/main/res/values-el/nerd_strings.xml
-         @@ -71,2 +71,11 @@
-              <string name="nerd_native_error_detail">Λεπτομέρειες σφάλματος εγγενούς player</string>
-         +    <string name="nerd_mirror_sync_on">Συγχρονισμός ενεργός</string>
-         +    <string name="nerd_mirror_track">Κομμάτι στο Spotify</string>
-         +    <string name="nerd_mirror_position">Θέση στο Spotify</string>
-         +    <string name="nerd_mirror_state">Αναπαραγωγή Spotify</string>
-         +    <string name="nerd_mirror_waiting">Αναμονή επιβεβαίωσης αναπαραγωγής</string>
-         +    <string name="nerd_mirror_other_track">Άλλο κομμάτι</string>
-         +    <string name="nerd_mirror_loading">Φόρτωση</string>
-         +    <string name="nerd_mirror_paused">Σε παύση</string>
-         +    <string name="nerd_mirror_confirmed">Παίζει το ίδιο κομμάτι</string>
-          </resources>
-         diff --git a/app/src/main/res/values/nerd_strings.xml b/app/src/main/res/values/nerd_strings.xml
-         index aad9599..874c2be 100644
-         --- a/app/src/main/res/values/nerd_strings.xml
-         +++ b/app/src/main/res/values/nerd_strings.xml
-         @@ -72,2 +72,11 @@
-              <string name="nerd_native_error_detail">Native error details</string>
-         +    <string name="nerd_mirror_sync_on">Sync active</string>
-         +    <string name="nerd_mirror_track">Spotify track</string>
-         +    <string name="nerd_mirror_position">Spotify position</string>
-         +    <string name="nerd_mirror_state">Spotify playback</string>
-         +    <string name="nerd_mirror_waiting">Waiting for playback confirmation</string>
-         +    <string name="nerd_mirror_other_track">Another track</string>
-         +    <string name="nerd_mirror_loading">Buffering</string>
-         +    <string name="nerd_mirror_paused">Paused</string>
-         +    <string name="nerd_mirror_confirmed">Playing the same track</string>
-          </resources>
-         diff --git a/engine/src/commonMain/kotlin/app/myspoti/engine/NativeEngine.kt b/engine/src/commonMain/kotlin/app/myspoti/engine/NativeEngine.kt
-         index bb4db89..2db12a5 100644
-         --- a/engine/src/commonMain/kotlin/app/myspoti/engine/NativeEngine.kt
-         +++ b/engine/src/commonMain/kotlin/app/myspoti/engine/NativeEngine.kt
-         @@ -358,2 +358,6 @@ class NativeEngine(
-          
-         +    /** Last position supplied by the actual player for this track. */
-         +    fun sampledPositionMs(uri: String): Long? =
-         +        current?.takeIf { it.track.metadata.uri == uri }?.lastPosition
-         +
-              /**
-         VNERA_HANDOFF
+         base64 --decode <<'VNERA_PATCH_XZ' | xz --decompress | bash -e -o pipefail
+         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
+         WVo=
+         VNERA_PATCH_XZ
 
       - name: Check the Spotify mirror after each track change
         run: |1
@@ -5891,6 +5673,113 @@ jobs:
          /RbLme96fm/Ler5djhWMa2w1BGTPdWQOIdy5w1NFQUaMvIjWrpjjF+G/w+f2tmpIsIJJKqqaI7bdFjXxo8c9k/5BZ2H6/qRczplxIiXNbzneEJfBSUJU+nMe
          LDz1imXz8goza8Nr39iYRe23Vnp8sdmAvjWZn0bk9CGVU29FCdUhGFKkIflv1f9TNvhzQhzmmj0NPg6QTXH9BBuwC3bXMQznWb24kIDYrAAAAK0x0/gY87EM
          AAGkJ4aKAQDBMrIPscRn+wIAAAAABFla
+         VNERA_PATCH_XZ
+
+      - name: Show app usage and calibrated battery estimates by playback mode
+        run: |1
+         base64 --decode <<'VNERA_PATCH_XZ' | xz --decompress | bash -e -o pipefail
+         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
          VNERA_PATCH_XZ
 
       - name: Build Debug APK
