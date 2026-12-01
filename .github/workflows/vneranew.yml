@@ -4287,54 +4287,20 @@ jobs:
       - name: Fix narrow Immersive Genius notes
         if: github.ref == 'refs/heads/VNERaBase1.0.10'
         shell: bash
-        run: |
-          python3 <<'VNERA_PYTHON'
-          from pathlib import Path
-
-          path = Path("app/src/main/java/com/music/spotui/ui/immersive/sheets/ImmersiveMeaningSheet.kt")
-          source = path.read_text()
-
-          def replace(old, new):
-              global source
-              if source.count(old) != 1:
-                  raise SystemExit(f"Expected one matching block in {path}: {old[:100]}")
-              source = source.replace(old, new, 1)
-
-          replace("import androidx.compose.foundation.layout.Column\n", """import androidx.compose.foundation.layout.Column
-          import androidx.compose.foundation.layout.ExperimentalLayoutApi
-          import androidx.compose.foundation.layout.FlowRow
-          """)
-          replace("@Composable\nprivate fun MeaningFooter(", "@OptIn(ExperimentalLayoutApi::class)\n@Composable\nprivate fun MeaningFooter(")
-          replace("""    Row(
-                  Modifier.fillMaxWidth().padding(start = 22.dp, end = 12.dp, top = 10.dp),
-                  verticalAlignment = Alignment.CenterVertically,
-              ) {
-                  Column(Modifier.weight(1f)) {
-                      Text(stringResource(R.string.immersive_genius_source), style = Immersive.Caption.copy(color = Immersive.TextSecondary))
-                      if (votes != null && votes > 0) {
-                          Text(pluralStringResource(R.plurals.immersive_genius_upvotes, votes, votes), style = Immersive.Caption.copy(color = Immersive.TextTertiary))
-                      }
-                  }
-                  when {""", """    Column(Modifier.fillMaxWidth().padding(start = 22.dp, end = 22.dp, top = 10.dp)) {
-                  Text(stringResource(R.string.immersive_genius_source), style = Immersive.Caption.copy(color = Immersive.TextSecondary))
-                  if (votes != null && votes > 0) {
-                      Text(pluralStringResource(R.plurals.immersive_genius_upvotes, votes, votes), style = Immersive.Caption.copy(color = Immersive.TextTertiary))
-                  }
-              }
-              FlowRow(
-                  modifier = Modifier.fillMaxWidth().padding(horizontal = 22.dp, vertical = 8.dp),
-                  horizontalArrangement = Arrangement.spacedBy(6.dp),
-                  verticalArrangement = Arrangement.spacedBy(6.dp),
-              ) {
-                  when {""")
-          replace("""        Modifier
-                      .padding(start = 6.dp)
-                      .clip(RoundedCornerShape(50))""", """        Modifier
-                      .clip(RoundedCornerShape(50))""")
-          replace("""        Text(label, style = Immersive.Subhead.copy(color = color, fontWeight = androidx.compose.ui.text.font.FontWeight.SemiBold), maxLines = 1)""",
-                  """        Text(label, style = Immersive.Subhead.copy(color = color, fontWeight = androidx.compose.ui.text.font.FontWeight.SemiBold))""")
-          path.write_text(source)
-          VNERA_PYTHON
+        run: |1
+         base64 --decode <<'VNERA_PATCH_XZ' | xz --decompress | bash -e -o pipefail
+         /Td6WFoAAATm1rRGAgAhARwAAAAQz1jM4AnLA0tdADgeStB875BE/WWe4sgWgMNM/xLWriqxpeIs2t5Ffk6yj9CDd5jvSzg8ax5byFiDFI7Bsi7+fgr1ZAgC
+         tonpFC0URkryhSgtwaA5N39fCJdt+MxCbs2f2vDExZQsmS0hDV4r1uekFl2lJXC9gmx2M5sAZtVgS+wjiVedrezgJMck8FWIBhStOo3VrJzdRClVE41f0Drl
+         3d3h2ybf/0TfHblQRUw5qSBW9jAXJ465UJ33ccawohNXfH0xBuFUbcBi3GQ9fhL76YZNh3ga6VBuS+ejVdbYz6My+CQGlcn09qcBWxdbBnjAiwJTB4GY7jgo
+         QMLjzAncRlgtxvd3ihH0QgTH+haIxMh3qyRSG2ouLB2fx42IfSJ/LpNJHlE59chUR8Z6yG+Vr13FU3vFim/vGvSvsXikoqXzmKrrWhmBUFZ091qFuJjs6LlX
+         zgwqq+l+pjn14ghQW6+i5vTBi+wnO0uXu4kv83OGgWsdbBRtEXNa1uKzwOnKK/6s9ji/N4c10VRZG3GA+5hubbKQTSz+FiWRbB8y2B4cL3f3v0BnUi3uuFXK
+         zOgARthyGuh5wAfSNxUvs9Sj/oBxNsdXH5zDrkPraJ3rbvb22eCGbx89ugPU1q9dZxViqnTori/RkTj8ExeUhHDz84Tdva/GS16uxIf5gCGgYrpXtuYviUS6
+         GIGFVApLz+lGQjMjt1ifCrQ5WF1Hx1IMgRpoJJO4iaZTKwF7yIwzJjkTRNU8gm9UYz4Sew2isYE3wVabwiR7xQVd7ug1KaQQ3OhUOiYVcqbKV4QVgRlG4rYT
+         OsC4lsfDDXECKNk9Z8ilX49Se9HrQcYoa3BcatpMT4UDlYvNt5qGWSqg0pM/ZW0ixex/osg/4/7Ertkc6Hh3wiVNLR/ZtzauU8ptjIwhBssdZ70vbJbs8BbW
+         5yleRgtP+mxYR+rOHmLNKLC3Md3umVnWycXfXp6+dIQ4FeA+IFhPleCd4XhONRD8J1LSqCGXi6ePK6bOFye/Xo+3orIZgnvIv4dtmLYNlTAT8cw025kgV97m
+         iFHtBobPuUJHtHhboRrDSy6fwbatvM1ODncI+LkGF94a4ndsa019xwEw5GLl76lcDU1I6QRiU4VQKUU9Y5z/AAAA1iQFs5x9i6kAAecGzBMAANBGr2WxxGf7
+         AgAAAAAEWVo=
+         VNERA_PATCH_XZ
 
       - name: Add sorting to Immersive Local Files
         if: github.ref == 'refs/heads/VNERaBase1.0.10'
@@ -6498,82 +6464,70 @@ jobs:
 
       - name: Keep retrying a Spotify mirror left on the previous track
         run: |1
-         git apply <<'VNERA_MIRROR_TRACKS'
-         diff --git a/api-spotify/src/main/kotlin/app/myspoti/spotify/sync/SpotifyListenSync.kt b/api-spotify/src/main/kotlin/app/myspoti/spotify/sync/SpotifyListenSync.kt
-         index bf8d6e1..667352f 100644
-         --- a/api-spotify/src/main/kotlin/app/myspoti/spotify/sync/SpotifyListenSync.kt
-         +++ b/api-spotify/src/main/kotlin/app/myspoti/spotify/sync/SpotifyListenSync.kt
-         @@ -346,6 +346,6 @@ class SpotifyListenSync(
-                      playNow(pendingUri, pendingUri, verificationRetry = true)
-         -        } else if (!recoverUnconfirmedMirror(state)) state?.let(::onProviderState)
-         +        } else if (!recoverUnconfirmedMirror()) state?.let(::onProviderState)
-              }
-          
-         -    private fun trackNeedsRecovery(uri: String): Boolean {
-         +    private fun trackNeedsRecovery(uri: String, allowTrackMismatch: Boolean = true): Boolean {
-                  if (!recoverMissingPlayback() || !running || !host.enabled || host.dataSaver ||
-         @@ -359,3 +359,5 @@ class SpotifyListenSync(
-                  val state = page.state.value ?: return true
-         -        if (state.item?.uri != uri || state.isBuffering || (!landed && state.isPaused)) return true
-         +        val item = state.item ?: return true
-         +        if (item.uri != uri) return allowTrackMismatch
-         +        if (state.isBuffering || (!landed && state.isPaused)) return true
-                  if (state.isPaused) return false
-         @@ -365,17 +367,7 @@ class SpotifyListenSync(
-          
-         -    /** Retry a missing or stuck mirror with the existing backoff and the current local position. */
-         -    private fun recoverUnconfirmedMirror(state: PlayerState?): Boolean {
-         -        if (!recoverMissingPlayback() || !running || !host.enabled || host.dataSaver ||
-         -            host.routing || pendingContext != null || echo.quiet() || stalled ||
-         -            !pageUsable() || page.playsElsewhere.value || page.licenceLimited() ||
-         -            page.licenceRefusedWithin(LICENCE_SKIP_MS) || clock() < adExpectedUntil
-         -        ) return false
-         -        val w = want?.takeUnless { it.paused } ?: return false
-         -        val local = host.local()?.takeIf { it.live && it.playing && it.audible && !it.buffering && it.rate == 1f }
-         -            ?: return false
-         -        if (uriOf(local.track) != w.uri) return false
-         -        val missing = state?.item == null
-         -        val stuck = state?.item?.uri == w.uri &&
-         -            state?.let { it.isBuffering || (!landed && it.isPaused) } == true
-         -        if (!missing && !stuck) return false
-         +    /** Retry a missing or stuck mirror, including an old song when the new one never landed. */
-         +    private fun recoverUnconfirmedMirror(): Boolean {
-         +        if (echo.quiet()) return false
-         +        val w = want ?: return false
-         +        if (!trackNeedsRecovery(w.uri, allowTrackMismatch = !landed)) return false
-                  backOff(w, pausePage = false)
-         @@ -504,10 +496,3 @@ class SpotifyListenSync(
-                      pendingRepair = false
-         -            val state = page.state.value
-         -            val local = host.local() ?: return
-         -            if (!recoverMissingPlayback() || !host.enabled || host.dataSaver || host.routing ||
-         -                !local.audible || !local.live || !local.playing || local.buffering || local.rate != 1f || uriOf(local.track) != w.uri ||
-         -                !pageUsable() || page.playsElsewhere.value || page.licenceLimited() ||
-         -                page.licenceRefusedWithin(LICENCE_SKIP_MS) ||
-         -                (state?.item != null && !state.isPaused && !state.isBuffering)
-         -            ) return
-         +            if (!trackNeedsRecovery(w.uri, allowTrackMismatch = !landed)) return
-                  }
-         @@ -769,3 +754,3 @@ class SpotifyListenSync(
-                          if (host.local()?.audible == true) {
-         -                    if (!recoverUnconfirmedMirror(page.state.value)) poke()
-         +                    if (!recoverUnconfirmedMirror()) poke()
-                          }
-         diff --git a/api-spotify/src/test/kotlin/app/myspoti/spotify/sync/SpotifyListenSyncTest.kt b/api-spotify/src/test/kotlin/app/myspoti/spotify/sync/SpotifyListenSyncTest.kt
-         index 7b09348..0e6c697 100644
-         --- a/api-spotify/src/test/kotlin/app/myspoti/spotify/sync/SpotifyListenSyncTest.kt
-         +++ b/api-spotify/src/test/kotlin/app/myspoti/spotify/sync/SpotifyListenSyncTest.kt
-         @@ -174,2 +174,9 @@ class SpotifyListenSyncTest {
-                  assertTrue(plays[2].startsWith("play $b null "))
-         +
-         +        // The first recovery command did not take, and Spotify still reports A as playing.
-         +        advanceTimeBy(11_102); runCurrent()
-         +        val retried = r.page.calls.filter { it.startsWith("play ") }
-         +        assertEquals(4, retried.size)
-         +        assertTrue(retried.last().startsWith("play $b null "))
-         +        assertFalse(r.page.calls.contains("pause"))
-                  assertTrue(r.host.calls.isEmpty())
-         VNERA_MIRROR_TRACKS
+         base64 --decode <<'VNERA_PATCH_XZ' | xz --decompress | bash -e -o pipefail
+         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
+         VNERA_PATCH_XZ
+
+      - name: Recover the Spotify mirror after a native automatic track change
+        run: |1
+         base64 --decode <<'VNERA_PATCH_XZ' | xz --decompress | bash -e -o pipefail
+         /Td6WFoAAATm1rRGAgAhARwAAAAQz1jM4DQbDchdADOaSuolTRILzDw6j/G2NblOIt3S4AKMvVySrw+Pqw8XIFV4sl3OqvioJLdtX1M4RqafzPXVFIAmFvit
+         EwoUhfTrtGpjJq2kYjlFrLsREEXUIBhizKqOjS0JRuOFV/zNZgWAw10w4AeTfqPEMGw3aKjr34vFJdj+zACTYGILlBf4JBUtN9dPwhoEHwzAe51lRwzwKwQv
+         MbffeMNR9atc+rK0BUvrxd7+jpf1kRor81JkTMOnajxEUvqEDMzKH3EuGqvyUDergyPoY8xhXrYMpedVQUsFc6mniLXQ8Pf9GJvktuzyS87cUYAODalMqTUC
+         Lc+J4wSOS4MS6rSjMHZQZ5nakyHNiAidAOCpoeKVolLX09ugJQ6mWq3FNyW1Z0MKjK5VmL+KaIQ2ZOQFSXADQRqM66fpPopnxGKk62NnG4AZVoPzoctlteGp
+         QZ4XbfVFiaQP+zlWeiuGOsnCFGhMiu8rIrK/J4ExuEjvt3x4vqSRMovpzypUjFvywJSjAZ0vptvjWT5qBs6ibbK+7WaDVg0wwpy1f+DPbFbSM/CLJpPwQljS
+         dKGEze6v907NLAZHqyD8ZZy8dojnD20SOXVoSgxziayCKFWOU6RIl/zcP8EcN/Z73e9zSMshAuIj2jC8CXLNjtRIkWtjEuA724uH8yj7Q5b+cgVm2v27iL4S
+         /Yyl+HIYm9x6beCf7Sf5F8G69Fn6zK39IMjq686OqPsMpfr02VwCtyd3/ZrSyNanb7wobKlWaFCKXQMeMsXUpGLImajgUfyGuT9TeXqqFRb38/CYKza4dipC
+         EtaiVraUmcHFUQ2xMtsdLXrF/dUtYGXZ+Ccmf1KGMJnPfQ1pq+IlTEvRB0q+SuPk7AzXkjdSsK00x6m2Z8sOgkrmKkpeti1QCgwAhFwj/i4NTLzLS52Yh/6p
+         R8OCtaLtm9QBGu4C9KZ0vhKUg/SLdHUIMVYGXyQZFNbiGehtMyCD2sN14pEdrMdRqIkbOv578tcOLTzwss8YbpSOv3KIaDbjlrQb57n+kU+0ucaCbosy866p
+         eFq3q/t5NAezMbCafMZ70a6QwI1mnzE+v4QfeqOFDEOPg2R00p5dBdkmcyS/xjxRooN95P5mYp+K/fknmWlI87W//yl+ns/7OdfQyz7aJWi6LsOY1v3AnnK6
+         zjbLuNGkRLAo/0HPCZjZyjiR66i62rijfC3yzjxExLhNttxRNcXk4nFYx2oyzCK239G4bcSQzyv0Ou7xWz342x1vcC3hbxPAjskGsRcKqN9qXBeit+hJgQ0c
+         33fw5NMAa+5r/MAyJig4Y0hcs/3clf0DBRHDRgV13YFrcQtEImhefeLGCZgC5kdrCU9rZvh6JlyOCgTgSeVdXDsF1mR8qU8xys7IoRGMWi7r8hVSX8qabo0p
+         dfgGYHhUt2GNxlDG5Yrzq0fMa36SdYI7JnmZMaYgUrEmWiF/z5H4YYw6k2k+DReWF/4SYhVQY3E0RPKlrKURGUhkf2Jb0YvVQGlW4wscLSAwGLyKVr5HK3UO
+         2fMFXKRLPGlLTcaJ5Cu0z8nnax9y1fu32MrBJUvUgT1oSW4OdviaWXudb9REhcH6mKhD3Iwn74oGJJYsj4Drg4EKPxNJxjmvh8fgq8CDBuuL3+dC1h7b8UcB
+         ohEt+cGlpnhUy8HUGQgLlTQMcqXQYaUSn/tF07PAr4m6w9mUcj590JgjAgmkZbcW8A7K8Uu+Iszt/8rIUSFD8s9iNVpbrzOHOh4jNCk2ZcibXn/N2twE1lCO
+         cJYlXY9Xhm5P/rEsR9rrqjdQ8dQb6panF2mHXAa4xKjEc3KCB/Kqfe3/ZNQL+1fFJ2p2YzZLibDt8wjVYXbgXXHMukmaxK8Lwda7ZzqCjcjAvE8bjlZxY5EW
+         EgIVfclu8yYpJLAfjIzoWwZgUNBkZh8XOFWVpfYV/ljWPT0E+QTyfHuwBVBawWIZz/WmmBzcfEdvmcaS2/VEJ9GUyiwS1dpsSDR8CrzNzcELyeq6i/YZVBvb
+         DmoU5w0PTB8zcHEdFwhppSO4sY2mp51n4M4gkPGxUmGSxE0YNUrKP6PNBtQVaBe929F4tRR5yL0KYuYmS+6vJzKcY/mDdhEVb8TN50+qzcRu1ebSa0U8PkSX
+         zcsBlFxEyEYCOwfYtFEpxOwK9I5tWRVuDR/zr2d3sqNfWmAHqmR6R/Tk03wrjY4OWdQLV4/aM+Zsl2eDeOnOaBWalxrPbhQQAHSgp+tYPHOEJ7yAfdqVRD28
+         1JJYRL9uTfy8b7y4Ptu78pWhGPjvp+myJ+yLY94NTcP3yL+2ceucEyky3x7IODaw6bkd6Cf4yi6v19c1VpMfBAaMH6I4uQ1DazqiH/ntqGUDiyzZq3CKcVwj
+         RPRJDFzlejz/nRG7va8ZhQut4WhlqogrH6Qf2GL1nmtclOhwVz0QVEGNBWOB6rKEmJtd6nDyQcl6HOhu5d9MX/Ro7SM93vB8+nV19mO0AiaH5NV7yYDo/Jef
+         xkWuNJPBnq3nAbGYrfzyxchhNjQavluyaVCm5VvQRmGapUYUA/XA8dYnWqKdGAenEyJGAE9/2KfetuVaTJJ5xD1psRjTaBVqxv+w4sL8eJxile8WswLVTzqL
+         CFBHGHNtNBBtfbh/UB3P07+yMo0xHeUE5Mo9vaPg/9r7sAXObz3VfWY3Wvt1rLefYSPS+G9u0eJANS+WJDxjYjTFNeRCQG0UFjtcAzG125TGGlG2/HBsFZdL
+         ZydlIx0ioI3vQPyhUdjHFZdBL/VF3PycDKWbycUESFRStZRVKtK5bpO00AQAqUg0IR8Cvbb+HpNQbA0KEtxh47JQ76TpRNUdvkpLL6cS2rC0RIybeC/miZmH
+         6vLewjzKcFxcj83q/Jln0/NNtnJyMFuQ8ngFpVuM2CaTfqGKUGvzjDHWdt6jXn2LribkedXHVmI/30Yh4xCRBwrC5DKYX0sKLQr9x288J3itwW+oYKk8PsyJ
+         uIu8n+NDMKOyMBlfnHYSC+q4n1e49K01CQJGVdeQavegxrjJVI78IG/8+d0XTbSlfXhlzTufYrXpwbZuzN/+NeYzCIk0l8ThmQP8KrFV41DN98d1JqymzvGn
+         cHooilXt7YDthrvr/3NTAJbRXMPaS0IKdLH3aqtUqbgtto7SilYtijSRzNMwVbUjq9KskIQmRBvjBGaEnYwB6UZaPtnfnwewOeW0zyjrwn5MGvhIZMBmbn9B
+         1KKmBLgWv7GbcygaXhAid7gusvfh09j6PXTPxAs1Nev3d7DgoqR3/BGj5HdGR1EWw2cBuJLTCNbK8fwA6qz3BzhWJmYu1a6jQFFssXrDJ7Lf9e7QuiECUP3P
+         EF3L1f7oXwprbVJ9QK04TK74XENTvBApbSUI6J2ktOU8J9lvOMXXdH9KgUGRT+axqZwCMhaEPUiQu4NpnF8RpFxwVtD6Zox1duIYR0c6sON1r4DKxLAytk8k
+         2Iw9FYQ9gkU3lTPz2UGYK9TeGwK7DO/uc8P2ajiIGogah2nBm3FrA9m/gCSUvTVwykjtWH3RL55rndUfcCIyugqv/3JVCy6sdj3dQDgDqvo/g1DMCXunkWo2
+         hV0msQVVftpYDuyUmngRyUkWiYl4A20qyAdku4H9F/xPWaMy7rsGyCVcinYGiUnF86cLHb9CZMlvO6LiDoUN0Ggmk3i91ubB62lc6qmjeOm+L8YPsxtNfZQo
+         DMZcdNdZrjutX7Zu0x4F6lmlScjrw6yPnkGMM7fMXFyRJcc8od1py48QFIctVmQwxz8BM7S8/baZZm4qbXtAR5NggD76017R1owwGCl17bTwyCp72no244kt
+         7bd6NkCsHHdur8Cl/UJaaXXx9un3OhTCBlsiG2slAggtt/NRiKCPXjaUQ8wG0fR2YvEueYKZtmQYn6DwCtTNUULJYFY1ZMajFUYtXCDmdHGre11BEXwLwMuB
+         oO7hclPxG4KC2JZOcC3Tz5+OqpKx6SI2Pto481gcEmToBlBc8hsdUcSLfvW3WP4KCokQ7SgSRq9tEvQPruxaLOuUOPu5XYWif/8AZET9B3YBagxCagZ8ZtRW
+         1+stvDv7Qkn/6hsOVww0LDPmNG90hXjDF8ptzqqM3pGAo+KMcvI6z/sGqU+zp9VBR/u+lU/XeFF+wit5xesAtfoLmliVR+OIxfAX+5EHjfECOaJ0SbZRc0rx
+         FVoxakURbFgujbMPlV2qlMVPRjNYN9c1W1b9ohgsmJXKW5ADuoRJdSy7pa1R3mTo4AMs+x6aJSqXp8Bgft1pkktiZUrVE4JaUlflLG7GTlyThzGHKoTSvRcM
+         CYcYirebOJ2GMh9LN6SUuxrKdoh7WaX59h1xn42t+cJzcWrp74GEkdibqc91WUyWj29rRivMlSqOvBgyeY2xqG/G1BT36elsurtcZlT+1wJadSVJKNNwJk2h
+         RwaiGrvzp0L6NYYDjoxNu1qwlJxEk4wA9s2MsK6Yi+wHU/ha0EWAQGSarRo112vUM3UEvwJPiOwtmoQQMCtbwdmIT4K6Kx7/6PJk0bFcuHB5aPDVAerX5u1E
+         bWL+v+NhbrTRAnoEIjJz8feDCkvFUIHr1HE1/iAO9JthSgIZsZzfWukyhlfLRuUP1YKBnlE0rqrbTbVLv5sQqhwN2eVALBmhHwuT87CvXT4KxngL3bnVHbDE
+         VMJ511aIRfpDdiLnKlL70+wd1NuQ1XaA6vl09ykgOQvIpQUkt8+TGVFQx/S/9um1AABfr7ryB8V4BgAB5BucaAAAXu/i6LHEZ/sCAAAAAARZWg==
+         VNERA_PATCH_XZ
 
       - name: Build Debug APK
         run: |
