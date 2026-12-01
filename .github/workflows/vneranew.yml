@@ -1847,176 +1847,29 @@ jobs:
 
       - name: Add VNEra player hold-to-mute control
         if: github.ref == 'refs/heads/VNERaBase1.0.10'
-        run: |
-          python3 <<'PYTHON'
-          from pathlib import Path
-
-          player_dir = Path("app/src/main/java/com/music/spotui/ui/immersive/player")
-          state_path = player_dir / "PlayerState.kt"
-          controls_path = player_dir / "PlayerControls.kt"
-          settings_path = player_dir.parents[1] / "screens/VnFrameRateManager.kt"
-
-          def replace_once(source, original, replacement, path):
-              if source.count(original) != 1:
-                  raise SystemExit(f"{path}: cannot apply the hold-to-mute change to this source")
-              return source.replace(original, replacement, 1)
-
-          def patch_state(source):
-              if "fun toggleMute()" in source and "fun restoreMutedVolume()" in source:
-                  return source
-              source = replace_once(
-                  source,
-                  "import androidx.compose.runtime.mutableStateOf\n",
-                  "import androidx.compose.runtime.mutableStateMapOf\nimport androidx.compose.runtime.mutableStateOf\n",
-                  state_path,
-              )
-              source = replace_once(
-                  source,
-                  """    private val remote: Boolean get() = com.music.spotui.di.SongPlayer.activeDevice.value != null
-          """,
-                  """    private companion object {
-                  // Keep the restore levels if the player panel is closed and reopened.
-                  val volumeBeforeMute = mutableStateMapOf<String?, Float>()
-              }
-
-              private val deviceId: String? get() = com.music.spotui.di.SongPlayer.activeDevice.value?.id
-              private val remote: Boolean get() = deviceId != null
-              val hasMutedVolume: Boolean get() = volumeBeforeMute.containsKey(deviceId)
-          """,
-                  state_path,
-              )
-              source = replace_once(
-                  source,
-                  "    fun drag(to: Float) {\n        dragging = true\n        // Follow the finger exactly;",
-                  "    fun drag(to: Float) {\n        volumeBeforeMute.remove(deviceId)\n        dragging = true\n        // Follow the finger exactly;",
-                  state_path,
-              )
-              return replace_once(
-                  source,
-                  """        val target = (read() + delta).coerceIn(0f, 1f)
-                  if (remote) {
-          """,
-                  """        val current = read()
-                  val target = (current + delta).coerceIn(0f, 1f)
-                  if (current > 0f || target > 0f) volumeBeforeMute.remove(deviceId)
-                  setAndAnimate(target)
-              }
-
-              fun toggleMute() {
-                  val current = read()
-                  if (current == 0f) {
-                      restoreMutedVolume()
-                  } else {
-                      volumeBeforeMute[deviceId] = current
-                      setAndAnimate(0f)
-                  }
-              }
-
-              fun restoreMutedVolume(): Boolean {
-                  val previous = volumeBeforeMute.remove(deviceId) ?: return false
-                  if (read() != 0f) return false
-                  setAndAnimate(previous)
-                  return true
-              }
-
-              fun observeLevel(): Float = read().also { current ->
-                  if (current > 0f) volumeBeforeMute.remove(deviceId)
-              }
-
-              private fun setAndAnimate(target: Float) {
-                  if (remote) {
-          """,
-                  state_path,
-              ).replace(
-                  "val remote = com.music.spotui.di.SongPlayer.activeDevice.value != null",
-                  "val deviceId = com.music.spotui.di.SongPlayer.activeDevice.value?.id",
-                  1,
-              ).replace(
-                  """    LaunchedEffect(system, remote, remoteLevel) {
-                  if (!volume.dragging) volume.level.animateTo(volume.read(), tween(durationMillis = 220, easing = FastOutSlowInEasing))
-          """,
-                  """    LaunchedEffect(system, deviceId, remoteLevel) {
-                  val current = volume.observeLevel()
-                  if (!volume.dragging) volume.level.animateTo(current, tween(durationMillis = 220, easing = FastOutSlowInEasing))
-          """,
-                  1,
-              )
-
-          def patch_controls(source):
-              if "volume::toggleMute" in source and "volume.restoreMutedVolume()" in source:
-                  return source
-              source = replace_once(
-                  source,
-                  "@Composable\ninternal fun VolumeRow(",
-                  "@OptIn(ExperimentalFoundationApi::class)\n@Composable\ninternal fun VolumeRow(",
-                  controls_path,
-              )
-              source = replace_once(
-                  source,
-                  "        val step = com.music.spotui.data.preferences.PlayerVolumeButtonsPref.step\n",
-                  """        val step = com.music.spotui.data.preferences.PlayerVolumeButtonsPref.step
-                  val holdMuteEnabled = com.music.spotui.ui.screens.VnFpsPref.playerVolumeHoldMuteEnabled
-                  val minusEnabled = buttonsEnabled || holdMuteEnabled
-                  val plusEnabled = buttonsEnabled || volume.hasMutedVolume
-          """,
-                  controls_path,
-              )
-              source = replace_once(
-                  source,
-                  """            tint = LocalPlayerTint.current.copy(alpha = if (buttonsEnabled) 0.9f else 0.5f),
-                      modifier = Modifier
-                          .size(20.dp)
-                          .then(if (buttonsEnabled) Modifier.clickable { Haptics.click(); volume.bump(-1, step) } else Modifier),
-          """,
-                  """            tint = LocalPlayerTint.current.copy(alpha = if (minusEnabled) 0.9f else 0.5f),
-                      modifier = Modifier
-                          .size(20.dp)
-                          .combinedClickable(
-                              enabled = minusEnabled,
-                              onLongClick = if (holdMuteEnabled) volume::toggleMute else null,
-                              onClick = {
-                                  if (buttonsEnabled) {
-                                      Haptics.click()
-                                      volume.bump(-1, step)
-                                  }
-                              },
-                          ),
-          """,
-                  controls_path,
-              )
-              return replace_once(
-                  source,
-                  """            tint = LocalPlayerTint.current.copy(alpha = if (buttonsEnabled) 0.9f else 0.5f),
-                      modifier = Modifier
-                          .size(20.dp)
-                          .then(if (buttonsEnabled) Modifier.clickable { Haptics.click(); volume.bump(1, step) } else Modifier),
-          """,
-                  """            tint = LocalPlayerTint.current.copy(alpha = if (plusEnabled) 0.9f else 0.5f),
-                      modifier = Modifier
-                          .size(20.dp)
-                          .clickable(enabled = plusEnabled) {
-                              Haptics.click()
-                              if (!volume.restoreMutedVolume() && buttonsEnabled) volume.bump(1, step)
-                          },
-          """,
-                  controls_path,
-              )
-
-          state = patch_state(state_path.read_text(encoding="utf-8"))
-          controls = patch_controls(controls_path.read_text(encoding="utf-8"))
-          settings = settings_path.read_text(encoding="utf-8")
-          if "const val PLAYER_VOLUME_HOLD_MUTE_AVAILABLE = true" not in settings:
-              settings = replace_once(
-                  settings,
-                  "const val PLAYER_VOLUME_HOLD_MUTE_AVAILABLE = false",
-                  "const val PLAYER_VOLUME_HOLD_MUTE_AVAILABLE = true",
-                  settings_path,
-              )
-
-          state_path.write_text(state, encoding="utf-8")
-          controls_path.write_text(controls, encoding="utf-8")
-          settings_path.write_text(settings, encoding="utf-8")
-          PYTHON
+        run: |1
+         base64 --decode <<'VNERA_PATCH_XZ' | xz --decompress | bash -e -o pipefail
+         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
+         VNERA_PATCH_XZ
 
       - name: Apply player appearance preferences and align the lyric preview clock
         if: github.ref == 'refs/heads/VNERaBase1.0.10'
@@ -6324,6 +6177,42 @@ jobs:
          8h+nqf2LD9P4rkQOtcENti5AztbSqrKiZpTHbiDncjWnaixTB4yV0UwgkekPAq6sYi4wKANPb4/Rm3f9fptR6mqoAF4kRI78aEuxsfMEX3NQDDy5JD+qktiO
          t/Tkbm0Y+QyTEiQShwcOb2AVRbXPT6q3dDuLMIYPUwTjyk+3l8RqxVLmocWcoPBDF3Xo/p+wp0Dg4QAAAAAAAIiJN9mBpkv9AAHFFdVHAADGkS9OscRn+wIA
          AAAABFla
+         VNERA_PATCH_XZ
+
+      - name: Estimate battery use when direct discharge readings are unavailable
+        run: |1
+         base64 --decode <<'VNERA_PATCH_XZ' | xz --decompress | bash -e -o pipefail
+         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
          VNERA_PATCH_XZ
 
       - name: Build Debug APK
