@@ -4145,139 +4145,38 @@ jobs:
       - name: Preserve audio when AutoMix starts
         shell: bash
         run: |1
-         python3 <<'VNERA_PYTHON'
-         from pathlib import Path
-
-
-         def replace_once(path, old, new):
-             source = path.read_text()
-             if source.count(old) != 1:
-                 raise SystemExit(f"Expected one matching block in {path}: {old[:100]}")
-             path.write_text(source.replace(old, new, 1))
-
-
-         app = Path("app/src/main")
-         src = app / "java/com/music/spotui"
-         pref = src / "automix/AutoMix.kt"
-         marker = '    private const val OUTRO_LOOP_MODE = "automix_outro_loop_mode"'
-         replace_once(pref, marker, """    private const val PROTECT_MIX_AUDIO = "automix_protect_audio"
-             var protectMixAudio by mutableStateOf(
-                 Graph.app.getSharedPreferences(PREFS, 0).getBoolean(PROTECT_MIX_AUDIO, true),
-             )
-                 private set
-
-             fun changeProtectMixAudio(value: Boolean) {
-                 if (value == protectMixAudio) return
-                 protectMixAudio = value
-                 Graph.app.getSharedPreferences(PREFS, 0).edit().putBoolean(PROTECT_MIX_AUDIO, value).apply()
-                 com.music.spotui.di.LocalPlayer.autoMixSettingsChanged()
-             }
-
-         """ + marker)
-
-         local = src / "di/LocalPlayer.kt"
-         replace_once(local, """        val skip: Boolean = false,
-             ) {""", """        val skip: Boolean = false,
-                 /** With audio protection on, the deck has the queue before its muted run-up. */
-                 val preparedQueue: List<MediaItem>? = null,
-             ) {""")
-         replace_once(local, """        val run = MixRun(plan, next, nextId, deck, (if (plan.segue == null && com.music.spotui.automix.AutoMix.djEq) com.music.spotui.automix.DeckEq.attach(deck.audioSessionId) else null), start, skip)""", """        val preparedQueue = if (com.music.spotui.automix.AutoMix.protectMixAudio)
-                     (0 until p.mediaItemCount).map(p::getMediaItemAt) else null
-                 val eq = if (plan.segue == null && com.music.spotui.automix.AutoMix.djEq)
-                     com.music.spotui.automix.DeckEq.attach(deck.audioSessionId) else null
-                 val run = MixRun(plan, next, nextId, deck, eq, start, skip, preparedQueue)""")
-         replace_once(local, """        deck.setMediaItem(item(t), start)
-                 deck.prepare()""", """        if (preparedQueue != null) {
-                     deck.pauseAtEndOfMediaItems = true
-                     deck.setMediaItems(preparedQueue, next, start)
-                 } else deck.setMediaItem(item(t), start)
-                 deck.prepare()""")
-         replace_once(local, """        val err = run.errors.lastOrNull() ?: 0.0
-                 val items = (0 until a.mediaItemCount).map(a::getMediaItemAt)
-                 if (run.toIndex > 0) d.addMediaItems(0, items.subList(0, run.toIndex))
-                 if (run.toIndex + 1 < items.size) d.addMediaItems(items.subList(run.toIndex + 1, items.size))
-                 d.repeatMode = a.repeatMode
-                 d.shuffleModeEnabled = false
-                 mainListener?.let(a::removeListener)
-                 // The old player keeps its own song alone: at its end it stops there (with the queue it went
-                 // on to the next song, the one the deck plays, from 0:00, heard at full volume).
-                 val own = a.currentMediaItemIndex
-                 if (own + 1 < a.mediaItemCount) a.removeMediaItems(own + 1, a.mediaItemCount)
-                 if (own > 0) a.removeMediaItems(0, own)
-                 a.repeatMode = Player.REPEAT_MODE_OFF""", """        val items = (0 until a.mediaItemCount).map(a::getMediaItemAt)
-                 val preparedQueue = run.preparedQueue
-                 if (preparedQueue != null) {
-                     if (preparedQueue != items || d.currentMediaItemIndex != run.toIndex)
-                         return cancelMix("the prepared queue changed; replanning", again = true)
-                     d.pauseAtEndOfMediaItems = LocalRepeat.loopsSong(repeat, d.mediaItemCount)
-                 } else {
-                     if (run.toIndex > 0) d.addMediaItems(0, items.subList(0, run.toIndex))
-                     if (run.toIndex + 1 < items.size) d.addMediaItems(items.subList(run.toIndex + 1, items.size))
-                 }
-                 val err = run.errors.lastOrNull() ?: 0.0
-                 d.repeatMode = a.repeatMode
-                 d.shuffleModeEnabled = false
-                 mainListener?.let(a::removeListener)
-                 if (preparedQueue != null) {
-                     // Do not rebuild the outgoing player's timeline while its sound is still heard.
-                     a.pauseAtEndOfMediaItems = true
-                 } else {
-                     val own = a.currentMediaItemIndex
-                     if (own + 1 < a.mediaItemCount) a.removeMediaItems(own + 1, a.mediaItemCount)
-                     if (own > 0) a.removeMediaItems(0, own)
-                 }
-                 a.repeatMode = Player.REPEAT_MODE_OFF""")
-         replace_once(local, """        if (run.state == MixState.MIXING && a != null) {
-                     if (d.playWhenReady""", """        if (run.state == MixState.MIXING && a != null) {
-                     val protectAudio = run.preparedQueue != null
-                     val outgoingStalled = protectAudio && a.playbackState == Player.STATE_BUFFERING && d.isPlaying
-                     if (outgoingStalled) {
-                         // A's clock has stopped. Let B play instead of waiting at a muted point in the fade.
-                         run.recoveryAbort = true
-                         com.music.spotui.automix.AutoMix.journal("outgoing deck buffering: playing the incoming song")
-                     }
-                     if (d.playWhenReady""")
-         replace_once(local, """            if (run.recoveryAbort || x >= 1.0 + tail || a.playbackState == Player.STATE_ENDED || a.playbackState == Player.STATE_IDLE) {
-                         // A is gone.
-                         if (run.recoveryAbort) com.music.spotui.automix.AutoMix.journal("mix ended early after incoming buffer recovery")
-                         else com.music.spotui.automix.AutoMix.journal(String.format("mix done, largest gap %.0f ms", run.worstMs))
-                         handler.removeCallbacks(tick)
-                         outgoing?.let { it.stop(); it.release() }""", """            val stoppedAtBoundary = protectAudio && !a.playWhenReady && d.isPlaying
-                     if (run.recoveryAbort || stoppedAtBoundary || x >= 1.0 + tail ||
-                         a.playbackState == Player.STATE_ENDED || a.playbackState == Player.STATE_IDLE) {
-                         if (run.recoveryAbort && !outgoingStalled) com.music.spotui.automix.AutoMix.journal("mix ended early after incoming buffer recovery")
-                         if (!run.recoveryAbort) com.music.spotui.automix.AutoMix.journal(String.format("mix done, largest gap %.0f ms", run.worstMs))
-                         handler.removeCallbacks(tick)
-                         if (protectAudio) {
-                             // Queue B's audible gain before release, which can wait for the audio thread.
-                             segueStages[d]?.disarm()
-                             d.volume = if (run.recoveryAbort) 1f else plan.gainAfter(d.currentPosition / 1000.0).toFloat()
-                             outgoing?.release()
-                         } else outgoing?.let { it.stop(); it.release() }""")
-
-         classic = src / "ui/screens/SettingsScreen.kt"
-         marker = "        // Each Orpheon idea on its own switch, only in the Mix Lab build, so their text is not translated."
-         replace_once(classic, marker, """        OptionRow(stringResource(R.string.vn_automix_protect_audio), stringResource(R.string.vn_automix_protect_audio_detail),
-                     checked = automix.protectMixAudio, onChecked = automix::changeProtectMixAudio)
-         """ + marker)
-
-         immersive = src / "ui/immersive/pages/ImmersiveSettingsScreen.kt"
-         marker = '        if (mode == TransitionMode.AUTOMIX) immersiveGroup("automix", headerRes = R.string.settings_automix_options, footerRes = R.string.settings_automix_detail) {'
-         replace_once(immersive, marker, marker + """
-                     row {
-                         ImmersiveSwitchRow(stringResource(R.string.vn_automix_protect_audio), checked = automix.protectMixAudio,
-                             onChecked = automix::changeProtectMixAudio, detail = stringResource(R.string.vn_automix_protect_audio_detail))
-                     }""")
-
-         for locale, title, detail in (
-             ("values", "Protect against audio gaps", "Prepares the next song earlier and keeps playback going if one song buffers during an AutoMix transition."),
-             ("values-el", "Προστασία από κενά ήχου", "Προετοιμάζει το επόμενο κομμάτι νωρίτερα και κρατά την αναπαραγωγή σε εξέλιξη αν καθυστερήσει η φόρτωση κατά τη μίξη."),
-         ):
-             resources = app / "res" / locale / "vnera_automix_outro.xml"
-             replace_once(resources, "</resources>", f"""    <string name="vn_automix_protect_audio">{title}</string>
-             <string name="vn_automix_protect_audio_detail">{detail}</string>
-         </resources>""")
-         VNERA_PYTHON
+         base64 --decode <<'VNERA_PATCH_XZ' | xz --decompress | bash -e -o pipefail
+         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
+         VNERA_PATCH_XZ
 
       - name: Queue device files with extension tracks
         shell: bash
@@ -4696,588 +4595,87 @@ jobs:
         if: github.ref == 'refs/heads/VNERaBase1.0.10'
         shell: bash
         run: |1
-         git apply <<'VNERA_PERSONAL_ORDER'
-         --- a/app/src/main/java/com/music/spotui/ui/screens/ContextScreen.kt
-         +++ b/app/src/main/java/com/music/spotui/ui/screens/ContextScreen.kt
-         @@ -684,2 +684,5 @@
-              var sort by remember(p.uri) { mutableStateOf(TrackOrder.load(ctx, p.uri)) }
-         +    val personalMenu = p.type == "playlist" || p.type == "liked"
-         +    var moving by remember(p.uri) { mutableStateOf(false) }
-         +    var selectedGenre by remember(p.uri) { mutableStateOf<com.music.spotui.data.api.LikedGenre?>(null) }
-              var askRemoveDownloads by remember { mutableStateOf(false) }
-         @@ -800,3 +803,2 @@
-              }
-         -    var selectedGenre by remember(p.uri) { mutableStateOf<com.music.spotui.data.api.LikedGenre?>(null) }
-              var playedGenre by remember(p.uri) { mutableStateOf<com.music.spotui.data.api.LikedGenre?>(null) }
-         @@ -813,4 +815,4 @@
-              // "Move" is on (asked on Discord).
-         -    var moving by remember(p.uri) { mutableStateOf(false) }
-         -    val canMove = remember(p, vm.editableContext.value, sort, find) {
-         +    val rowKeys = remember(all, sort.isPersonal) { if (sort.isPersonal) playlistKeys(all) else emptyMap() }
-         +    val canMove = if (sort.isPersonal) p.complete && selectedGenre == null && find.isBlank() && all.size > 1 else remember(p, vm.editableContext.value, sort, find) {
-                  PlaylistReorder.allowed(p.type, vm.editableContext.value, p.isBlend, sort.isCustom, p.complete, find, p.tracks.map { it.rowUid })
-         @@ -826,3 +828,5 @@
-                      val found = if (findable) playTracks.filter { com.music.spotui.ui.components.matchesFind(find, it.title, it.singer, it.album) } else playTracks
-         -            com.music.spotui.ui.components.withRowKeys(if (findable) sort.apply(found) else found) { if (reordering) PlaylistReorder.key(it) else it.id.toString() }
-         +            com.music.spotui.ui.components.withRowKeys(if (sort.isPersonal) sort.arrange(found) { rowKeys.getValue(it) } else if (findable) sort.apply(found) else found) {
-         +                if (reordering) "row:" + (if (sort.isPersonal) rowKeys.getValue(it) else it.rowUid) else it.id.toString()
-         +            }
-                  }
-         @@ -834,3 +838,10 @@
-              drag.rows = rows
-         -    drag.onDrop = { move ->
-         +    drag.rowId = { if (sort.isPersonal) rowKeys[it] ?: playlistKey(it) else it.rowUid }
-         +    drag.onDrop = drop@ { move ->
-         +        if (sort.isPersonal) {
-         +            val ordered = PlaylistReorder.applied(rows, move, drag.rowId) ?: return@drop false
-         +            sort = sort.withPersonalOrder(ordered.map(drag.rowId))
-         +            TrackOrder.save(ctx, p.uri, sort)
-         +            return@drop true
-         +        }
-                  vm.moveRow(move) { ok ->
-         @@ -840,3 +851,3 @@
-              // The page has the new order (or had it put back): its own rows are shown again.
-         -    LaunchedEffect(p, reordering) { drag.settle() }
-         +    LaunchedEffect(p, reordering, sort) { drag.settle() }
-              val pullState = androidx.compose.material3.pulltorefresh.rememberPullToRefreshState()
-         @@ -1064,3 +1075,11 @@
-                                      if (findable && all.isNotEmpty()) {
-         -                                TrackSortButton(sort) { sort = it; TrackOrder.save(ctx, p.uri, it) }
-         +                                TrackSortButton(sort, personalMenu) {
-         +                                    sort = it
-         +                                    moving = it.isPersonal
-         +                                    if (moving) {
-         +                                        find = ""
-         +                                        selectedGenre = null
-         +                                    }
-         +                                    TrackOrder.save(ctx, p.uri, it)
-         +                                }
-                                      }
-         @@ -1239,3 +1258,3 @@
-                  // While a song is moved: the rows in the order under the finger.
-         -        val (listed, keys) = drag.order?.takeIf { reordering }?.let { o -> o to o.map(PlaylistReorder::key) } ?: shown
-         +        val (listed, keys) = drag.order?.takeIf { reordering }?.let { o -> o to o.map(drag::key) } ?: shown
-                  itemsIndexed(listed, key = { i, _ -> keys[i] }) { _, song ->
-         @@ -1251,3 +1270,3 @@
-                          onSaved = { savedInSong = song },
-         -                handle = if (reordering) drag.handle(song.rowUid) else null,
-         +                handle = if (reordering) drag.handle(drag.rowId(song)) else null,
-                      ) }
-         @@ -1750,2 +1769,3 @@
-          enum class TrackSort(val label: Int) {
-         +    PERSONAL(R.string.your_library_sort_order_custom),
-              CUSTOM(R.string.your_library_sort_order_custom),
-         @@ -1761,3 +1781,3 @@
-                  return when (this) {
-         -            CUSTOM -> songs
-         +            PERSONAL, CUSTOM -> songs
-                      TITLE -> songs.sortedWith { a, b -> text.compare(a.title, b.title) }
-         @@ -1776,6 +1796,29 @@
-           */
-         -data class TrackOrder(val sort: TrackSort = TrackSort.CUSTOM, val reversed: Boolean = false) {
-         +data class TrackOrder(
-         +    val sort: TrackSort = TrackSort.CUSTOM,
-         +    val reversed: Boolean = false,
-         +    val personalKeys: List<String> = emptyList(),
-         +) {
-         +    val isPersonal get() = sort == TrackSort.PERSONAL
-         +
-         +    fun choose(option: TrackSort, personalMenu: Boolean): TrackOrder =
-         +        copy(sort = option, reversed = option == sort && !reversed &&
-         +            !(personalMenu && (option == TrackSort.PERSONAL || option == TrackSort.CUSTOM)))
-              val isCustom get() = sort == TrackSort.CUSTOM && !reversed
-          
-         -    fun apply(songs: List<SongsModel>): List<SongsModel> = sort.natural(songs).let { if (reversed) it.asReversed() else it }
-         +    fun apply(songs: List<SongsModel>): List<SongsModel> =
-         +        if (isPersonal) arrange(songs, playlistKeys(songs)::getValue)
-         +        else sort.natural(songs).let { if (reversed) it.asReversed() else it }
-         +
-         +    internal fun <T> arrange(rows: List<T>, key: (T) -> String): List<T> {
-         +        if (personalKeys.isEmpty()) return rows
-         +        val ranks = personalKeys.withIndex().associate { it.value to it.index }
-         +        return rows.sortedBy { ranks[key(it)] ?: Int.MAX_VALUE }
-         +    }
-         +
-         +    internal fun withPersonalOrder(keys: List<String>): TrackOrder {
-         +        val visible = keys.toHashSet()
-         +        val moved = keys.iterator()
-         +        return copy(personalKeys = (personalKeys + keys).distinct().map { if (it in visible) moved.next() else it })
-         +    }
-          
-         @@ -1784,2 +1827,3 @@
-                  val ordered = when (sort) {
-         +            TrackSort.PERSONAL -> arrange(tracks) { it.id.toString() }
-                      TrackSort.CUSTOM -> tracks
-         @@ -1798,5 +1842,7 @@
-                  fun load(context: android.content.Context, uri: String): TrackOrder {
-         -            val v = context.getSharedPreferences(PREFS, android.content.Context.MODE_PRIVATE).getString(uri, null) ?: return TrackOrder()
-         -            val sort = TrackSort.entries.firstOrNull { it.name == v.substringBefore(':') } ?: return TrackOrder()
-         -            return TrackOrder(sort, v.endsWith(":reversed"))
-         +            val prefs = context.getSharedPreferences(PREFS, android.content.Context.MODE_PRIVATE)
-         +            val v = prefs.getString(uri, "").orEmpty()
-         +            val sort = TrackSort.entries.firstOrNull { it.name == v.substringBefore(':') } ?: TrackSort.CUSTOM
-         +            val keys = prefs.getString("personal:$uri", "").orEmpty().lineSequence().filter { it.isNotEmpty() }.toList()
-         +            return TrackOrder(sort, v.endsWith(":reversed"), keys)
-                  }
-         @@ -1805,3 +1851,5 @@
-                      context.getSharedPreferences(PREFS, android.content.Context.MODE_PRIVATE).edit().apply {
-         -                if (order == TrackOrder()) remove(uri) else putString(uri, order.sort.name + if (order.reversed) ":reversed" else "")
-         +                if (order.isCustom) remove(uri) else putString(uri, order.sort.name + if (order.reversed) ":reversed" else "")
-         +                if (order.personalKeys.isEmpty()) remove("personal:$uri")
-         +                else putString("personal:$uri", order.personalKeys.joinToString("\n"))
-                      }.apply()
-         @@ -1813,3 +1861,3 @@
-          @Composable
-         -private fun TrackSortButton(sort: TrackOrder, onSort: (TrackOrder) -> Unit) {
-         +internal fun TrackSortButton(sort: TrackOrder, personalMenu: Boolean = false, onSort: (TrackOrder) -> Unit) {
-              var open by remember { mutableStateOf(false) }
-         @@ -1823,6 +1871,6 @@
-                          modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp))
-         -            TrackSort.entries.forEach { option ->
-         +            sortOptions(personalMenu).forEach { option ->
-                          androidx.compose.material3.DropdownMenuItem(
-         -                    text = { Text(stringResource(option.label), color = if (option == sort.sort) SpotifyGreen else AppText) },
-         -                    trailingIcon = if (option == sort.sort) { {
-         +                    text = { Text(stringResource(sortLabel(option, personalMenu)), color = if (option == sort.sort) SpotifyGreen else AppText) },
-         +                    trailingIcon = if (option == sort.sort && sortHasDirection(option, personalMenu)) { {
-                                  Icon(if (sort.reversed) Icons.Default.ArrowUpward else Icons.Default.ArrowDownward,
-         @@ -1830,3 +1878,3 @@
-                              } } else null,
-         -                    onClick = { open = false; onSort(if (option == sort.sort) sort.copy(reversed = !sort.reversed) else TrackOrder(option)) },
-         +                    onClick = { open = false; onSort(sort.choose(option, personalMenu)) },
-                          )
-         --- a/app/src/main/java/com/music/spotui/ui/screens/PlaylistReorder.kt
-         +++ b/app/src/main/java/com/music/spotui/ui/screens/PlaylistReorder.kt
-         @@ -69,5 +69,2 @@
-              }
-         -
-         -    /** A row's key in the list while its rows can move: its own id, so it keeps its key wherever it goes. */
-         -    fun key(song: SongsModel) = "row:" + song.rowUid
-          }
-         @@ -90,2 +87,5 @@
-              /** Set at every composition by the page: the rows it shows now, and what a drop does. */
-         +    var rowId: (SongsModel) -> String = SongsModel::rowUid
-         +    fun key(song: SongsModel) = "row:" + rowId(song)
-         +
-              var rows: List<SongsModel> = emptyList()
-         @@ -95,3 +95,3 @@
-                  order = rows
-         -        start = rows.map { it.rowUid }
-         +        start = rows.map(rowId)
-                  dragged = uid
-         @@ -103,10 +103,10 @@
-              fun follow() {
-         -        val key = "row:" + (dragged ?: return)
-         +        val draggedKey = "row:" + (dragged ?: return)
-                  val info = listState.layoutInfo.visibleItemsInfo
-         -        val item = info.firstOrNull { it.key == key } ?: return
-         +        val item = info.firstOrNull { it.key == draggedKey } ?: return
-                  val centre = item.offset + offset + item.size / 2f
-         -        val target = info.firstOrNull { it.key != key && (it.key as? String)?.startsWith("row:") == true && centre.toInt() in it.offset until it.offset + it.size } ?: return
-         +        val target = info.firstOrNull { it.key != draggedKey && (it.key as? String)?.startsWith("row:") == true && centre.toInt() in it.offset until it.offset + it.size } ?: return
-                  val current = order ?: return
-         -        val from = current.indexOfFirst { PlaylistReorder.key(it) == key }
-         -        val to = current.indexOfFirst { PlaylistReorder.key(it) == target.key }
-         +        val from = current.indexOfFirst { key(it) == draggedKey }
-         +        val to = current.indexOfFirst { key(it) == target.key }
-                  if (from < 0 || to < 0) return
-         @@ -124,3 +124,3 @@
-                  haptic.performHapticFeedback(HapticFeedbackType.GestureEnd)
-         -        val move = order?.let { PlaylistReorder.rowMove(start, it.map(SongsModel::rowUid), uid) }
-         +        val move = order?.let { PlaylistReorder.rowMove(start, it.map(rowId), uid) }
-                  // Back where it was, or the page could not take it: the rows as the page has them.
-         @@ -189,3 +189,3 @@
-          fun LazyItemScope.movableRow(drag: PlaylistDrag, song: SongsModel, lifted: Color): Modifier {
-         -    val held = drag.dragged == song.rowUid
-         +    val held = drag.dragged == drag.rowId(song)
-              val still = com.music.spotui.ui.look.rememberReduceMotion()
-         @@ -198 +198,22 @@
-          }
-         +
-         +/** Provider row IDs keep duplicates distinct. Some providers only supply track identities. */
-         +internal fun playlistKey(song: SongsModel): String =
-         +    android.net.Uri.encode(song.rowUid.takeIf(String::isNotBlank)?.let { "uid:$it" }
-         +        ?: "track:" + song.url.substringBefore('|').ifBlank { song.id.toString() })
-         +
-         +internal fun playlistKeys(songs: List<SongsModel>): Map<SongsModel, String> {
-         +    val keys = com.music.spotui.ui.components.withRowKeys(songs, ::playlistKey).second
-         +    return java.util.IdentityHashMap<SongsModel, String>().apply {
-         +        songs.forEachIndexed { index, song -> put(song, keys[index]) }
-         +    }
-         +}
-         +
-         +internal fun sortOptions(personalMenu: Boolean) =
-         +    TrackSort.entries.filter { personalMenu || it != TrackSort.PERSONAL }
-         +
-         +internal fun sortHasDirection(option: TrackSort, personalMenu: Boolean) =
-         +    !personalMenu || (option != TrackSort.PERSONAL && option != TrackSort.CUSTOM)
-         +
-         +internal fun sortLabel(option: TrackSort, personalMenu: Boolean) =
-         +    if (personalMenu && option == TrackSort.CUSTOM) app.myspoti.engine.R.string.vn_local_sort_default else option.label
-         --- /dev/null
-         +++ b/app/src/main/java/com/music/spotui/ui/screens/PhonePlaylistOrder.kt
-         @@ -0,0 +1,84 @@
-         +package com.music.spotui.ui.screens
-         +
-         +import android.content.Context
-         +import androidx.compose.foundation.lazy.LazyListState
-         +import androidx.compose.foundation.lazy.LazyItemScope
-         +import androidx.compose.material.icons.Icons
-         +import androidx.compose.material.icons.rounded.DragHandle
-         +import androidx.compose.material3.Icon
-         +import androidx.compose.foundation.layout.padding
-         +import androidx.compose.foundation.layout.size
-         +import androidx.compose.runtime.Composable
-         +import androidx.compose.runtime.getValue
-         +import androidx.compose.runtime.mutableStateOf
-         +import androidx.compose.runtime.rememberUpdatedState
-         +import androidx.compose.runtime.setValue
-         +import androidx.compose.ui.Modifier
-         +import androidx.compose.ui.res.stringResource
-         +import androidx.compose.ui.unit.dp
-         +import app.myspoti.engine.R
-         +import com.music.spotui.data.local.LocalItem
-         +import sh.calvin.reorderable.ReorderableItem
-         +import sh.calvin.reorderable.rememberReorderableLazyListState
-         +
-         +internal class PhonePlaylistOrder(private val context: Context, private val key: String) {
-         +    var sort by mutableStateOf(TrackOrder.load(context, key))
-         +        private set
-         +    var editing by mutableStateOf(false)
-         +        private set
-         +
-         +    fun choose(order: TrackOrder) {
-         +        editing = order.isPersonal
-         +        save(order)
-         +    }
-         +
-         +    fun done() { editing = false }
-         +
-         +    fun move(keys: List<String>) = save(sort.withPersonalOrder(keys))
-         +
-         +    private fun save(order: TrackOrder) {
-         +        sort = order
-         +        TrackOrder.save(context, key, order)
-         +    }
-         +
-         +    fun items(items: List<LocalItem>): List<LocalItem> {
-         +        if (sort.isPersonal) return sort.arrange(items, LocalItem::key)
-         +        if (sort.isCustom) return items
-         +        val tracks = items.mapIndexed { index, item ->
-         +            item.toTrack().copy(id = index.toLong(), dateAddedSeconds = index.toLong())
-         +        }
-         +        return sort.applyLocal(tracks).map { items[it.id.toInt()] }
-         +    }
-         +}
-         +
-         +@Composable
-         +internal fun rememberPhoneOrderRows(
-         +    listState: LazyListState,
-         +    order: PhonePlaylistOrder,
-         +    keys: List<String>,
-         +    enabled: Boolean = order.editing,
-         +): @Composable LazyItemScope.(String, @Composable (Modifier?) -> Unit) -> Unit {
-         +    val liveKeys by rememberUpdatedState(keys)
-         +    val canEdit by rememberUpdatedState(enabled)
-         +    val reorder = rememberReorderableLazyListState(listState) { from, to ->
-         +        if (canEdit) {
-         +            val ids = liveKeys.toMutableList()
-         +            val source = (from.key as? String)?.let(ids::indexOf) ?: -1
-         +            val target = (to.key as? String)?.let(ids::indexOf) ?: -1
-         +            if (source >= 0 && target >= 0 && source != target) {
-         +                ids.add(target, ids.removeAt(source))
-         +                order.move(ids)
-         +            }
-         +        }
-         +    }
-         +    return { key, row ->
-         +        if (enabled) ReorderableItem(reorder, key = key) { row(Modifier.draggableHandle()) }
-         +        else row(null)
-         +    }
-         +}
-         +
-         +@Composable
-         +internal fun PhoneOrderHandle(handle: Modifier) {
-         +    Icon(Icons.Rounded.DragHandle, stringResource(R.string.edit_playlist_items_move_chip),
-         +        modifier = handle.size(40.dp).padding(8.dp))
-         +}
-         --- a/app/src/main/java/com/music/spotui/ui/screens/LibraryExtras.kt
-         +++ b/app/src/main/java/com/music/spotui/ui/screens/LibraryExtras.kt
-         @@ -435,3 +435,3 @@
-          @Composable
-         -private fun LocalItemRow(item: LocalItem, current: Boolean, onClick: () -> Unit) {
-         +private fun LocalItemRow(item: LocalItem, current: Boolean, handle: Modifier? = null, onClick: () -> Unit) {
-              Row(
-         @@ -449,2 +449,3 @@
-                  }
-         +        if (handle != null) PhoneOrderHandle(handle)
-              }
-         @@ -476,2 +477,8 @@
-              }
-         +    val context = LocalContext.current
-         +    val order = remember(context, id) { PhonePlaylistOrder(context, "vnera:phone-playlist:$id") }
-         +    val items = remember(playlist.items, order.sort) { order.items(playlist.items) }
-         +    val tracks = remember(items) { items.map { it.toTrack() } }
-         +    val listState = androidx.compose.foundation.lazy.rememberLazyListState()
-         +    val orderRow = rememberPhoneOrderRows(listState, order, items.map { it.key })
-              if (menu) com.music.spotui.ui.components.LookSheet(onDismissRequest = { menu = false }, containerColor = SheetColor) {
-         @@ -494,3 +501,3 @@
-                      modifier = Modifier.padding(20.dp))
-         -        else LazyColumn(contentPadding = PaddingValues(bottom = com.music.spotui.ui.components.bottomBarsSpace()), modifier = Modifier.fillMaxSize()) {
-         +        else LazyColumn(state = listState, contentPadding = PaddingValues(bottom = com.music.spotui.ui.components.bottomBarsSpace()), modifier = Modifier.fillMaxSize()) {
-                      item {
-         @@ -498,2 +505,5 @@
-                              Spacer(Modifier.weight(1f))
-         +                    if (order.editing) androidx.compose.material3.TextButton(onClick = order::done) {
-         +                        Text(stringResource(R.string.done))
-         +                    } else TrackSortButton(order.sort, personalMenu = true, onSort = order::choose)
-                              Box(
-         @@ -501,3 +511,3 @@
-                                  modifier = Modifier.size(52.dp).pressable(0.92f) {
-         -                            LocalPlayer.play(playlist.items.map { it.toTrack() }, 0, context = playlist.name)
-         +                            LocalPlayer.play(tracks, 0, context = playlist.name)
-                                  }.clip(CircleShape).background(Green),
-         @@ -508,3 +518,12 @@
-                      }
-         -            localItems(playlist.items, playlist.name) { LocalPlaylists.remove(id, it.key) }
-         +            itemsIndexed(items, key = { _, item -> item.key }) { index, item ->
-         +                orderRow(item.key) { handle ->
-         +                    val np = SongPlayer.nowPlaying.value
-         +                    SwipeToRemove(item.key, onRemove = { LocalPlaylists.remove(id, item.key) }) {
-         +                        LocalItemRow(item, LocalPlayer.active.value && np.uri == "local:${tracks[index].id}", handle) {
-         +                            LocalPlayer.play(tracks, index, context = playlist.name)
-         +                        }
-         +                    }
-         +                }
-         +            }
-                  }
-         --- a/app/src/main/java/com/music/spotui/ui/immersive/screens/ImmersiveContextScreen.kt
-         +++ b/app/src/main/java/com/music/spotui/ui/immersive/screens/ImmersiveContextScreen.kt
-         @@ -55,2 +55,3 @@
-          import androidx.compose.material.icons.rounded.SwapVert
-         +import androidx.compose.material.icons.rounded.Check
-          import androidx.compose.material.icons.rounded.ArrowDownward
-         @@ -144,3 +145,7 @@
-          import com.music.spotui.ui.screens.TrackOrder
-         -import com.music.spotui.ui.screens.TrackSort
-         +import com.music.spotui.ui.screens.playlistKey
-         +import com.music.spotui.ui.screens.playlistKeys
-         +import com.music.spotui.ui.screens.sortOptions
-         +import com.music.spotui.ui.screens.sortHasDirection
-         +import com.music.spotui.ui.screens.sortLabel
-          import com.music.spotui.ui.viewmodel.PlayerViewModel
-         @@ -272,2 +277,5 @@
-              var sort by remember(p.uri) { mutableStateOf(TrackOrder.load(context, p.uri)) }
-         +    val personalMenu = p.type == "playlist" || p.type == "liked"
-         +    var moving by remember(p.uri) { mutableStateOf(false) }
-         +    var selectedGenre by remember(p.uri) { mutableStateOf<com.music.spotui.data.api.LikedGenre?>(null) }
-              var sortMenu by remember { mutableStateOf(false) }
-         @@ -348,4 +356,11 @@
-                  onDismiss = { sortMenu = false },
-         +        manualOrder = personalMenu,
-                  onSort = {
-                      sort = it
-         +            moving = it.isPersonal
-         +            if (moving) {
-         +                finding = false
-         +                find = ""
-         +                selectedGenre = null
-         +            }
-                      TrackOrder.save(context, p.uri, it)
-         @@ -404,3 +419,2 @@
-              }
-         -    var selectedGenre by remember(p.uri) { mutableStateOf<com.music.spotui.data.api.LikedGenre?>(null) }
-              var playedGenre by remember(p.uri) { mutableStateOf<com.music.spotui.data.api.LikedGenre?>(null) }
-         @@ -417,4 +431,4 @@
-              // "Move" is on, as on the Classic page.
-         -    var moving by remember(p.uri) { mutableStateOf(false) }
-         -    val canMove = remember(p, vm.editableContext.value, sort, find) {
-         +    val rowKeys = remember(all, sort.isPersonal) { if (sort.isPersonal) playlistKeys(all) else emptyMap() }
-         +    val canMove = if (sort.isPersonal) p.complete && selectedGenre == null && find.isBlank() && all.size > 1 else remember(p, vm.editableContext.value, sort, find) {
-                  PlaylistReorder.allowed(p.type, vm.editableContext.value, p.isBlend, sort.isCustom, p.complete, find, p.tracks.map { it.rowUid })
-         @@ -429,3 +443,5 @@
-                      val found = if (findable) playTracks.filter { matchesFind(find, it.title, it.singer, it.album) } else playTracks
-         -            withRowKeys(if (findable) sort.apply(found) else found) { if (reordering) PlaylistReorder.key(it) else it.id.toString() }
-         +            withRowKeys(if (sort.isPersonal) sort.arrange(found) { rowKeys.getValue(it) } else if (findable) sort.apply(found) else found) {
-         +                if (reordering) "row:" + (if (sort.isPersonal) rowKeys.getValue(it) else it.rowUid) else it.id.toString()
-         +            }
-                  }
-         @@ -471,3 +487,10 @@
-              drag.rows = rows
-         -    drag.onDrop = { move ->
-         +    drag.rowId = { if (sort.isPersonal) rowKeys[it] ?: playlistKey(it) else it.rowUid }
-         +    drag.onDrop = drop@ { move ->
-         +        if (sort.isPersonal) {
-         +            val ordered = PlaylistReorder.applied(rows, move, drag.rowId) ?: return@drop false
-         +            sort = sort.withPersonalOrder(ordered.map(drag.rowId))
-         +            TrackOrder.save(context, p.uri, sort)
-         +            return@drop true
-         +        }
-                  vm.moveRow(move) { ok ->
-         @@ -477,3 +500,3 @@
-              // The page has the new order (or had it put back): its own rows are shown again.
-         -    LaunchedEffect(p, reordering) { drag.settle() }
-         +    LaunchedEffect(p, reordering, sort) { drag.settle() }
-              val findFocus = remember { FocusRequester() }
-         @@ -588,3 +611,3 @@
-                      // While a song is moved: the rows in the order under the finger.
-         -            val (listed, keys) = drag.order?.takeIf { reordering }?.let { o -> o to o.map(PlaylistReorder::key) } ?: shown
-         +            val (listed, keys) = drag.order?.takeIf { reordering }?.let { o -> o to o.map(drag::key) } ?: shown
-                      itemsIndexed(listed, key = { i, _ -> keys[i] }) { index, song ->
-         @@ -616,3 +639,3 @@
-                                                  tint = Immersive.TextSecondary,
-         -                                        modifier = Modifier.padding(start = if (m != null) 8.dp else 0.dp).then(drag.handle(song.rowUid)).size(28.dp),
-         +                                        modifier = Modifier.padding(start = if (m != null) 8.dp else 0.dp).then(drag.handle(drag.rowId(song))).size(28.dp),
-                                              )
-         @@ -689,3 +712,8 @@
-                              )
-         -                    if (findable) ImmersiveBarAction(
-         +                    if (sort.isPersonal && reordering) ImmersiveBarAction(
-         +                        icon = Icons.Rounded.Check,
-         +                        contentDescription = stringResource(R.string.done),
-         +                        onClick = { moving = false },
-         +                        tint = Immersive.Accent,
-         +                    ) else if (findable) ImmersiveBarAction(
-                                  icon = Icons.Rounded.SwapVert,
-         @@ -991,3 +1019,3 @@
-          @Composable
-         -internal fun TrackSortSheet(sort: TrackOrder, onDismiss: () -> Unit, customLabel: Int = TrackSort.CUSTOM.label, onSort: (TrackOrder) -> Unit) {
-         +internal fun TrackSortSheet(sort: TrackOrder, onDismiss: () -> Unit, manualOrder: Boolean = false, onSort: (TrackOrder) -> Unit) {
-              ImmersiveGlassSheet(onDismiss) {
-         @@ -999,4 +1027,5 @@
-                      )
-         -            for (option in TrackSort.entries) {
-         +            for (option in sortOptions(manualOrder)) {
-                          val selected = option == sort.sort
-         +                val directional = sortHasDirection(option, manualOrder)
-                          Row(
-         @@ -1006,3 +1035,3 @@
-                                  .clickable(role = Role.Button) {
-         -                            onSort(if (selected) sort.copy(reversed = !sort.reversed) else TrackOrder(option))
-         +                            onSort(sort.choose(option, manualOrder))
-                                      onDismiss()
-         @@ -1012,3 +1041,3 @@
-                              Text(
-         -                        text = stringResource(if (option == TrackSort.CUSTOM) customLabel else option.label),
-         +                        text = stringResource(sortLabel(option, manualOrder)),
-                                  style = Immersive.Body.copy(color = if (selected) Immersive.Accent else Immersive.Text),
-         @@ -1016,3 +1045,3 @@
-                              )
-         -                    if (selected) {
-         +                    if (selected && directional) {
-                                  Icon(
-         --- a/app/src/main/java/com/music/spotui/ui/immersive/pages/ImmersiveActivityScreens.kt
-         +++ b/app/src/main/java/com/music/spotui/ui/immersive/pages/ImmersiveActivityScreens.kt
-         @@ -98,3 +98,5 @@
-          import com.music.spotui.ui.screens.LocalFoldersSheet
-         -import com.music.spotui.ui.screens.TrackOrder
-         +import com.music.spotui.ui.screens.PhonePlaylistOrder
-         +import com.music.spotui.ui.screens.PhoneOrderHandle
-         +import com.music.spotui.ui.screens.rememberPhoneOrderRows
-          import com.music.spotui.ui.screens.VnFpsPref
-         @@ -208,5 +210,6 @@
-              val sorting = VnFpsPref.localFileSort
-         -    val sortKey = "vnera:local-files"
-         -    var sort by remember(context) { mutableStateOf(TrackOrder.load(context, sortKey)) }
-         +    val order = remember(context) { PhonePlaylistOrder(context, "vnera:local-files") }
-         +    val sort = order.sort
-              var sortOpen by remember { mutableStateOf(false) }
-         +    val canEdit = sorting && order.editing
-              val ordered = remember(tracks, sorting, sort) {
-         @@ -214,7 +217,9 @@
-              }
-         +    val listState = rememberLazyListState()
-         +    val orderRow = rememberPhoneOrderRows(listState, order, ordered.map { it.id.toString() }, canEdit)
-              if (sorting && sortOpen) TrackSortSheet(
-         -        sort, onDismiss = { sortOpen = false }, customLabel = R.string.vn_local_sort_default,
-         +        sort, onDismiss = { sortOpen = false }, manualOrder = true,
-              ) {
-         -        sort = it
-         -        TrackOrder.save(context, sortKey, it)
-         +        order.choose(it)
-         +        if (order.editing) find = ""
-              }
-         @@ -225,2 +230,3 @@
-                  title = title,
-         +        listState = listState,
-                  subtitle = if (granted && tracks != null) pluralStringResource(R.plurals.local_files_count, n, n) else null,
-         @@ -229,3 +235,6 @@
-                      {
-         -                if (sorting && n > 0) ImmersiveBarAction(
-         +                if (canEdit) ImmersiveBarAction(
-         +                    Icons.Rounded.Check, stringResource(R.string.done), onClick = order::done,
-         +                    tint = Immersive.Accent,
-         +                ) else if (sorting && n > 0) ImmersiveBarAction(
-                              Icons.Rounded.SwapVert, stringResource(R.string.filter_and_sort_sort_section_title),
-         @@ -267,3 +276,6 @@
-                          }
-         -                item(key = "find") {
-         +                if (canEdit) item(key = "reorder-hint") {
-         +                    SectionHeader(stringResource(R.string.playlist_reorder_hint))
-         +                }
-         +                if (!canEdit) item(key = "find") {
-                              ImmersiveSearchField(
-         @@ -278,5 +290,5 @@
-                          }
-         -                items(shown, key = { it.id }) { t ->
-         +                items(shown, key = { it.id.toString() }) { t ->
-                              val current = playingLocal && np.uri == "local:${t.id}"
-         -                    Column(immersiveItemPlacement()) {
-         +                    val row: @Composable (Modifier?) -> Unit = { handle ->
-                                  com.music.spotui.ui.components.LocalFileSwipeToQueue(t, strip = Immersive.Accent, iconTint = Color.White, background = Immersive.Page) {
-         @@ -288,2 +300,3 @@
-                                          onMore = { adding = t },
-         +                                trailing = if (handle == null) null else ({ PhoneOrderHandle(handle) }),
-                                      )
-         @@ -291,2 +304,4 @@
-                              }
-         +                    if (canEdit) orderRow(t.id.toString(), row)
-         +                    else Column(immersiveItemPlacement()) { row(null) }
-                          }
-         --- a/app/src/main/java/com/music/spotui/ui/immersive/pages/ImmersiveLibraryPages.kt
-         +++ b/app/src/main/java/com/music/spotui/ui/immersive/pages/ImmersiveLibraryPages.kt
-         @@ -8,2 +8,8 @@
-          import androidx.compose.foundation.lazy.rememberLazyListState
-         +import androidx.compose.material.icons.rounded.Check
-         +import androidx.compose.material.icons.rounded.SwapVert
-         +import com.music.spotui.ui.immersive.screens.TrackSortSheet
-         +import com.music.spotui.ui.screens.PhonePlaylistOrder
-         +import com.music.spotui.ui.screens.PhoneOrderHandle
-         +import com.music.spotui.ui.screens.rememberPhoneOrderRows
-          import androidx.compose.material.icons.Icons
-         @@ -207,5 +213,12 @@
-              val playingHere = LocalPlayer.active.value && LocalPlayer.contextName == playlist.name
-         -    val tracks = playlist.items.map { it.toTrack() }
-         +    val order = remember(context, id) { PhonePlaylistOrder(context, "vnera:phone-playlist:$id") }
-         +    var sortOpen by remember { mutableStateOf(false) }
-         +    if (sortOpen) TrackSortSheet(order.sort, { sortOpen = false }, manualOrder = true, onSort = order::choose)
-         +    val items = remember(playlist.items, order.sort) { order.items(playlist.items) }
-         +    val tracks = remember(items) { items.map { it.toTrack() } }
-         +    val listState = rememberLazyListState()
-         +    val orderRow = rememberPhoneOrderRows(listState, order, items.map { it.key })
-              ImmersivePage(
-                  title = playlist.name,
-         +        listState = listState,
-                  subtitle = stringResource(R.string.local_playlist_subtitle) + " • " +
-         @@ -214,2 +227,5 @@
-                  actions = {
-         +            if (order.editing) ImmersiveBarAction(Icons.Rounded.Check, stringResource(R.string.done), onClick = order::done)
-         +            else if (items.isNotEmpty()) ImmersiveBarAction(Icons.Rounded.SwapVert,
-         +                stringResource(R.string.filter_and_sort_sort_section_title), onClick = { sortOpen = true })
-                      ImmersiveBarAction(Icons.Rounded.MoreHoriz, stringResource(R.string.content_description_context_menu), onClick = { menu = true })
-         @@ -234,5 +250,5 @@
-                  }
-         -        itemsIndexed(playlist.items, key = { _, item -> item.key }) { index, item ->
-         +        itemsIndexed(items, key = { _, item -> item.key }) { index, item ->
-                      val current = LocalPlayer.active.value && np.uri == "local:${tracks[index].id}"
-         -            Column(Modifier.animateItem()) {
-         +            orderRow(item.key) { handle ->
-                          ImmersiveSwipeToRemove(item.key, onRemove = { LocalPlaylists.remove(id, item.key) }) {
-         @@ -245,2 +261,3 @@
-                                  onClick = { LocalPlayer.play(tracks, index, context = playlist.name) },
-         +                        trailing = if (handle == null) null else ({ PhoneOrderHandle(handle) }),
-                              )
-         VNERA_PERSONAL_ORDER
+         base64 --decode <<'VNERA_PATCH_XZ' | xz --decompress | bash -e -o pipefail
+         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
+         1PgBAPBIN56xxGf7AgAAAAAEWVo=
+         VNERA_PATCH_XZ
 
       - name: Repair settings backup export and restore
         if: github.ref == 'refs/heads/VNERaBase1.0.10'
@@ -6815,6 +6213,488 @@ jobs:
          +        if (!inputBuffer.hasRemaining()) return
                   motion.observe(inputBuffer, sampleRate, frame.size, floating)
                   val out = replaceOutputBuffer(inputBuffer.remaining())
+         VNERA_PATCH
+
+      - name: Show the current Home Canvas behind Liquid Glass
+        run: |1
+         git apply <<'VNERA_PATCH'
+         diff --git a/app/src/main/java/com/music/spotui/ui/immersive/screens/ImmersiveHomeScreen.kt b/app/src/main/java/com/music/spotui/ui/immersive/screens/ImmersiveHomeScreen.kt
+         index b14d650..8e4dcb2 100644
+         --- a/app/src/main/java/com/music/spotui/ui/immersive/screens/ImmersiveHomeScreen.kt
+         +++ b/app/src/main/java/com/music/spotui/ui/immersive/screens/ImmersiveHomeScreen.kt
+         @@ -8,2 +8,7 @@ package com.music.spotui.ui.immersive.screens
+          import com.music.spotui.ui.immersive.shell.immersiveHazeSource
+         +import com.music.spotui.ui.immersive.shell.LocalImmersiveBackdrop
+         +import com.music.spotui.ui.screens.HomeCanvasGlassFrame
+         +import com.music.spotui.ui.screens.VnFpsPref
+         +import androidx.compose.ui.graphics.drawscope.DrawScope
+         +import androidx.compose.ui.unit.IntSize
+          import androidx.compose.foundation.background
+         @@ -36,2 +41,4 @@ import androidx.compose.runtime.remember
+          import androidx.compose.runtime.setValue
+         +import androidx.compose.runtime.snapshotFlow
+         +import kotlinx.coroutines.flow.collect
+          import androidx.compose.ui.Alignment
+         @@ -156,4 +163,15 @@ fun ImmersiveHomeScreen(navController: NavController) {
+          
+         +    val canvasGlassFrame = remember { mutableStateOf<HomeCanvasGlassFrame?>(null) }
+         +    val glassBackdrop = LocalImmersiveBackdrop.current
+         +    val showCanvasInGlass = VnFpsPref.homeCanvasGlass && glassBackdrop != null
+         +    if (showCanvasInGlass && glassBackdrop != null) {
+         +        LaunchedEffect(glassBackdrop) {
+         +            snapshotFlow { canvasGlassFrame.value }.collect { glassBackdrop.signalChange() }
+         +        }
+         +    }
+         +    val drawGlassBackground: DrawScope.(IntSize) -> Unit = remember {
+         +        { viewport -> canvasGlassFrame.value?.draw(this, viewport) }
+         +    }
+              Box(Modifier.fillMaxSize().background(Immersive.Page)) {
+         -        com.music.spotui.ui.screens.VnHomeBackdrop()
+         +        com.music.spotui.ui.screens.VnHomeBackdrop(if (showCanvasInGlass) canvasGlassFrame else null)
+                  LazyColumn(
+         @@ -163,3 +181,5 @@ fun ImmersiveHomeScreen(navController: NavController) {
+                      contentPadding = PaddingValues(top = immersiveHeaderContentPadding(), bottom = Immersive.BottomChrome),
+         -            modifier = Modifier.fillMaxSize().immersiveHazeSource().immersiveChromeScroll(),
+         +            modifier = Modifier.fillMaxSize()
+         +                .immersiveHazeSource(glassBackground = drawGlassBackground.takeIf { showCanvasInGlass })
+         +                .immersiveChromeScroll(),
+                  ) {
+         diff --git a/app/src/main/java/com/music/spotui/ui/immersive/shell/ImmersiveHaze.kt b/app/src/main/java/com/music/spotui/ui/immersive/shell/ImmersiveHaze.kt
+         index e516aa6..74e5641 100644
+         --- a/app/src/main/java/com/music/spotui/ui/immersive/shell/ImmersiveHaze.kt
+         +++ b/app/src/main/java/com/music/spotui/ui/immersive/shell/ImmersiveHaze.kt
+         @@ -71,2 +71,3 @@ fun Modifier.immersiveHazeSource(
+              frost: LayerBackdrop? = LocalImmersiveFrostPage.current,
+         +    glassBackground: (androidx.compose.ui.graphics.drawscope.DrawScope.(androidx.compose.ui.unit.IntSize) -> Unit)? = null,
+          ): Modifier {
+         @@ -74,3 +75,3 @@ fun Modifier.immersiveHazeSource(
+              val hazed = if (state == null) this else this.hazeSource(state)
+         -    return if (backdrop == null) hazed else hazed.layerBackdrop(backdrop)
+         +    return if (backdrop == null) hazed else hazed.layerBackdrop(backdrop, glassBackground)
+          }
+         diff --git a/app/src/main/java/com/music/spotui/ui/immersive/shell/backdrop/backdrops/LayerBackdrop.kt b/app/src/main/java/com/music/spotui/ui/immersive/shell/backdrop/backdrops/LayerBackdrop.kt
+         index 39fb67b..026edc4 100644
+         --- a/app/src/main/java/com/music/spotui/ui/immersive/shell/backdrop/backdrops/LayerBackdrop.kt
+         +++ b/app/src/main/java/com/music/spotui/ui/immersive/shell/backdrop/backdrops/LayerBackdrop.kt
+         @@ -74,2 +74,3 @@ class LayerBackdrop internal constructor(
+                  var alpha: () -> Float = { 1f }
+         +        var glassBackground: (DrawScope.(androidx.compose.ui.unit.IntSize) -> Unit)? = null
+                  val transitionPaint = com.music.spotui.ui.immersive.shell.backdrop.BackdropPaint()
+         @@ -156,3 +157,6 @@ class LayerBackdrop internal constructor(
+                      withTransform({ translate(-o.x, -o.y) }) {
+         -                if (a >= 1f) drawLayer(layer)
+         +                if (a >= 1f) {
+         +                    s.glassBackground?.invoke(this, layer.size)
+         +                    drawLayer(layer)
+         +                }
+                          else drawContext.canvas.let { canvas ->
+         @@ -161,2 +165,3 @@ class LayerBackdrop internal constructor(
+                                  s.transitionPaint.at(a))
+         +                    s.glassBackground?.invoke(this, layer.size)
+                              drawLayer(layer)
+         diff --git a/app/src/main/java/com/music/spotui/ui/immersive/shell/backdrop/backdrops/LayerBackdropModifier.kt b/app/src/main/java/com/music/spotui/ui/immersive/shell/backdrop/backdrops/LayerBackdropModifier.kt
+         index c343b24..5146fbf 100644
+         --- a/app/src/main/java/com/music/spotui/ui/immersive/shell/backdrop/backdrops/LayerBackdropModifier.kt
+         +++ b/app/src/main/java/com/music/spotui/ui/immersive/shell/backdrop/backdrops/LayerBackdropModifier.kt
+         @@ -17,2 +17,4 @@ import androidx.compose.ui.Modifier
+          import androidx.compose.ui.graphics.drawscope.ContentDrawScope
+         +import androidx.compose.ui.graphics.drawscope.DrawScope
+         +import androidx.compose.ui.unit.IntSize
+          import androidx.compose.ui.graphics.layer.drawLayer
+         @@ -29,7 +31,10 @@ import kotlinx.coroutines.launch
+          
+         -fun Modifier.layerBackdrop(backdrop: LayerBackdrop): Modifier =
+         -    this then LayerBackdropElement(backdrop)
+         +fun Modifier.layerBackdrop(
+         +    backdrop: LayerBackdrop,
+         +    glassBackground: (DrawScope.(IntSize) -> Unit)? = null,
+         +): Modifier = this then LayerBackdropElement(backdrop, glassBackground)
+          
+         -private class LayerBackdropElement(
+         -    val backdrop: LayerBackdrop
+         +private data class LayerBackdropElement(
+         +    val backdrop: LayerBackdrop,
+         +    val glassBackground: (DrawScope.(IntSize) -> Unit)?,
+          ) : ModifierNodeElement<LayerBackdropNode>() {
+         @@ -37,3 +42,3 @@ private class LayerBackdropElement(
+              override fun create(): LayerBackdropNode {
+         -        return LayerBackdropNode(backdrop)
+         +        return LayerBackdropNode(backdrop, glassBackground)
+              }
+         @@ -45,2 +50,4 @@ private class LayerBackdropElement(
+                  }
+         +        node.source.glassBackground = glassBackground
+         +        backdrop.signalChange()
+                  node.invalidateDraw()
+         @@ -53,14 +60,2 @@ private class LayerBackdropElement(
+          
+         -    override fun equals(other: Any?): Boolean {
+         -        if (this === other) return true
+         -        if (other !is LayerBackdropElement) return false
+         -
+         -        if (backdrop != other.backdrop) return false
+         -
+         -        return true
+         -    }
+         -
+         -    override fun hashCode(): Int {
+         -        return backdrop.hashCode()
+         -    }
+          }
+         @@ -68,3 +63,4 @@ private class LayerBackdropElement(
+          private class LayerBackdropNode(
+         -    var backdrop: LayerBackdrop
+         +    var backdrop: LayerBackdrop,
+         +    glassBackground: (DrawScope.(IntSize) -> Unit)?,
+          ) : DrawModifierNode, GlobalPositionAwareModifierNode, androidx.compose.ui.node.CompositionLocalConsumerModifierNode,
+         @@ -120,3 +116,3 @@ private class LayerBackdropNode(
+          
+         -    private val source = LayerBackdrop.Source()
+         +    val source = LayerBackdrop.Source().also { it.glassBackground = glassBackground }
+              private var registeredIn: LayerBackdrop? = null
+         diff --git a/app/src/main/java/com/music/spotui/ui/screens/PlayerScreen.kt b/app/src/main/java/com/music/spotui/ui/screens/PlayerScreen.kt
+         index 6e33817..be18ef7 100644
+         --- a/app/src/main/java/com/music/spotui/ui/screens/PlayerScreen.kt
+         +++ b/app/src/main/java/com/music/spotui/ui/screens/PlayerScreen.kt
+         @@ -1737,3 +1737,9 @@ fun AddButton(song: () -> SongsModel, liked: Boolean, size: androidx.compose.ui.
+          @Composable
+         -internal fun CanvasVideo(url: String, playing: Boolean, onFirstFrame: () -> Unit, modifier: Modifier = Modifier) {
+         +internal fun CanvasVideo(
+         +    url: String,
+         +    playing: Boolean,
+         +    onFirstFrame: () -> Unit,
+         +    modifier: Modifier = Modifier,
+         +    onTextureView: ((android.view.TextureView?) -> Unit)? = null,
+         +) {
+              val context = LocalContext.current
+         @@ -1763,3 +1769,6 @@ internal fun CanvasVideo(url: String, playing: Boolean, onFirstFrame: () -> Unit
+                  // factory runs once; a new track's clip gets a new player, so rebind it here.
+         -        update = { it.player = exo },
+         +        update = {
+         +            it.player = exo
+         +            onTextureView?.invoke(it.videoSurfaceView as? android.view.TextureView)
+         +        },
+                  factory = { ctx ->
+         diff --git a/app/src/main/java/com/music/spotui/ui/screens/VnFrameRateManager.kt b/app/src/main/java/com/music/spotui/ui/screens/VnFrameRateManager.kt
+         index 6ed0a2b..b1fb919 100644
+         --- a/app/src/main/java/com/music/spotui/ui/screens/VnFrameRateManager.kt
+         +++ b/app/src/main/java/com/music/spotui/ui/screens/VnFrameRateManager.kt
+         @@ -91,2 +91,3 @@ object VnFpsPref {
+              private const val KEY_HOME_BACKGROUND_ARTWORK = "home_background_motion"
+         +    private const val KEY_HOME_CANVAS_GLASS = "home_canvas_glass"
+              private const val KEY_LOCAL_FILE_SORT = "local_file_sort"
+         @@ -172,2 +173,4 @@ object VnFpsPref {
+                  private set
+         +    var homeCanvasGlass by mutableStateOf(false)
+         +        private set
+              var localFileSort by mutableStateOf(true)
+         @@ -390,2 +393,3 @@ object VnFpsPref {
+                  homeBackgroundArtwork = sp.getBoolean(KEY_HOME_BACKGROUND_ARTWORK, false)
+         +        homeCanvasGlass = sp.getBoolean(KEY_HOME_CANVAS_GLASS, false)
+                  localFileSort = sp.getBoolean(KEY_LOCAL_FILE_SORT, true)
+         @@ -511,2 +515,7 @@ object VnFpsPref {
+          
+         +    fun updateHomeCanvasGlass(c: Context, value: Boolean) {
+         +        homeCanvasGlass = value
+         +        prefs(c).edit().putBoolean(KEY_HOME_CANVAS_GLASS, value).apply()
+         +    }
+         +
+              fun updateHomeBackgroundArtwork(c: Context, value: Boolean) {
+         @@ -761,2 +770,3 @@ object VnFpsPref {
+                  KEY_HOME_BACKGROUND_ARTWORK,
+         +        KEY_HOME_CANVAS_GLASS,
+                  KEY_QUEUE_HOLD_REORDER,
+         @@ -2611,2 +2621,9 @@ fun VnAppearanceSettingsCard(modifier: Modifier = Modifier) {
+                      )
+         +            VnCardDivider()
+         +            VnNativeSwitchRow(
+         +                title = "Canvas πίσω από το Liquid Glass",
+         +                subtitle = "Δείχνει το Canvas της Αρχικής μέσα από το γυαλί, όταν και οι δύο λειτουργίες είναι ενεργές.",
+         +                checked = VnFpsPref.homeCanvasGlass,
+         +                onCheckedChange = { VnFpsPref.updateHomeCanvasGlass(c, it) },
+         +            )
+                      if (VnFpsPref.homeBackgroundArtwork) {
+         diff --git a/app/src/main/java/com/music/spotui/ui/screens/VnHomeBackdrop.kt b/app/src/main/java/com/music/spotui/ui/screens/VnHomeBackdrop.kt
+         index 1c45398..4e63e4e 100644
+         --- a/app/src/main/java/com/music/spotui/ui/screens/VnHomeBackdrop.kt
+         +++ b/app/src/main/java/com/music/spotui/ui/screens/VnHomeBackdrop.kt
+         @@ -11,2 +11,3 @@ import androidx.compose.runtime.Composable
+          import androidx.compose.runtime.DisposableEffect
+         +import androidx.compose.runtime.MutableState
+          import androidx.compose.runtime.mutableFloatStateOf
+         @@ -26,2 +27,9 @@ import androidx.compose.ui.geometry.Offset
+          import androidx.compose.ui.graphics.Brush
+         +import androidx.compose.ui.graphics.ImageBitmap
+         +import androidx.compose.ui.graphics.asImageBitmap
+         +import androidx.compose.ui.graphics.drawscope.DrawScope
+         +import androidx.compose.ui.unit.IntOffset
+         +import androidx.compose.ui.unit.IntSize
+         +import kotlin.math.roundToInt
+         +import kotlinx.coroutines.delay
+          import androidx.compose.ui.graphics.Color
+         @@ -31,2 +39,3 @@ import androidx.compose.ui.platform.LocalContext
+          import androidx.lifecycle.Lifecycle
+         +import androidx.lifecycle.repeatOnLifecycle
+          import androidx.lifecycle.compose.LocalLifecycleOwner
+         @@ -51,3 +60,3 @@ import com.music.spotui.ui.viewmodel.confirmedTrackIdFromUri
+          @Composable
+         -internal fun VnHomeBackdrop() {
+         +internal fun VnHomeBackdrop(glassFrame: MutableState<HomeCanvasGlassFrame?>? = null) {
+              val context = LocalContext.current
+         @@ -70,2 +79,6 @@ internal fun VnHomeBackdrop() {
+              val alpha by animateFloatAsState(target, tween(if (reduceMotion) 0 else 420), label = "homeBackdropOpacity")
+         +    val canvasForGlass = canvas.takeIf { glassFrame != null }
+         +    DisposableEffect(glassFrame, canvasForGlass) {
+         +        onDispose { glassFrame?.value = null }
+         +    }
+              if (target == 0f && alpha == 0f) return
+         @@ -104,2 +117,3 @@ internal fun VnHomeBackdrop() {
+                      )
+         +            var texture by remember(canvas) { mutableStateOf<android.view.TextureView?>(null) }
+                      CanvasVideo(
+         @@ -109,3 +123,27 @@ internal fun VnHomeBackdrop() {
+                          modifier = Modifier.fillMaxSize().graphicsLayer { this.alpha = fade },
+         +                onTextureView = if (glassFrame != null) { view -> texture = view } else null,
+                      )
+         +            if (glassFrame != null && ready) {
+         +                val lifecycle = LocalLifecycleOwner.current.lifecycle
+         +                val view = texture
+         +                LaunchedEffect(view, lifecycle, playing, opacity) {
+         +                    if (view == null) return@LaunchedEffect
+         +                    lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
+         +                        do {
+         +                            val width = view.width
+         +                            val height = view.height
+         +                            // Read from the existing TextureView at low resolution for the blurred glass.
+         +                            if (view.isAvailable && width > 0 && height > 0) {
+         +                                val scale = 192f / maxOf(width, height)
+         +                                val frame = runCatching {
+         +                                    view.getBitmap((width * scale).roundToInt().coerceAtLeast(1),
+         +                                        (height * scale).roundToInt().coerceAtLeast(1))
+         +                                }.getOrNull()
+         +                                if (frame != null) glassFrame.value = HomeCanvasGlassFrame(frame.asImageBitmap(), opacity)
+         +                            }
+         +                            if (playing) delay(125)
+         +                        } while (playing)
+         +                    }
+         +                }
+         +            }
+                  }
+         @@ -119,2 +157,26 @@ internal fun VnHomeBackdrop() {
+          
+         +internal data class HomeCanvasGlassFrame(val image: ImageBitmap, val opacity: Float) {
+         +    fun draw(scope: DrawScope, viewport: IntSize) = with(scope) {
+         +        if (viewport.width <= 0 || viewport.height <= 0) return@with
+         +        val scale = maxOf(viewport.width.toFloat() / image.width, viewport.height.toFloat() / image.height)
+         +        val cropWidth = (viewport.width / scale).roundToInt().coerceIn(1, image.width)
+         +        val cropHeight = (viewport.height / scale).roundToInt().coerceIn(1, image.height)
+         +        drawImage(
+         +            image,
+         +            srcOffset = IntOffset((image.width - cropWidth) / 2, (image.height - cropHeight) / 2),
+         +            srcSize = IntSize(cropWidth, cropHeight),
+         +            dstSize = viewport,
+         +            alpha = opacity,
+         +        )
+         +        drawRect(
+         +            brush = Brush.verticalGradient(
+         +                listOf(Color.Black.copy(alpha = 0.28f), Color.Black.copy(alpha = 0.66f)),
+         +                endY = viewport.height.toFloat(),
+         +            ),
+         +            size = androidx.compose.ui.geometry.Size(viewport.width.toFloat(), viewport.height.toFloat()),
+         +            alpha = opacity,
+         +        )
+         +    }
+         +}
+         +
+          @Composable
+         VNERA_PATCH
+
+      - name: Recover an unconfirmed Spotify mirror while local playback continues
+        run: |1
+         git apply <<'VNERA_PATCH'
+         diff --git a/api-spotify/src/main/kotlin/app/myspoti/spotify/SpotifyPlayer.kt b/api-spotify/src/main/kotlin/app/myspoti/spotify/SpotifyPlayer.kt
+         index d99ce67..d42279d 100644
+         --- a/api-spotify/src/main/kotlin/app/myspoti/spotify/SpotifyPlayer.kt
+         +++ b/api-spotify/src/main/kotlin/app/myspoti/spotify/SpotifyPlayer.kt
+         @@ -287,2 +287,4 @@ class SpotifyPlayer(private val bridge: Bridge, private val scope: CoroutineScop
+              private val watchWake = kotlinx.coroutines.channels.Channel<Unit>(kotlinx.coroutines.channels.Channel.CONFLATED)
+         +    private val mirrorMediaWake = kotlinx.coroutines.channels.Channel<Unit>(kotlinx.coroutines.channels.Channel.CONFLATED)
+         +    @Volatile var promptMirrorStatus: () -> Boolean = { false }
+          
+         @@ -784,2 +786,4 @@ class SpotifyPlayer(private val bridge: Bridge, private val scope: CoroutineScop
+                          if (withTimeoutOrNull(lookIn) { watchWake.receive() } != null) delay(WAKE_SETTLE_MS)
+         +            } else if (mirrorOnly && promptMirrorStatus()) {
+         +                if (withTimeoutOrNull(lookIn) { mirrorMediaWake.receive() } != null) delay(WAKE_SETTLE_MS)
+                      } else delay(lookIn)
+         @@ -1315,2 +1319,8 @@ class SpotifyPlayer(private val bridge: Bridge, private val scope: CoroutineScop
+                  watchWake.trySend(Unit)
+         +        if (mirroring && promptMirrorStatus()) {
+         +            val previous = _state.value
+         +            if (previous?.item?.uri != s?.item?.uri || previous?.isPaused != s?.isPaused ||
+         +                previous?.isBuffering != s?.isBuffering
+         +            ) mirrorMediaWake.trySend(Unit)
+         +        }
+                  // Another song than the one a crossfade is fading out: the ramp up, at once (the
+         diff --git a/api-spotify/src/main/kotlin/app/myspoti/spotify/sync/SpotifyListenSync.kt b/api-spotify/src/main/kotlin/app/myspoti/spotify/sync/SpotifyListenSync.kt
+         index 441ef33..c3d27c0 100644
+         --- a/api-spotify/src/main/kotlin/app/myspoti/spotify/sync/SpotifyListenSync.kt
+         +++ b/api-spotify/src/main/kotlin/app/myspoti/spotify/sync/SpotifyListenSync.kt
+         @@ -50,2 +50,3 @@ class SpotifyListenSync(
+              private val wallClock: () -> Long = System::currentTimeMillis,
+         +    private val recoverMissingPlayback: () -> Boolean = { false },
+          ) : ListenSync {
+         @@ -80,2 +81,3 @@ class SpotifyListenSync(
+              private var pendingContext: String? = null
+         +    private var pendingRepair = false
+              /** The page's last state of [want]'s song (where it should be now). */
+         @@ -332,5 +334,29 @@ class SpotifyListenSync(
+                  if (echo.quiet()) { recheck.schedule(echo.remainingMs() + RECHECK_SLACK_MS); return }
+         -        page.state.value?.let(::onProviderState)
+         +        val state = page.state.value
+         +        if (!recoverUnconfirmedMirror(state)) state?.let(::onProviderState)
+              }
+          
+         +    /** Retry a missing or stuck mirror with the existing backoff and the current local position. */
+         +    private fun recoverUnconfirmedMirror(state: PlayerState?): Boolean {
+         +        if (!recoverMissingPlayback() || !running || !host.enabled || host.dataSaver ||
+         +            host.routing || pendingContext != null || echo.quiet() || stalled ||
+         +            !pageUsable() || page.playsElsewhere.value || page.licenceLimited() ||
+         +            page.licenceRefusedWithin(LICENCE_SKIP_MS) || clock() < adExpectedUntil
+         +        ) return false
+         +        val w = want?.takeUnless { it.paused } ?: return false
+         +        val local = host.local()?.takeIf { it.live && it.playing && it.audible && !it.buffering && it.rate == 1f }
+         +            ?: return false
+         +        if (uriOf(local.track) != w.uri) return false
+         +        val missing = state?.item == null
+         +        val stuck = state?.item?.uri == w.uri &&
+         +            state?.let { it.isBuffering || (!landed && it.isPaused) } == true
+         +        if (!missing && !stuck) return false
+         +        backOff(w, pausePage = false)
+         +        return true
+         +    }
+         +
+         +    /** Spotify identity resolved for the current mirrored track, including catalogue matches. */
+         +    fun matchingMirrorUri(track: SyncTrack): String? =
+         +        want?.uri?.takeIf { running && it == uriOf(track) }
+         +
+              /**
+         @@ -370,3 +396,3 @@ class SpotifyListenSync(
+               */
+         -    private fun backOff(w: Want) {
+         +    private fun backOff(w: Want, pausePage: Boolean = true) {
+                  val delayMs = ListenSyncRules.backoffMs(backoffStep++)
+         @@ -377,4 +403,5 @@ class SpotifyListenSync(
+                  retries = MAX_RETRIES; resends = MAX_RESENDS
+         -        command(ECHO_MS) { page.pause() }
+         +        if (pausePage) command(ECHO_MS) { page.pause() }
+                  pendingContext = w.uri; newSong = false
+         +        pendingRepair = !pausePage
+                  sendPlay.schedule(delayMs)
+         @@ -397,2 +424,3 @@ class SpotifyListenSync(
+                  // list on Spotify for every other device (#144).
+         +        pendingRepair = false
+                  pendingContext = SpotifySyncRules.playContext(host.local()?.contextUri.orEmpty(), w.uri, missedContexts); newSong = false
+         @@ -431,2 +459,3 @@ class SpotifyListenSync(
+                  // In the list the local queue came from, as the phone would play it: other devices see that queue after it.
+         +        pendingRepair = false
+                  pendingContext = SpotifySyncRules.playContext(contextUri, uri, missedContexts)
+         @@ -445,2 +474,13 @@ class SpotifyListenSync(
+                  pendingContext = null
+         +        if (pendingRepair) {
+         +            pendingRepair = false
+         +            val state = page.state.value
+         +            val local = host.local() ?: return
+         +            if (!recoverMissingPlayback() || !host.enabled || host.dataSaver || host.routing ||
+         +                !local.audible || !local.live || !local.playing || local.buffering || local.rate != 1f || uriOf(local.track) != w.uri ||
+         +                !pageUsable() || page.playsElsewhere.value || page.licenceLimited() ||
+         +                page.licenceRefusedWithin(LICENCE_SKIP_MS) ||
+         +                (state?.item != null && !state.isPaused && !state.isBuffering)
+         +            ) return
+         +        }
+                  playNow(w.uri, context, newSong)
+         @@ -516,3 +556,3 @@ class SpotifyListenSync(
+                  recheck.cancel()
+         -        sendPlay.cancel(); pendingContext = null; recentPlays.clear()
+         +        sendPlay.cancel(); pendingContext = null; pendingRepair = false; recentPlays.clear()
+                  stallCheck.cancel()
+         @@ -677,3 +717,5 @@ class SpotifyListenSync(
+                          delay(DRIFT_CHECK_MS)
+         -                if (host.local()?.audible == true) poke()
+         +                if (host.local()?.audible == true) {
+         +                    if (!recoverUnconfirmedMirror(page.state.value)) poke()
+         +                }
+                      }
+         diff --git a/api-spotify/src/test/kotlin/app/myspoti/spotify/sync/SpotifyListenSyncTest.kt b/api-spotify/src/test/kotlin/app/myspoti/spotify/sync/SpotifyListenSyncTest.kt
+         index 5c43ec8..e9489db 100644
+         --- a/api-spotify/src/test/kotlin/app/myspoti/spotify/sync/SpotifyListenSyncTest.kt
+         +++ b/api-spotify/src/test/kotlin/app/myspoti/spotify/sync/SpotifyListenSyncTest.kt
+         @@ -104,3 +104,3 @@ class SpotifyListenSyncTest {
+          
+         -    private fun TestScope.rig(own: Boolean = false): Rig {
+         +    private fun TestScope.rig(own: Boolean = false, repair: Boolean = false): Rig {
+                  val page = Page().apply { ownStates = own }
+         @@ -108,3 +108,4 @@ class SpotifyListenSyncTest {
+                  val host = Host(clock)
+         -        val sync = SpotifyListenSync(page, host, backgroundScope, clock = clock, wallClock = clock)
+         +        val sync = SpotifyListenSync(page, host, backgroundScope, clock = clock, wallClock = clock,
+         +            recoverMissingPlayback = { repair })
+                  sync.attach()
+         @@ -136,2 +137,14 @@ class SpotifyListenSyncTest {
+          
+         +    @Test fun `VNEra retries a mirror that never reports playback without pausing local audio`() = runTest {
+         +        val r = rig(repair = true)
+         +        r.host.now = live()
+         +        r.sync.onLocal(r.host.now!!)
+         +        advanceTimeBy(12_000); runCurrent()
+         +        val plays = r.page.calls.filter { it.startsWith("play ") }
+         +        assertEquals(2, plays.size)
+         +        assertTrue(plays[1].startsWith("play $a null "))
+         +        assertFalse(r.page.calls.contains("pause"))
+         +        assertTrue(r.host.calls.isEmpty())
+         +    }
+         +
+              @Test fun `a page with states of its own (the native engine) is followed without the app handing them over`() = runTest {
+         diff --git a/app/src/main/java/com/music/spotui/di/AccountSync.kt b/app/src/main/java/com/music/spotui/di/AccountSync.kt
+         index 6460c04..92785b4 100644
+         --- a/app/src/main/java/com/music/spotui/di/AccountSync.kt
+         +++ b/app/src/main/java/com/music/spotui/di/AccountSync.kt
+         @@ -79,2 +79,3 @@ object AccountSync {
+                      resolver = TrackIdResolver.chain(TrackIdResolver.KnownIds, CatalogIds),
+         +            recoverMissingPlayback = { NativeAudio.vneraQueueEnabled },
+                  )
+         @@ -91,2 +92,3 @@ object AccountSync {
+                      resolver = TrackIdResolver.chain(TrackIdResolver.KnownIds, CatalogIds),
+         +            recoverMissingPlayback = { NativeAudio.vneraQueueEnabled },
+                  )
+         @@ -175,2 +177,8 @@ object AccountSync {
+          
+         +    internal fun matchingSpotifyMirrorUri(track: LocalTrack): String? {
+         +        val key = lastKey ?: return null
+         +        if (provider != AccountProviders.SPOTIFY || !NativeAudio.vneraQueueEnabled) return null
+         +        return (made[key] as? SpotifyListenSync)?.matchingMirrorUri(trackOf(track))
+         +    }
+         +
+              private fun idTrack(spotifyId: String): SyncTrack? =
+         diff --git a/app/src/main/java/com/music/spotui/di/NativeAudio.kt b/app/src/main/java/com/music/spotui/di/NativeAudio.kt
+         index e156f03..d984c2c 100644
+         --- a/app/src/main/java/com/music/spotui/di/NativeAudio.kt
+         +++ b/app/src/main/java/com/music/spotui/di/NativeAudio.kt
+         @@ -258,2 +258,3 @@ object NativeAudio : app.myspoti.spotify.AccountAudio, app.myspoti.spotify.sync.
+                  spotify.player.audio = this
+         +        spotify.player.promptMirrorStatus = { vneraQueueEnabled }
+                  spotify.devices.ownDeviceId = { deviceId }
+         diff --git a/app/src/main/java/com/music/spotui/di/SongPlayer.kt b/app/src/main/java/com/music/spotui/di/SongPlayer.kt
+         index c0ccec7..88abf2a 100644
+         --- a/app/src/main/java/com/music/spotui/di/SongPlayer.kt
+         +++ b/app/src/main/java/com/music/spotui/di/SongPlayer.kt
+         @@ -4184,3 +4184,6 @@ object SongPlayer {
+                  if (!MyspotiRuntime.isStarted || _activeDevice.value != null) return false
+         -        val uri = if (LocalPlayer.active.value) localSpotifyUri(LocalPlayer.current()) else _nowPlaying.value.uri
+         +        val uri = if (LocalPlayer.active.value) {
+         +            val track = LocalPlayer.current() ?: return false
+         +            localSpotifyUri(track) ?: AccountSync.matchingSpotifyMirrorUri(track)
+         +        } else _nowPlaying.value.uri
+                  return !uri.isNullOrBlank() && MyspotiRuntime.spotify.player.isTrackPlayingOnPhone(uri)
          VNERA_PATCH
 
       - name: Build Debug APK
