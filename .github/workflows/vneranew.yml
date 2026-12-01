@@ -3027,190 +3027,32 @@ jobs:
       - name: Route extension Spotify mirrors through the VNEra player
         shell: bash
         run: |1
-         python3 <<'VNERA_PYTHON'
-         from pathlib import Path
-
-
-         def replace(path, old, new):
-             text = path.read_text(encoding="utf-8")
-             assert text.count(old) == 1, (str(path), old[:120])
-             path.write_text(text.replace(old, new, 1), encoding="utf-8")
-
-
-         app = Path("app/src/main")
-         src = app / "java/com/music/spotui"
-         for lang, old, new in (
-             ("values", "Try using VNEra’s playback approach for a smoother overall experience.",
-              "Try using VNEra’s playback approach for a smoother overall experience (better battery life)"),
-             ("values-el", "Προσπάθησε να χρησιμοποιήσεις των VNEra τρόπο για να κάνεις ομαλότερη την συνολική εμπειρία",
-              "Προσπάθησε να χρησιμοποιήσεις των VNEra τρόπο για να κάνεις ομαλότερη την συνολική εμπειρία (καλύτερη μπαταρία)"),
-         ):
-             replace(app / "res" / lang / "strings_future.xml", old, new)
-
-         extensions = src / "extensions/Extensions.kt"
-         replace(
-             extensions,
-             '''    private var mirrorTimer: kotlinx.coroutines.Job? = null
-
-             private fun mirrorStarted(id: String) {''',
-             '''    private var mirrorTimer: kotlinx.coroutines.Job? = null
-             @Volatile private var delegatedSpotifyMirror: String? = null
-
-             internal val hasDelegatedSpotifyMirror: Boolean
-                 get() = mirror.active?.extensionId?.let { it == delegatedSpotifyMirror } == true
-
-             private fun ownsDelegatedSpotifyMirror(id: String): Boolean =
-                 delegatedSpotifyMirror == id && hasDelegatedSpotifyMirror
-
-             private fun mirrorStarted(id: String) {''',
-         )
-         replace(
-             extensions,
-             '''        mirrorBy.value = name
-                 com.music.spotui.di.LocalPlayer.setMirrorFocus(true)''',
-             '''        mirrorBy.value = name
-                 if (!ownsDelegatedSpotifyMirror(id)) com.music.spotui.di.LocalPlayer.setMirrorFocus(true)''',
-         )
-         replace(
-             extensions,
-             '''        SongPlayer.unmuteMirrorNow()
-             }
-
-             /** The local player's state changed: the mute ends''',
-             '''        if (delegatedSpotifyMirror == id) {
-                     delegatedSpotifyMirror = null
-                     scope.launch(Dispatchers.Main.immediate) { com.music.spotui.di.AccountSync.listen.refresh() }
-                 } else SongPlayer.unmuteMirrorNow()
-             }
-
-             /** The local player's state changed: the mute ends''',
-         )
-         replace(
-             extensions,
-             '''            if (call.area == "player" && call.method in ARBITRATED && !arbitrate(extensionId, call.method)) return "null"''',
-             '''            if (call.area == "player" && call.method in ARBITRATED) {
-                         if (Extensions.ownsDelegatedSpotifyMirror(extensionId) || !arbitrate(extensionId, call.method)) return "null"
-                     }''',
-         )
-         replace(
-             extensions,
-             '''            if (!on) {
-                         if (!Extensions.mirror.disable(extensionId)) return "null"
-                         try { return dispatcher.execute(call) } finally { Extensions.mirrorEndedBy(extensionId) }
-                     }''',
-             '''            if (!on) {
-                         val delegated = Extensions.ownsDelegatedSpotifyMirror(extensionId)
-                         if (!Extensions.mirror.disable(extensionId)) return "null"
-                         try { return if (delegated) "null" else dispatcher.execute(call) }
-                         finally { Extensions.mirrorEndedBy(extensionId) }
-                     }''',
-         )
-         replace(
-             extensions,
-             '''            // Myspoti's own listen sync has the page already ("Count extension plays on Spotify"): it wins.
-                     if (com.music.spotui.di.AccountSync.holdsSpotify) {
-                         val why = "setLocalMute: Revera already plays this song on Spotify (Count extension plays on Spotify)"
-                         Extensions.log(extensionId, "refused: $why"); throw IllegalStateException(why)
-                     }
-                     if (!arbitrate(extensionId, "setLocalMute")) return "null"
-                     val (playing, uri, dur) = SongPlayer.localSnapshot3()
-                     Extensions.mirror.enable(extensionId, playing, uri, dur)?.let { Extensions.log(extensionId, "refused: $it"); throw IllegalStateException(it) }
-                     return try { dispatcher.execute(call).also { Extensions.mirrorStartedBy(extensionId) } }''',
-             '''            val delegated = withContext(Dispatchers.Main.immediate) {
-                         val native = com.music.spotui.di.NativeAudio
-                         val sync = com.music.spotui.di.AccountSync
-                         val ownsMirror = Extensions.ownsDelegatedSpotifyMirror(extensionId)
-                         if (sync.holdsSpotify && !ownsMirror) {
-                             val why = "setLocalMute: Revera already plays this song on Spotify (Count extension plays on Spotify)"
-                             Extensions.log(extensionId, "refused: $why")
-                             throw IllegalStateException(why)
-                         }
-                         if (!arbitrate(extensionId, "setLocalMute")) return@withContext null
-                         val canDelegate = ownsMirror || (
-                             native.enabled && native.vneraQueueEnabled && !com.music.spotui.data.DataSaver.active &&
-                                 com.music.spotui.data.preferences.AccountProviderPref.id == app.myspoti.api.account.AccountProviders.SPOTIFY &&
-                                 com.music.spotui.di.LocalPlayer.current()?.uri?.scheme == ExtensionAudio.SCHEME &&
-                                 Extensions.mirrorBy.value == null
-                             )
-                         val (playing, uri, dur) = SongPlayer.localSnapshot3()
-                         Extensions.mirror.enable(extensionId, playing, uri, dur)?.let {
-                             Extensions.log(extensionId, "refused: $it")
-                             throw IllegalStateException(it)
-                         }
-                         if (canDelegate) {
-                             Extensions.delegatedSpotifyMirror = extensionId
-                             Extensions.mirrorStartedBy(extensionId)
-                             sync.listen.refresh()
-                         }
-                         canDelegate
-                     }
-                     if (delegated != false) return "null"
-                     return try { dispatcher.execute(call).also { Extensions.mirrorStartedBy(extensionId) } }''',
-         )
-         replace(
-             extensions,
-             '''        mirrorBy.value = null
-                 com.music.spotui.di.LocalPlayer.setMirrorFocus(false)''',
-             '''        mirrorBy.value = null
-                 if (delegatedSpotifyMirror != id) com.music.spotui.di.LocalPlayer.setMirrorFocus(false)''',
-         )
-
-         sync = src / "di/AccountSync.kt"
-         replace(
-             sync,
-             '''    private val provider: String get() = AccountProviderPref.id''',
-             '''    private val provider: String get() = AccountProviderPref.id
-             private val allowSpotifyExtensionMirror: Boolean
-                 get() = provider == AccountProviders.SPOTIFY && com.music.spotui.extensions.Extensions.hasDelegatedSpotifyMirror''',
-         )
-         replace(
-             sync,
-             '            if (!ConnectMirrorPref.on || com.music.spotui.data.DataSaver.active) return null',
-             '            if ((!ConnectMirrorPref.on && !allowSpotifyExtensionMirror) || com.music.spotui.data.DataSaver.active) return null',
-         )
-         replace(
-             sync,
-             '''        override val enabled: Boolean get() = ConnectMirrorPref.on && when (provider) {''',
-             '''        override val enabled: Boolean get() = (ConnectMirrorPref.on || allowSpotifyExtensionMirror) && when (provider) {''',
-         )
-         replace(
-             sync,
-             '''            if (on && provider == AccountProviders.SPOTIFY) com.music.spotui.extensions.Extensions.mirrorReset("Myspoti plays the song on Spotify itself")''',
-             '''            if (on && provider == AccountProviders.SPOTIFY && !allowSpotifyExtensionMirror) {
-                         com.music.spotui.extensions.Extensions.mirrorReset("Myspoti plays the song on Spotify itself")
-                     }''',
-         )
-
-         native = src / "di/NativeAudio.kt"
-         replace(
-             native,
-             '''        scope.launch { runCatching { stop() } }
-             }
-
-             private const val ASIDE_MS''',
-             '''        scope.launch { runCatching { stop() } }
-                 if (com.music.spotui.extensions.Extensions.hasDelegatedSpotifyMirror) {
-                     MyspotiRuntime.scope.launch { AccountSync.listen.refresh() }
-                 }
-             }
-
-             private const val ASIDE_MS''',
-         )
-         replace(
-             native,
-             '''    override suspend fun ready(): NativeEngine = started(Graph.app, forceL3 = false)''',
-             '''    override suspend fun ready(): NativeEngine = try {
-                 started(Graph.app, forceL3 = false)
-             } catch (cancelled: kotlinx.coroutines.CancellationException) {
-                 throw cancelled
-             } catch (error: Exception) {
-                 if (on && mirrorHolds && com.music.spotui.extensions.Extensions.hasDelegatedSpotifyMirror) {
-                     setAside("extension mirror did not start (${error.message})")
-                 }
-                 throw error
-             }''',
-         )
-         VNERA_PYTHON
+         base64 --decode <<'VNERA_PATCH_XZ' | xz --decompress | bash -e -o pipefail
+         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
+         VNERA_PATCH_XZ
 
       - name: Add an audible two-beat AutoMix loop option
         shell: bash
@@ -5987,6 +5829,68 @@ jobs:
          360CdDqWKzuaEM24FbOwmWLhfThsJu/72JZHl5+xXsmdtJ7prGIHDGU7EVlm4xfY3r7R0lNwAonkVVjHyFDh2par3FUgv/LjHUxYqy9xmY4eckjZQCbTOds3
          qlvuShWklfv6IFV5rqzmddW+inE8lPtVoGwGdHjHboSc38o/FZBhuLu5U8I3hvni33C9+Oh6T6tYpa94Vy6bkWUlpnR1btfLEgT9yHAqjrXnPyD75SuGbTVp
          t9IxIeAAAABX1/Az3N09SQABojjn5gEArXMM+bHEZ/sCAAAAAARZWg==
+         VNERA_PATCH_XZ
+
+      - name: Restart an unresponsive silent native Spotify mirror session
+        run: |1
+         base64 --decode <<'VNERA_PATCH_XZ' | xz --decompress | bash -e -o pipefail
+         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
+         AAGkJ4aKAQDBMrIPscRn+wIAAAAABFla
          VNERA_PATCH_XZ
 
       - name: Build Debug APK
