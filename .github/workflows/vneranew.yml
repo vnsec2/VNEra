@@ -4339,131 +4339,35 @@ jobs:
       - name: Add sorting to Immersive Local Files
         if: github.ref == 'refs/heads/VNERaBase1.0.10'
         shell: bash
-        run: |
-          python3 <<'PY'
-          from pathlib import Path
-
-          root = Path("app/src/main")
-          package = root / "java/com/music/spotui"
-
-          def edit(file, *changes):
-              path = root / file if file.startswith("res/") else package / file
-              source = path.read_text()
-              for old, new in changes:
-                  if source.count(old) != 1:
-                      raise SystemExit(f"Unexpected source in {path}: {old}")
-                  source = source.replace(old, new, 1)
-              path.write_text(source)
-
-          edit("data/local/LocalMusic.kt",
-              ("    val mimeType: String? = null,",
-               "    val mimeType: String? = null,\n    val dateAddedSeconds: Long = 0L,"),
-              ("MediaStore.Audio.Media.IS_PODCAST, MediaStore.Audio.Media.IS_AUDIOBOOK,",
-               "MediaStore.Audio.Media.IS_PODCAST, MediaStore.Audio.Media.IS_AUDIOBOOK, MediaStore.Audio.Media.DATE_ADDED,"),
-              ("            while (c.moveToNext()) {",
-               "            val iAdded = c.getColumnIndex(MediaStore.Audio.Media.DATE_ADDED)\n            while (c.moveToNext()) {"),
-              ("                    id = id,",
-               "                    id = id,\n                    dateAddedSeconds = if (iAdded >= 0 && !c.isNull(iAdded)) c.getLong(iAdded) else 0L,"))
-
-          edit("ui/screens/ContextScreen.kt",
-              ("    companion object {\n        private const val PREFS = \"track_sort\"",
-               """    internal fun applyLocal(tracks: List<com.music.spotui.data.local.LocalTrack>): List<com.music.spotui.data.local.LocalTrack> {
-                  val text = textOrder.get()
-                  val ordered = when (sort) {
-                      TrackSort.CUSTOM -> tracks
-                      TrackSort.TITLE -> tracks.sortedWith(compareBy(text) { it.title })
-                      TrackSort.ARTIST -> tracks.sortedWith(compareBy(text) { it.artist })
-                      TrackSort.ALBUM -> tracks.sortedWith(compareBy(text) { it.album })
-                      TrackSort.DURATION -> tracks.sortedBy { it.durationMs }
-                      TrackSort.ADDED -> tracks.sortedByDescending { it.dateAddedSeconds }
-                  }
-                  return if (reversed) ordered.asReversed() else ordered
-              }
-
-              companion object {
-                  private const val PREFS = "track_sort" """.rstrip()))
-
-          edit("ui/immersive/screens/ImmersiveContextScreen.kt",
-              ("private fun TrackSortSheet(sort: TrackOrder, onDismiss: () -> Unit, onSort: (TrackOrder) -> Unit)",
-               "internal fun TrackSortSheet(sort: TrackOrder, onDismiss: () -> Unit, customLabel: Int = TrackSort.CUSTOM.label, onSort: (TrackOrder) -> Unit)"),
-              ("text = stringResource(option.label),",
-               "text = stringResource(if (option == TrackSort.CUSTOM) customLabel else option.label),"))
-
-          edit("ui/screens/VnFrameRateManager.kt",
-              ('    private const val KEY_PLAYER_ICON_STYLE',
-               '    private const val KEY_LOCAL_FILE_SORT = "local_file_sort"\n    private const val KEY_PLAYER_ICON_STYLE'),
-              ("    var playerIconStyle by", "    var localFileSort by mutableStateOf(true)\n        private set\n    var playerIconStyle by"),
-              ("        playerIconStyle = sp.getBoolean", "        localFileSort = sp.getBoolean(KEY_LOCAL_FILE_SORT, true)\n        playerIconStyle = sp.getBoolean"),
-              ("    fun updatePlayerIconStyle", """    fun updateLocalFileSort(c: Context, enabled: Boolean) {
-                  localFileSort = enabled
-                  prefs(c).edit().putBoolean(KEY_LOCAL_FILE_SORT, enabled).apply()
-              }
-
-              fun updatePlayerIconStyle"""),
-              ("        KEY_PLAYER_ICON_STYLE,", "        KEY_LOCAL_FILE_SORT,\n        KEY_PLAYER_ICON_STYLE,"),
-              ("        VnNativeSwitchRow(\n            title = stringResource(R.string.vn_player_icon_style),",
-               """        VnNativeSwitchRow(
-                      title = stringResource(R.string.vn_local_sort),
-                      subtitle = stringResource(R.string.vn_local_sort_detail),
-                      checked = VnFpsPref.localFileSort,
-                      onCheckedChange = { VnFpsPref.updateLocalFileSort(c, it) },
-                  )
-                  VnCardDivider()
-                  VnNativeSwitchRow(
-                      title = stringResource(R.string.vn_player_icon_style),"""))
-
-          edit("ui/immersive/pages/ImmersiveActivityScreens.kt",
-              ("import androidx.compose.material.icons.rounded.Refresh\n",
-               "import androidx.compose.material.icons.rounded.Refresh\nimport androidx.compose.material.icons.rounded.SwapVert\n"),
-              ("import com.music.spotui.ui.screens.LocalFoldersSheet\n",
-               """import com.music.spotui.ui.immersive.screens.TrackSortSheet
-          import com.music.spotui.ui.screens.LocalFoldersSheet
-          import com.music.spotui.ui.screens.TrackOrder
-          import com.music.spotui.ui.screens.VnFpsPref
-          """),
-              ("    val title = stringResource(R.string.local_files_title)", """    VnFpsPref.ensureInit(context)
-              val sorting = VnFpsPref.localFileSort
-              val sortKey = "vnera:local-files"
-              var sort by remember(context) { mutableStateOf(TrackOrder.load(context, sortKey)) }
-              var sortOpen by remember { mutableStateOf(false) }
-              val ordered = remember(tracks, sorting, sort) {
-                  if (sorting) sort.applyLocal(tracks.orEmpty()) else tracks.orEmpty()
-              }
-              if (sorting && sortOpen) TrackSortSheet(
-                  sort, onDismiss = { sortOpen = false }, customLabel = R.string.vn_local_sort_default,
-              ) {
-                  sort = it
-                  TrackOrder.save(context, sortKey, it)
-              }
-
-              val title = stringResource(R.string.local_files_title)"""),
-              ('            { ImmersiveBarAction(Icons.Rounded.Folder, stringResource(R.string.local_folders_button), onClick = { choosingFolders = true }) }',
-               """            {
-                          if (sorting && n > 0) ImmersiveBarAction(
-                              Icons.Rounded.SwapVert, stringResource(R.string.filter_and_sort_sort_section_title),
-                              onClick = { sortOpen = true },
-                              tint = if (sort.isCustom) Immersive.Text else Immersive.Accent,
-                          )
-                          ImmersiveBarAction(Icons.Rounded.Folder, stringResource(R.string.local_folders_button), onClick = { choosingFolders = true })
-                      }"""),
-              ("else -> tracks?.let { LocalPlayer.play(it, 0) }", "else -> LocalPlayer.play(ordered, 0)"),
-              ("tracks?.let { if (it.isNotEmpty()) LocalPlayer.play(it, it.indices.random(), shuffle = true) }",
-               "if (ordered.isNotEmpty()) LocalPlayer.play(ordered, ordered.indices.random(), shuffle = true)"),
-              ("val shown = tracks.orEmpty().filter", "val shown = ordered.filter"),
-              ("tracks?.let { all -> LocalPlayer.play(all, all.indexOf(t).coerceAtLeast(0)) }",
-               "LocalPlayer.play(ordered, ordered.indexOf(t))"))
-
-          for lang, title, detail, default in (
-              ("values", "Sort Local Files", "Show the sort button in Immersive Local Files.", "Default order"),
-              ("values-el", "Ταξινόμηση τοπικών αρχείων", "Εμφανίζει το κουμπί ταξινόμησης στα Τοπικά αρχεία της Immersive προβολής.", "Προεπιλεγμένη σειρά"),
-          ):
-              (root / "res" / lang / "vnera_local_sort.xml").write_text(f"""<resources>
-              <string name="vn_local_sort">{title}</string>
-              <string name="vn_local_sort_detail">{detail}</string>
-              <string name="vn_local_sort_default">{default}</string>
-          </resources>
-          """)
-          PY
+        run: |1
+         base64 --decode <<'VNERA_PATCH_XZ' | xz --decompress | bash -e -o pipefail
+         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
+         VNERA_PATCH_XZ
 
       - name: Add personal ordering to playlists and local files
         if: github.ref == 'refs/heads/VNERaBase1.0.10'
@@ -6590,6 +6494,85 @@ jobs:
          +    }
          +
               @Test fun `VNEra retries a mirror that never reports playback without pausing local audio`() = runTest {
+         VNERA_MIRROR_TRACKS
+
+      - name: Keep retrying a Spotify mirror left on the previous track
+        run: |1
+         git apply <<'VNERA_MIRROR_TRACKS'
+         diff --git a/api-spotify/src/main/kotlin/app/myspoti/spotify/sync/SpotifyListenSync.kt b/api-spotify/src/main/kotlin/app/myspoti/spotify/sync/SpotifyListenSync.kt
+         index bf8d6e1..667352f 100644
+         --- a/api-spotify/src/main/kotlin/app/myspoti/spotify/sync/SpotifyListenSync.kt
+         +++ b/api-spotify/src/main/kotlin/app/myspoti/spotify/sync/SpotifyListenSync.kt
+         @@ -346,6 +346,6 @@ class SpotifyListenSync(
+                      playNow(pendingUri, pendingUri, verificationRetry = true)
+         -        } else if (!recoverUnconfirmedMirror(state)) state?.let(::onProviderState)
+         +        } else if (!recoverUnconfirmedMirror()) state?.let(::onProviderState)
+              }
+          
+         -    private fun trackNeedsRecovery(uri: String): Boolean {
+         +    private fun trackNeedsRecovery(uri: String, allowTrackMismatch: Boolean = true): Boolean {
+                  if (!recoverMissingPlayback() || !running || !host.enabled || host.dataSaver ||
+         @@ -359,3 +359,5 @@ class SpotifyListenSync(
+                  val state = page.state.value ?: return true
+         -        if (state.item?.uri != uri || state.isBuffering || (!landed && state.isPaused)) return true
+         +        val item = state.item ?: return true
+         +        if (item.uri != uri) return allowTrackMismatch
+         +        if (state.isBuffering || (!landed && state.isPaused)) return true
+                  if (state.isPaused) return false
+         @@ -365,17 +367,7 @@ class SpotifyListenSync(
+          
+         -    /** Retry a missing or stuck mirror with the existing backoff and the current local position. */
+         -    private fun recoverUnconfirmedMirror(state: PlayerState?): Boolean {
+         -        if (!recoverMissingPlayback() || !running || !host.enabled || host.dataSaver ||
+         -            host.routing || pendingContext != null || echo.quiet() || stalled ||
+         -            !pageUsable() || page.playsElsewhere.value || page.licenceLimited() ||
+         -            page.licenceRefusedWithin(LICENCE_SKIP_MS) || clock() < adExpectedUntil
+         -        ) return false
+         -        val w = want?.takeUnless { it.paused } ?: return false
+         -        val local = host.local()?.takeIf { it.live && it.playing && it.audible && !it.buffering && it.rate == 1f }
+         -            ?: return false
+         -        if (uriOf(local.track) != w.uri) return false
+         -        val missing = state?.item == null
+         -        val stuck = state?.item?.uri == w.uri &&
+         -            state?.let { it.isBuffering || (!landed && it.isPaused) } == true
+         -        if (!missing && !stuck) return false
+         +    /** Retry a missing or stuck mirror, including an old song when the new one never landed. */
+         +    private fun recoverUnconfirmedMirror(): Boolean {
+         +        if (echo.quiet()) return false
+         +        val w = want ?: return false
+         +        if (!trackNeedsRecovery(w.uri, allowTrackMismatch = !landed)) return false
+                  backOff(w, pausePage = false)
+         @@ -504,10 +496,3 @@ class SpotifyListenSync(
+                      pendingRepair = false
+         -            val state = page.state.value
+         -            val local = host.local() ?: return
+         -            if (!recoverMissingPlayback() || !host.enabled || host.dataSaver || host.routing ||
+         -                !local.audible || !local.live || !local.playing || local.buffering || local.rate != 1f || uriOf(local.track) != w.uri ||
+         -                !pageUsable() || page.playsElsewhere.value || page.licenceLimited() ||
+         -                page.licenceRefusedWithin(LICENCE_SKIP_MS) ||
+         -                (state?.item != null && !state.isPaused && !state.isBuffering)
+         -            ) return
+         +            if (!trackNeedsRecovery(w.uri, allowTrackMismatch = !landed)) return
+                  }
+         @@ -769,3 +754,3 @@ class SpotifyListenSync(
+                          if (host.local()?.audible == true) {
+         -                    if (!recoverUnconfirmedMirror(page.state.value)) poke()
+         +                    if (!recoverUnconfirmedMirror()) poke()
+                          }
+         diff --git a/api-spotify/src/test/kotlin/app/myspoti/spotify/sync/SpotifyListenSyncTest.kt b/api-spotify/src/test/kotlin/app/myspoti/spotify/sync/SpotifyListenSyncTest.kt
+         index 7b09348..0e6c697 100644
+         --- a/api-spotify/src/test/kotlin/app/myspoti/spotify/sync/SpotifyListenSyncTest.kt
+         +++ b/api-spotify/src/test/kotlin/app/myspoti/spotify/sync/SpotifyListenSyncTest.kt
+         @@ -174,2 +174,9 @@ class SpotifyListenSyncTest {
+                  assertTrue(plays[2].startsWith("play $b null "))
+         +
+         +        // The first recovery command did not take, and Spotify still reports A as playing.
+         +        advanceTimeBy(11_102); runCurrent()
+         +        val retried = r.page.calls.filter { it.startsWith("play ") }
+         +        assertEquals(4, retried.size)
+         +        assertTrue(retried.last().startsWith("play $b null "))
+         +        assertFalse(r.page.calls.contains("pause"))
+                  assertTrue(r.host.calls.isEmpty())
          VNERA_MIRROR_TRACKS
 
       - name: Build Debug APK
