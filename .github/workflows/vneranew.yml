@@ -4201,161 +4201,35 @@ jobs:
       - name: Swipe local files into the queue and open playlists from the star
         shell: bash
         run: |1
-         python3 <<'VNERA_PYTHON'
-         from pathlib import Path
-
-
-         def replace(path, old, new):
-             text = path.read_text()
-             if text.count(old) != 1:
-                 raise SystemExit(f"Expected one match in {path}: {old[:100]}")
-             path.write_text(text.replace(old, new, 1))
-
-
-         root = Path("app/src/main/java/com/music/spotui")
-         swipe = root / "ui/components/SwipeToQueue.kt"
-         replace(swipe, "import app.myspoti.engine.R\n", """import android.widget.Toast
-         import app.myspoti.engine.R
-         import com.music.spotui.data.local.LocalTrack
-         import com.music.spotui.di.LocalPlayer
-         """)
-         replace(swipe, """    val context = LocalContext.current
-             val haptic = LocalHapticFeedback.current""", """    val context = LocalContext.current
-             SwipeQueueRow(song.id, SongQueue.canQueue(song), modifier, strip, iconTint, background,
-                 onQueue = { SongQueue.add(context, song) }, content = content)
-         }
-
-         @Composable
-         internal fun LocalFileSwipeToQueue(
-             track: LocalTrack,
-             strip: Color = com.music.spotui.ui.theme.AppAccent,
-             iconTint: Color = Color.Black,
-             background: Color = com.music.spotui.ui.theme.AppBackground,
-             content: @Composable () -> Unit,
-         ) {
-             val context = LocalContext.current
-             SwipeQueueRow(track.uri, LocalPlayer.canQueueDeviceFiles(), Modifier, strip, iconTint, background, onQueue = {
-                 if (LocalPlayer.queueDeviceFile(track, next = false)) {
-                     Toast.makeText(context, R.string.snackbar_added_to_queue, Toast.LENGTH_SHORT).show()
-                 }
-             }, content = content)
-         }
-
-         @Composable
-         private fun SwipeQueueRow(
-             gestureKey: Any,
-             queueable: Boolean,
-             modifier: Modifier,
-             strip: Color,
-             iconTint: Color,
-             background: Color,
-             onQueue: () -> Unit,
-             content: @Composable () -> Unit,
-         ) {
-             val haptic = LocalHapticFeedback.current""")
-         replace(swipe, """    val current by rememberUpdatedState(song)
-             val queueable = SongQueue.canQueue(song)""", """    val queueCurrent by rememberUpdatedState(onQueue)""")
-         replace(swipe, "Modifier.pointerInput(song.id)", "Modifier.pointerInput(gestureKey)")
-         replace(swipe, "if (armed) SongQueue.add(context, current)", "if (armed) queueCurrent()")
-
-         local = root / "di/LocalPlayer.kt"
-         replace(local, """        enqueue(track, next)
-                 mixedFilesSettingChanged()""", """        if (!enqueue(track, next)) return false
-                 mixedFilesSettingChanged()""")
-         replace(local, """    fun enqueue(t: LocalTrack, next: Boolean) {
-                 val p = exo ?: return
-                 val at = LocalQueueOrder.insertIndex(tracks, p.currentMediaItemIndex, next, isQueued)
-                 val track = if (com.music.spotui.data.DataSaver.offlineMode) fileForOffline(t) ?: return else t""", """    fun enqueue(t: LocalTrack, next: Boolean): Boolean {
-                 val p = exo ?: return false
-                 if (p.currentMediaItemIndex !in tracks.indices) return false
-                 val at = LocalQueueOrder.insertIndex(tracks, p.currentMediaItemIndex, next, isQueued)
-                 val track = if (com.music.spotui.data.DataSaver.offlineMode) fileForOffline(t) ?: return false else t""")
-         replace(local, """        tracks.add(at, queuedTrack)
-                 publish()
-             }""", """        tracks.add(at, queuedTrack)
-                 publish()
-                 return true
-             }""")
-
-         classic = root / "ui/screens/LocalFilesScreen.kt"
-         imm = root / "ui/immersive/pages/ImmersiveActivityScreens.kt"
-         replace(imm, "import androidx.compose.material3.Icon\n", "import androidx.compose.material3.Icon\nimport androidx.compose.ui.graphics.Color\n")
-         # Wrap only the Local Files rows, keeping their tap and playlist actions.
-         for path, start, stop, args in (
-             (classic, "                    Row(\n", "                }\n                item { Spacer(", "t"),
-             (imm, "                        ImmersiveListRow(\n", "                    }\n                }\n            }\n        }\n    }\n}\n\n@Composable\nprivate fun LocalEmpty", "t, strip = Immersive.Accent, iconTint = Color.White, background = Immersive.Page"),
-         ):
-             text = path.read_text()
-             anchor = 'val current = playingLocal && np.uri == "local:${t.id}"'
-             assert text.count(anchor) == 1
-             pos = text.index(anchor)
-             begin = text.index(start, pos)
-             end = text.index(stop, begin)
-             body = text[begin:end]
-             indent = start[:len(start) - len(start.lstrip())]
-             updated = indent + f"com.music.spotui.ui.components.LocalFileSwipeToQueue({args}) {{\n"
-             updated += "".join("    " + line if line.strip() else line for line in body.splitlines(keepends=True))
-             path.write_text(text[:begin] + updated + indent + "}\n" + text[end:])
-
-         sheet = root / "ui/screens/LibraryExtras.kt"
-         replace(sheet, """                        if (LocalPlayer.queueDeviceFile(track, next = true)) onDismiss()""", """                        if (LocalPlayer.queueDeviceFile(track, next = true)) {
-                                     Toast.makeText(context, R.string.snackbar_added_to_queue, Toast.LENGTH_SHORT).show()
-                                     onDismiss()
-                                 }""")
-
-         controls = root / "ui/immersive/player/PlayerControls.kt"
-         replace(controls, """@Composable
-         internal fun CircleGlyph(""", """@OptIn(ExperimentalFoundationApi::class)
-         @Composable
-         internal fun CircleGlyph(""")
-         replace(controls, """    flatFavorite: Boolean = false,
-         ) {""", """    flatFavorite: Boolean = false,
-             onLongClick: (() -> Unit)? = null,
-         ) {""")
-         replace(controls, """            .background(LocalPlayerTint.current.copy(alpha = discAlpha))
-                     .clickable(
-                         interactionSource = remember { MutableInteractionSource() },
-                         indication = null,
-                     ) {
-                         Haptics.click()
-                         onClick()
-                     },""", """            .background(LocalPlayerTint.current.copy(alpha = discAlpha))
-                     .combinedClickable(
-                         interactionSource = remember { MutableInteractionSource() },
-                         indication = null,
-                         onClick = { Haptics.click(); onClick() },
-                         onLongClick = onLongClick,
-                     ),""")
-
-         player = root / "ui/immersive/player/ImmersivePlayer.kt"
-         replace(player, """    val lineH = if (state.adPlaying) 24.sp else 23.sp""", """    val context = androidx.compose.ui.platform.LocalContext.current
-             val playingSong = state.song?.takeIf { !state.adPlaying && it.spotifyTrackId.isNotBlank() }
-             val local = com.music.spotui.di.LocalPlayer
-             val localFile = if (playingSong == null && !state.adPlaying && local.active.value) {
-                 local.current()?.takeIf { track ->
-                     !track.isRadio && (track.uri.scheme == "file" || track.uri.scheme == "content") &&
-                         com.music.spotui.di.SongPlayer.nowPlaying.value.uri == "local:${track.id}"
-                 }
-             } else null
-             var playlistSong by remember { mutableStateOf<com.music.spotui.data.entity.SongsModel?>(null) }
-             var playlistFile by remember { mutableStateOf<com.music.spotui.data.local.LocalTrack?>(null) }
-             playlistSong?.let { song ->
-                 com.music.spotui.ui.components.SavedInSheet(song = song, context = context, onDismiss = { playlistSong = null })
-             }
-             playlistFile?.let { track ->
-                 com.music.spotui.ui.screens.AddLocalToPlaylistSheet(track, onDismiss = { playlistFile = null })
-             }
-             val openPlaylist: (() -> Unit)? = when {
-                 playingSong != null -> ({ playlistSong = playingSong })
-                 localFile != null -> ({ playlistFile = localFile })
-                 else -> null
-             }
-             val lineH = if (state.adPlaying) 24.sp else 23.sp""")
-         replace(player, """        onClick = actions.toggleLike,
-                 active = state.liked,""", """        onClick = actions.toggleLike,
-                 onLongClick = openPlaylist,
-                 active = state.liked,""")
-         VNERA_PYTHON
+         base64 --decode <<'VNERA_PATCH_XZ' | xz --decompress | bash -e -o pipefail
+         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
+         VNERA_PATCH_XZ
 
       - name: Add editable Home shortcut grid
         if: github.ref == 'refs/heads/VNERaBase1.0.10'
@@ -6590,6 +6464,133 @@ jobs:
          +
               /**
          VNERA_HANDOFF
+
+      - name: Check the Spotify mirror after each track change
+        run: |1
+         git apply <<'VNERA_MIRROR_TRACKS'
+         diff --git a/api-spotify/src/main/kotlin/app/myspoti/spotify/sync/SpotifyListenSync.kt b/api-spotify/src/main/kotlin/app/myspoti/spotify/sync/SpotifyListenSync.kt
+         index 2efa4cb..bf8d6e1 100644
+         --- a/api-spotify/src/main/kotlin/app/myspoti/spotify/sync/SpotifyListenSync.kt
+         +++ b/api-spotify/src/main/kotlin/app/myspoti/spotify/sync/SpotifyListenSync.kt
+         @@ -116,3 +116,4 @@ class SpotifyListenSync(
+              private var firstPlay = false
+         -    private var handoffUri: String? = null
+         +    private var verificationUri: String? = null
+         +    private var verificationAt = 0L
+              /** The play waiting in [sendPlay] is for a new song of the local player (not a play sent again). */
+         @@ -336,7 +337,11 @@ class SpotifyListenSync(
+                  val state = page.state.value
+         -        val initialUri = handoffUri
+         -        handoffUri = null
+         -        if (initialUri != null && handoffNeedsRecovery(initialUri)) {
+         -            log("the mirror did not reach the local track or position after the handoff: retrying")
+         -            playNow(initialUri, initialUri, handoffRetry = true)
+         +        val pendingUri = verificationUri
+         +        if (pendingUri != null && clock() < verificationAt) {
+         +            recheck.schedule(verificationAt - clock())
+         +            return
+         +        }
+         +        verificationUri = null
+         +        if (pendingUri != null && trackNeedsRecovery(pendingUri)) {
+         +            log("the mirror did not reach the new track or its position: retrying")
+         +            playNow(pendingUri, pendingUri, verificationRetry = true)
+                  } else if (!recoverUnconfirmedMirror(state)) state?.let(::onProviderState)
+         @@ -344,3 +349,3 @@ class SpotifyListenSync(
+          
+         -    private fun handoffNeedsRecovery(uri: String): Boolean {
+         +    private fun trackNeedsRecovery(uri: String): Boolean {
+                  if (!recoverMissingPlayback() || !running || !host.enabled || host.dataSaver ||
+         @@ -478,3 +483,3 @@ class SpotifyListenSync(
+                  previousUri = want?.uri
+         -        handoffUri = null
+         +        verificationUri = null
+                  want = Want(uri, paused = false); landed = false; retries = 0; resends = 0; lastWeb = null; gapFrom = null
+         @@ -517,3 +522,3 @@ class SpotifyListenSync(
+               */
+         -    private fun playNow(uri: String, context: String, newSong: Boolean = false, handoffRetry: Boolean = false) {
+         +    private fun playNow(uri: String, context: String, newSong: Boolean = false, verificationRetry: Boolean = false) {
+                  val at = host.local()?.positionMs ?: 0L
+         @@ -521,3 +526,7 @@ class SpotifyListenSync(
+                  firstPlay = false
+         -        if (first && recoverMissingPlayback()) handoffUri = uri
+         +        val verifyTrack = (first || newSong) && recoverMissingPlayback()
+         +        if (verifyTrack) {
+         +            verificationUri = uri
+         +            verificationAt = clock() + TRACK_VERIFICATION_MS
+         +        }
+                  recentPlays.addLast(uri to clock())
+         @@ -529,3 +538,3 @@ class SpotifyListenSync(
+                  command(PLAY_ECHO_MS) { live ->
+         -            if (handoffRetry && !handoffNeedsRecovery(uri)) return@command
+         +            if (verificationRetry && !trackNeedsRecovery(uri)) return@command
+                      // Before the play: the page picks the song's file with the quality it has then.
+         @@ -541,3 +550,3 @@ class SpotifyListenSync(
+                      if (!live()) return@command
+         -            if (first && recoverMissingPlayback()) {
+         +            if (verifyTrack) {
+                          withTimeoutOrNull(1_500L) {
+         @@ -548,3 +557,3 @@ class SpotifyListenSync(
+                              } catch (error: Exception) {
+         -                        log("handoff state refresh failed: ${error.message}")
+         +                        log("mirror state refresh failed: ${error.message}")
+                              }
+         @@ -553,8 +562,8 @@ class SpotifyListenSync(
+                      }
+         -            if (handoffRetry && !handoffNeedsRecovery(uri)) return@command
+         +            if (verificationRetry && !trackNeedsRecovery(uri)) return@command
+                      val s = page.state.value
+         -            val position = if (handoffRetry) host.local()?.positionMs ?: at else at
+         +            val position = if (verificationRetry) host.local()?.positionMs ?: at else at
+                      val queued = page.queue.value?.queued.orEmpty()
+                      val way = if (newSong) QueueSyncRules.way(uri, s?.item?.uri,
+         -                s != null && !s.isPaused && (!first || !recoverMissingPlayback() || !s.isBuffering),
+         +                s != null && !s.isPaused && (!verifyTrack || !s.isBuffering),
+                          queued.map { it.uri }) else QueueSyncRules.Way.Play
+         @@ -594,3 +603,3 @@ class SpotifyListenSync(
+                  val heard = pauseRemote && want?.paused == false && !page.playsElsewhere.value
+         -        handoffUri = null
+         +        verificationUri = null
+                  want = null; previousUri = null; lastWeb = null; gapFrom = null; landed = false; stalled = false
+         @@ -804,2 +813,4 @@ class SpotifyListenSync(
+                  const val PLAY_ECHO_MS = 6_000L
+         +        /** Let a track starting at zero advance before judging the position of its mirror. */
+         +        private const val TRACK_VERIFICATION_MS = 8_500L
+                  /** A pause, resume or seek is answered within that. */
+         diff --git a/api-spotify/src/test/kotlin/app/myspoti/spotify/sync/SpotifyListenSyncTest.kt b/api-spotify/src/test/kotlin/app/myspoti/spotify/sync/SpotifyListenSyncTest.kt
+         index 9ec847c..7b09348 100644
+         --- a/api-spotify/src/test/kotlin/app/myspoti/spotify/sync/SpotifyListenSyncTest.kt
+         +++ b/api-spotify/src/test/kotlin/app/myspoti/spotify/sync/SpotifyListenSyncTest.kt
+         @@ -148,3 +148,3 @@ class SpotifyListenSyncTest {
+                  r.page.state.value = state(a, paused = false, at = 0, time = testScheduler.currentTime)
+         -        advanceTimeBy(6_101); runCurrent()
+         +        advanceTimeBy(8_501); runCurrent()
+                  val plays = r.page.calls.filter { it.startsWith("play ") }
+         @@ -155,2 +155,24 @@ class SpotifyListenSyncTest {
+          
+         +    @Test fun `VNEra checks later tracks and retries if the mirror stays on the previous song`() = runTest {
+         +        val r = rig(repair = true)
+         +        r.host.now = live()
+         +        r.sync.onLocal(r.host.now!!)
+         +        advanceTimeBy(301); runCurrent()
+         +        r.page.sampledMs = 10_300
+         +        r.page.state.value = state(a, paused = false, at = 10_300, time = testScheduler.currentTime)
+         +        advanceTimeBy(8_501); runCurrent()
+         +        assertEquals(1, r.page.calls.count { it.startsWith("play ") })
+         +
+         +        r.host.now = live(idB, at = 0)
+         +        r.sync.onLocal(r.host.now!!)
+         +        advanceTimeBy(301); runCurrent()
+         +        assertEquals(2, r.page.calls.count { it == "refresh mirror" })
+         +        advanceTimeBy(8_501); runCurrent()
+         +
+         +        val plays = r.page.calls.filter { it.startsWith("play ") }
+         +        assertEquals(3, plays.size)
+         +        assertTrue(plays[2].startsWith("play $b null "))
+         +        assertTrue(r.host.calls.isEmpty())
+         +    }
+         +
+              @Test fun `VNEra retries a mirror that never reports playback without pausing local audio`() = runTest {
+         VNERA_MIRROR_TRACKS
 
       - name: Build Debug APK
         run: |
