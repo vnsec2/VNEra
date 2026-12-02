@@ -2248,201 +2248,36 @@ jobs:
       - name: Add opt-in VNEra queue order for native playback
         shell: bash
         run: |1
-         python3 <<'VNERA_PYTHON'
-         from pathlib import Path
-
-         APP = Path("app/src/main")
-         SOURCE = APP / "java/com/music/spotui"
-
-
-         def replace(path, old, new):
-             source = path.read_text(encoding="utf-8")
-             if source.count(old) != 1:
-                 raise SystemExit(f"Expected one match in {path}: {old[:115]!r}")
-             path.write_text(source.replace(old, new, 1), encoding="utf-8")
-
-
-         for folder, title, detail in (
-             ("values", "Switch to VNEra", "Try using VNEra’s playback approach for a smoother overall experience."),
-             ("values-el", "Άλλαξε σε VNEra", "Προσπάθησε να χρησιμοποιήσεις των VNEra τρόπο για να κάνεις ομαλότερη την συνολική εμπειρία"),
-         ):
-             replace(
-                 APP / "res" / folder / "strings_future.xml",
-                 '    <string name="welcome_rotate_sources">',
-                 f'    <string name="settings_vnera_queue_title">{title}</string>\n'
-                 f'    <string name="settings_vnera_queue_detail">{detail}</string>\n'
-                 '    <string name="welcome_rotate_sources">',
-             )
-
-         classic = SOURCE / "ui/screens/SettingsScreen.kt"
-         replace(
-             classic,
-             '            var keepPlaying by remember {',
-             '''            if (nativeAudio) {
-                         var vneraQueue by remember { mutableStateOf(com.music.spotui.di.NativeAudio.vneraQueueEnabled) }
-                         OptionRow(
-                             label = stringResource(R.string.settings_vnera_queue_title),
-                             detail = stringResource(R.string.settings_vnera_queue_detail),
-                             checked = vneraQueue,
-                             onChecked = { vneraQueue = it; com.music.spotui.di.NativeAudio.updateVneraQueue(ctx, it) },
-                         )
-                     }
-                     var keepPlaying by remember {''',
-         )
-
-         immersive = SOURCE / "ui/immersive/pages/ImmersiveSettingsScreen.kt"
-         replace(
-             immersive,
-             '''        immersiveGroup("controls", headerRes = R.string.settings_section_controls) {
-                     row {
-                         var nativeAudio by remember { mutableStateOf(com.music.spotui.di.NativeAudio.enabled) }''',
-             '''        immersiveGroup("controls", headerRes = R.string.settings_section_controls) {
-                     row {''',
-         )
-         replace(
-             immersive,
-             '    ImmersivePage(title = stringResource(R.string.settings_section_playback), onBack = back) {',
-             '''    var nativeAudio by remember { mutableStateOf(com.music.spotui.di.NativeAudio.enabled) }
-             var vneraQueue by remember { mutableStateOf(com.music.spotui.di.NativeAudio.vneraQueueEnabled) }
-             ImmersivePage(title = stringResource(R.string.settings_section_playback), onBack = back) {''',
-         )
-         replace(
-             immersive,
-             '''            row {
-                         ImmersiveSwitchRow(
-                             stringResource(R.string.settings_keep_playing_title), checked = keepPlaying,''',
-             '''            if (nativeAudio) {
-                         row {
-                             ImmersiveSwitchRow(
-                                 stringResource(R.string.settings_vnera_queue_title), checked = vneraQueue,
-                                 onChecked = { vneraQueue = it; com.music.spotui.di.NativeAudio.updateVneraQueue(ctx, it) },
-                                 detail = stringResource(R.string.settings_vnera_queue_detail),
-                             )
-                         }
-                     }
-                     row {
-                         ImmersiveSwitchRow(
-                             stringResource(R.string.settings_keep_playing_title), checked = keepPlaying,''',
-         )
-
-         audio = SOURCE / "di/NativeAudio.kt"
-         replace(
-             audio,
-             '    @Volatile private var staleDeviceIds:',
-             '''    private const val KEY_VNERA_QUEUE = "vnera_queue"
-
-             @Volatile
-             var vneraQueueEnabled = Graph.app.getSharedPreferences(PREFS, 0).getBoolean(KEY_VNERA_QUEUE, false)
-                 private set
-
-             internal val useVneraQueue: Boolean get() = on && vneraQueueEnabled && !mirrors
-
-             fun updateVneraQueue(context: Context, value: Boolean) {
-                 vneraQueueEnabled = value
-                 context.getSharedPreferences(PREFS, 0).edit().putBoolean(KEY_VNERA_QUEUE, value).apply()
-             }
-
-             @Volatile private var staleDeviceIds:''',
-         )
-         replace(
-             audio,
-             '''        if (trackUri != null && trackUri != contextUri) e.play(contextUri, trackUri, index, order = order?.takeIf { it.isNotEmpty() }, shuffle = shuffle)
-                 else e.play(contextUri, shuffle = shuffle)''',
-             '''        lastVneraNext = null
-                 if (trackUri != null && trackUri != contextUri) {
-                     val ordered = order?.takeIf { it.isNotEmpty() }
-                     val useExplicitOrder = useVneraQueue && ordered?.contains(trackUri) == true
-                     val orderedIndex = if (useExplicitOrder && index == null) {
-                         ordered?.let { items -> items.indexOf(trackUri).takeIf { it == items.lastIndexOf(trackUri) } }
-                     } else index
-                     e.play(contextUri, trackUri, orderedIndex, order = ordered, shuffle = shuffle, freshOrder = useExplicitOrder)
-                 } else e.play(contextUri, shuffle = shuffle)''',
-         )
-         replace(
-             audio,
-             '    private val queuedSteps =',
-             '''    @Volatile private var lastVneraNext: Pair<NativeEngine, app.myspoti.api.Queue>? = null
-
-             private suspend fun skipNextInVneraOrder(e: NativeEngine) {
-                 if (useVneraQueue) {
-                     val snapshot = SongPlayer.vneraNextQueue(e.now.value?.uri)
-                     val first = snapshot?.let { it.queued.firstOrNull() ?: it.nextUp.firstOrNull() }
-                     val previous = lastVneraNext
-                     if (snapshot != null && first != null && (previous == null || previous.first !== e || previous.second != snapshot)) {
-                         e.skipTo(first.uri, first.uid)
-                         lastVneraNext = e to snapshot
-                         return
-                     }
-                 }
-                 e.skipNext()
-             }
-
-             private val queuedSteps =''',
-         )
-         replace(
-             audio,
-             '''                                if (ensureActiveSession(e)) e.skipNext() else SongPlayer.playColdStepFromNative(forward = true)''',
-             '''                                if (ensureActiveSession(e)) skipNextInVneraOrder(e)
-                                         else SongPlayer.playColdStepFromNative(forward = true)''',
-         )
-         replace(
-             audio,
-             '    private suspend fun stop() = lock.withLock {',
-             '''    private suspend fun stop() = lock.withLock {
-                 lastVneraNext = null''',
-         )
-         # Match the queue to the song the native engine is actually playing before using a target.
-         song_player = SOURCE / "di/SongPlayer.kt"
-         replace(
-             song_player,
-             '    private const val QUEUE_ECHO_MS =',
-             '''    internal suspend fun vneraNextQueue(currentUri: String?): app.myspoti.api.Queue? {
-                 if (currentUri?.startsWith(SPOTIFY_TRACK_PREFIX) != true) return null
-                 return kotlinx.coroutines.withTimeoutOrNull(QUEUE_ECHO_MS) {
-                     queueLock.withLock {
-                         if (_activeDevice.value != null || LocalPlayer.active.value || !NativeAudio.useVneraQueue ||
-                             NativeAudio.current.value?.now?.value?.uri != currentUri
-                         ) return@withLock null
-                         val queue = api.player.queue.value ?: return@withLock null
-                         if (queue.current?.uri != currentUri) return@withLock null
-                         val first = queue.queued.firstOrNull() ?: queue.nextUp.firstOrNull() ?: return@withLock null
-                         queue.takeIf { first.uri.startsWith(SPOTIFY_TRACK_PREFIX) }
-                     }
-                 }
-             }
-
-             private const val QUEUE_ECHO_MS =''',
-         )
-
-         engine = Path("engine/src/commonMain/kotlin/app/myspoti/engine")
-         replace(
-             engine / "NativeEngine.kt",
-             '''    suspend fun play(contextUri: String, trackUri: String? = null, trackIndex: Int? = null, feature: String = "harmony", order: List<String>? = null, shuffle: Boolean? = null) =
-                 command("play", Bodies.playFields(config, contextUri, trackUri, trackIndex, feature, order, env.nowMs(), shuffle))''',
-             '''    suspend fun play(
-                 contextUri: String, trackUri: String? = null, trackIndex: Int? = null, feature: String = "harmony",
-                 order: List<String>? = null, shuffle: Boolean? = null, freshOrder: Boolean = false,
-             ) = command(
-                 "play",
-                 Bodies.playFields(config, contextUri, trackUri, trackIndex, feature, order, env.nowMs(), shuffle, freshOrder),
-             )''',
-         )
-         replace(
-             engine / "Requests.kt",
-             '''        order: List<String>? = null, orderStamp: Long = 0, shuffle: Boolean? = null,
-             ): JsonObject''',
-             '''        order: List<String>? = null, orderStamp: Long = 0, shuffle: Boolean? = null, freshOrder: Boolean = false,
-             ): JsonObject''',
-         )
-         replace(
-             engine / "Requests.kt",
-             '''            else {
-                         putJsonArray("pages")''',
-             '''            else {
-                         if (freshOrder) put("url", "context://$contextUri?order=$orderStamp")
-                         putJsonArray("pages")''',
-         )
-         VNERA_PYTHON
+         base64 --decode <<'VNERA_PATCH_XZ' | xz --decompress | bash -e -o pipefail
+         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
+         VNERA_PATCH_XZ
 
       - name: Restore missing Immersive queue playlist titles
         shell: bash
@@ -5376,6 +5211,61 @@ jobs:
          CX0NP8vojsriXUMMgG/89jPAzvx8UMtmNaw8GzCL2VEzhghPuZbmcR1J9PabmlnnqBzRTGjLUwLpgSwZ538MwhXRjRVZ5CyRsElA2UBJCB7Uke9DODxZIIaL
          jf9/onhB8rYc8Ad8V0DVyeXcr8HgN4Dq5/Ocikm8mHDY2TiGyprS72UlhOk7bbF7wxouQe7MbgbFQ6LDCmdTfmvRbL6y/YjdAAU84XguJH6khOdDBkCJSWQl
          Dp68OORAG7vlA/Qu8B3vlOSJejMoADMKBayQOHUEAAGkNvfQAQBs4JrgscRn+wIAAAAABFla
+         VNERA_PATCH_XZ
+
+      - name: Cache the next song in the VNEra queue while the native mirror plays
+        run: |1
+         base64 --decode <<'VNERA_PATCH_XZ' | xz --decompress | bash -e -o pipefail
+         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
          VNERA_PATCH_XZ
 
       - name: Build Debug APK
