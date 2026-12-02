@@ -3056,219 +3056,46 @@ jobs:
 
       - name: Add an audible two-beat AutoMix loop option
         shell: bash
-        run: |
-          python3 <<'VNERA_PYTHON'
-          from pathlib import Path
-
-
-          def replace(path, old, new):
-              text = path.read_text(encoding="utf-8")
-              assert text.count(old) == 1, (str(path), old[:120])
-              path.write_text(text.replace(old, new, 1), encoding="utf-8")
-
-
-          core = Path("automix/src/main/kotlin/app/myspoti/automix/segue")
-          replace(core / "SegueTuning.kt", "enum class OutroLoops { STYLE, SHORT, OFF }",
-                  "enum class OutroLoops { STYLE, SHORT, OFF, BEAT_ENTRY }")
-
-          styles = core / "OrpheonStyles.kt"
-          replace(styles,
-              '''    private fun loopOut(style: OrpheonStyle, place: StylePlace): Shape {
-                  val beat = beat(place)''',
-              '''    private fun loopOut(style: OrpheonStyle, place: StylePlace): Shape {
-                  if (tuning.outroLoops == OutroLoops.BEAT_ENTRY && place.beats >= 4 && place.beatSec != null) {
-                      // Two original beats and a two-beat repeat, then a short handover to the downbeat.
-                      val sliceStart = place.startUs + (place.spanUs * ((place.beats - 4).toDouble() / place.beats)).roundToLong()
-                      val sliceLength = (place.beatSec * 2_000_000).roundToInt()
-                      val handover = 1.0 - beat(place) * 0.25
-                      val points = listOf(0.0) + base.grid(handover, 1.0, 6)
-                      fun progress(x: Double) = ((x - handover) / (1.0 - handover)).coerceIn(0.0, 1.0)
-                      return Shape(
-                          listOf(base.level(out, points) { 1.0 - progress(it) }, base.level(inc, points, ::progress)),
-                          listOf(SeguePlan.Gesture(GestureKind.LOOP, sliceStart, sliceLength)),
-                      )
-                  }
-                  val beat = beat(place)''')
-
-          policy = core / "OrpheonPolicy.kt"
-          replace(policy,
-              '''                val chosen = draw(left)
-                          val plan = build(family, chosen)''',
-              '''                val preferred = if (all.outroLoops == OutroLoops.BEAT_ENTRY && family == OrpheonFamily.LOCKED) {
-                              left.filter { it.style.sound == StyleSound.LOOP_OUT && it.score >= t.lockMinScore }
-                          } else emptyList()
-                          val chosen = draw(preferred.ifEmpty { left })
-                          val plan = build(family, chosen)''')
-          replace(policy,
-              '''                if (loopStyle && (all.outroLoops == OutroLoops.OFF ||
-                                  (all.outroLoops == OutroLoops.SHORT && !r.eq))) continue''',
-              '''                if (loopStyle && (all.outroLoops == OutroLoops.OFF ||
-                                  (all.outroLoops != OutroLoops.STYLE && !r.eq))) continue''')
-          replace(policy,
-              '''                        if (loopStyle && all.outroLoops == OutroLoops.SHORT) {
-                                      val beatsA = barsA * a.beatsPerBar
-                                      if (beatsA < 3 || spanA / beatsA !in 0.25..1.0) continue
-                                  }''',
-              '''                        if (loopStyle && all.outroLoops != OutroLoops.STYLE) {
-                                      val beatsA = barsA * a.beatsPerBar
-                                      val minimumBeats = if (all.outroLoops == OutroLoops.BEAT_ENTRY) 4 else 3
-                                      if (beatsA < minimumBeats || spanA / beatsA !in 0.25..1.0) continue
-                                  }''')
-
-          app = Path("app/src/main")
-          src = app / "java/com/music/spotui"
-          automix = src / "automix/AutoMix.kt"
-          replace(automix,
-              '''    var shortOutroLoop by mutableStateOf(Graph.app.getSharedPreferences(PREFS, 0).getBoolean("automix_short_outro_loop", false))
-                  private set
-
-              val shortOutroLoopAvailable: Boolean get() = segueActive && orpheon && djEq
-
-              fun changeShortOutroLoop(value: Boolean) {
-                  shortOutroLoop = value
-                  Graph.app.getSharedPreferences(PREFS, 0).edit().putBoolean("automix_short_outro_loop", value).apply()
-                  com.music.spotui.di.LocalPlayer.autoMixSettingsChanged()
-              }''',
-              '''    private const val OUTRO_LOOP_MODE = "automix_outro_loop_mode"
-              private const val LEGACY_OUTRO_LOOP = "automix_short_outro_loop"
-
-              var outroLoopMode by mutableStateOf(Graph.app.getSharedPreferences(PREFS, 0).let {
-                  it.getInt(OUTRO_LOOP_MODE, if (it.getBoolean(LEGACY_OUTRO_LOOP, false)) 1 else 0).coerceIn(0, 2)
-              })
-                  private set
-
-              val outroLoopAvailable: Boolean get() = segueActive && orpheon && djEq
-
-              fun changeOutroLoopMode(mode: Int) {
-                  if (mode !in 0..2 || mode == outroLoopMode) return
-                  outroLoopMode = mode
-                  Graph.app.getSharedPreferences(PREFS, 0).edit()
-                      .putInt(OUTRO_LOOP_MODE, mode)
-                      .putBoolean(LEGACY_OUTRO_LOOP, mode == 1)
-                      .apply()
-                  com.music.spotui.di.LocalPlayer.autoMixSettingsChanged()
-              }''')
-          replace(automix,
-              '''                    shortOutroLoop -> app.myspoti.automix.segue.OutroLoops.SHORT''',
-              '''                    outroLoopMode == 1 -> app.myspoti.automix.segue.OutroLoops.SHORT
-                              outroLoopMode == 2 -> app.myspoti.automix.segue.OutroLoops.BEAT_ENTRY''')
-
-          classic = src / "ui/screens/SettingsScreen.kt"
-          replace(classic,
-              '''    fun Chip(label: String, selected: Boolean, onClick: () -> Unit) = Text(''',
-              '''    fun Chip(label: String, selected: Boolean, enabled: Boolean = true, onClick: () -> Unit) = Text(''')
-          replace(classic,
-              '''            .background(if (selected) com.music.spotui.ui.theme.AppAccent else tone(0xFF2A2A2A))
-                      .clickable(onClick = onClick)''',
-              '''            .background(if (selected) com.music.spotui.ui.theme.AppAccent else tone(0xFF2A2A2A))
-                      .clickable(enabled = enabled, onClick = onClick)''')
-          s = classic.read_text(encoding="utf-8")
-          start = s.index("        // Chips wrap:")
-          end = s.index("        Choices(R.string.settings_automix_on_next", start)
-          block = s[start:end].replace("pick: (Int) -> Unit) =", "pick: (Int) -> Unit, enabled: Boolean = true) =")
-          block = block.replace("Chip(stringResource(l), selected == i)", "Chip(stringResource(l), selected == i, enabled = enabled)")
-          classic.write_text(s[:start] + s[end:], encoding="utf-8")
-          replace(classic,
-              '''        OptionRow(
-                      label = stringResource(R.string.vn_automix_outro_loop),
-                      detail = stringResource(R.string.vn_automix_outro_loop_detail),
-                      checked = automix.shortOutroLoop,
-                      enabled = automix.shortOutroLoopAvailable,
-                      onChecked = automix::changeShortOutroLoop,
-                  )''',
-              block.rstrip() + '''
-                  Choices(
-                      R.string.vn_automix_outro_modes, R.string.vn_automix_outro_modes_detail,
-                      listOf(R.string.settings_crossfade_off, R.string.vn_automix_outro_loop, R.string.vn_automix_outro_beat_entry),
-                      automix.outroLoopMode, automix::changeOutroLoopMode, enabled = automix.outroLoopAvailable,
-                  )''')
-
-          immersive = src / "ui/immersive/pages/ImmersiveSettingsScreen.kt"
-          replace(immersive,
-              '''        if (mode == TransitionMode.AUTOMIX) immersiveGroup("automix", headerRes = R.string.settings_automix_options, footerRes = R.string.settings_automix_detail) {
-                      row {
-                          ImmersiveSwitchRow(
-                              stringResource(R.string.vn_automix_outro_loop),
-                              checked = automix.shortOutroLoop,
-                              enabled = automix.shortOutroLoopAvailable,
-                              onChecked = automix::changeShortOutroLoop,
-                              detail = stringResource(R.string.vn_automix_outro_loop_detail),
-                          )
-                      }''',
-              '''        if (mode == TransitionMode.AUTOMIX) immersiveGroup("automix-outro", headerRes = R.string.vn_automix_outro_modes, footerRes = R.string.vn_automix_outro_modes_detail) {
-                      listOf(R.string.settings_crossfade_off, R.string.vn_automix_outro_loop, R.string.vn_automix_outro_beat_entry).forEachIndexed { i, label ->
-                          row {
-                              ImmersiveChoiceRow(
-                                  title = stringResource(label),
-                                  selected = automix.outroLoopMode == i,
-                                  onClick = { automix.changeOutroLoopMode(i) },
-                                  enabled = automix.outroLoopAvailable,
-                                  detail = if (i == 2) stringResource(R.string.vn_automix_outro_beat_entry_detail) else null,
-                              )
-                          }
-                      }
-                  }
-                  if (mode == TransitionMode.AUTOMIX) immersiveGroup("automix", headerRes = R.string.settings_automix_options, footerRes = R.string.settings_automix_detail) {''')
-
-          page = src / "ui/immersive/pages/ImmersivePage.kt"
-          replace(page,
-              '''    selected: Boolean,
-              onClick: () -> Unit,
-              detail: String? = null,
-          ) {
-              val reduce = rememberReduceMotion()''',
-              '''    selected: Boolean,
-              onClick: () -> Unit,
-              detail: String? = null,
-              enabled: Boolean = true,
-          ) {
-              val reduce = rememberReduceMotion()''')
-          replace(page,
-              '''        detail = detail,
-                  onClick = onClick,
-                  trailing = { Icon(Icons.Rounded.Check, null, tint = color, modifier = Modifier.size(22.dp)) },''',
-              '''        detail = detail,
-                  onClick = onClick,
-                  enabled = enabled,
-                  trailing = { Icon(Icons.Rounded.Check, null, tint = color, modifier = Modifier.size(22.dp)) },''')
-
-          for lang, labels in (
-              ("values", (
-                  "Outro loop",
-                  "For suitable transitions with Beat Blend, Segue, Orpheon and DJ EQ enabled.",
-                  "Loop and beat entry",
-                  "Repeats two beats once, then brings the next track in on the beat.",
-              )),
-              ("values-el", (
-                  "Loop στο τέλος του τραγουδιού",
-                  "Για κατάλληλες μεταβάσεις με μίξη στον ρυθμό, Segue, Orpheon και DJ EQ ενεργά.",
-                  "Loop και είσοδος στο beat",
-                  "Επαναλαμβάνει δύο beats μία φορά και φέρνει το επόμενο τραγούδι στον ρυθμό.",
-              )),
-          ):
-              keys = ("vn_automix_outro_modes", "vn_automix_outro_modes_detail",
-                      "vn_automix_outro_beat_entry", "vn_automix_outro_beat_entry_detail")
-              strings = "".join(f'    <string name="{key}">{label}</string>\n' for key, label in zip(keys, labels))
-              replace(app / "res" / lang / "vnera_automix_outro.xml", "</resources>", strings + "</resources>")
-
-          test = Path("automix/src/test/kotlin/app/myspoti/automix/segue/OrpheonPlannerTest.kt")
-          replace(test,
-              '''    @Test fun theOutgoingSongIsNotCutInTheMiddleOfALine() {''',
-              '''    @Test fun beatEntryRepeatsTwoBeatsAndKeepsTheIncomingMutedUntilTheHandover() {
-                  val style = OrpheonStyles.CATALOGUE.first { it.id == "hiphop-loop" }
-                  val shape = OrpheonLanes(t.copy(outroLoops = OutroLoops.BEAT_ENTRY))
-                      .shape(style, StylePlace(4.0, 10_000_000L, 4_000_000L, 0.5, 8), eq = true)
-                  val gesture = shape.gestures.single()
-                  assertEquals(GestureKind.LOOP, gesture.kind)
-                  assertEquals(12_000_000L, gesture.atUs)
-                  assertEquals(1_000_000, gesture.units)
-                  val incoming = shape.lanes.single { it.side == LaneSide.INCOMING && it.target == Target.LEVEL }
-                  assertTrue(incoming.knots.filter { it.t <= 960_000 }.all { it.valueMilli == null })
-                  assertEquals(0L, incoming.knots.last().valueMilli ?: Long.MIN_VALUE)
-              }
-
-              @Test fun theOutgoingSongIsNotCutInTheMiddleOfALine() {''')
-          VNERA_PYTHON
+        run: |1
+         base64 --decode <<'VNERA_PATCH_XZ' | xz --decompress | bash -e -o pipefail
+         /Td6WFoAAATm1rRGAgAhARwAAAAQz1jM4CtxDJ5dADgeStB875BE/WWe4sgWgMNM/xLWriqxpeIs2t5Ffk6yj9CDd5jvSzg8ax5byFiDFI7CLJeKgKxb9iAt
+         viIA0iT5u85ztU7+N0Z26heTgTznRZklhpbooReq3+V2lqJwd2Z856Hcko5ZKyauC70ax+nH4QLDjOFPI7QfPAdobsFH8RxX1OC4kRRa0vB503S+5tDirQjA
+         4w4lYPMdvCDIWdMIcred0rQJFL2hFPo+KJb0no4q/ysVPwa3DtlEsQkTAweQ0Z7Pj0/6tKEEZiOLrclJ7cMuwUl6LILsAdyX9I7VtmmSL4ll5RkGy27lt2xE
+         qpxBW7UjPvsd/MCfkC9gV43hj/MyiLl0w+h0efQ4/AMF9oIfS6t7nidzO8CrgbkK5j3QPfa3StXawt0+rlkixbZArXMrf6xpXLNZ098Lx92paZn0z6LwJSoE
+         KSCeYIYWmVHcmHIechSKKsNt884LcHsA0pVjnlsWHtnXYW54e9jICdLOwuP5lgZO7Ik7B91Q55EyTH1oiftLbXMjWarj6fQ50coQXQTdbPE29aQYhfs9yrCW
+         gShGvFT22Z95S0I+E41YguQ+12FMJzDABjrANpBhHjhf8uTD+Nc0b51ecTb2dnTUqAAk2m7gmPqGgcjgFWfPDlLCcKWvDVwxWaRARtwe6bK+d1pu7G8hebEc
+         80zvnhBvezEmMp/ytJPYEQ9j0jCt+6djY8MfW7HfhKdwBelzNDnkcAOT9IneDLNtUIMMcdVODaLZ3RHRESdwaCVvvbt7hok13xff1dy9E+Hz5j6dRmXUJZ4i
+         vNfflclKbUzQN0RgpkUBSr/rXiyma9BpyVfVg1HdkEthHSMxbTX/utDSWGZ1vV13mDf2qPTzvagZ41VDmckn5nXAXjALf7NrXUV3onTKJflnqV/vQbVVOYlJ
+         93X/SIYvgiOv1RP+rGEKCAyrGLNpJRpvRWnYSKsbktnGINX4C+RdGH4S9JSV3U00ReVHCNCDw4n7jhX0zlp3/xp9Twu2AqqgHCR6QCWsjxs4qUH1rMHJTAce
+         GSZU+3dwr89YzuOnDf35oah5wwh/w8G9ESKckoDYGafZxZo7sAfDRvKU+mFYp1T0TQjGBw4UCzU5OmeVrkkhrBvODTLcdWRHUbGVmb1ao+tUFBlGMoiClToM
+         SWn8awwQBn2eZAnNPq11gquftP2mgAAgwIc3yxqPrJE/SC0zyqHjUybKDk84Oo+7rR4smWlCxj9SBVKTQLDKL9U1FnVPGDT1iCacI9nL/6WFgHFqI6dUnHfL
+         NR9IYfHVTm2C1vu2n3q6mdMoiX/1wrMhcSe9mHZI8JLlfrnbGcB+eMH0DDTmOqUxYVJqjCyMxWHf/cQfIRySm9QnB8W+hYJ+cSv8JWBZQAufMxQu97Ee9I8/
+         YjKYpCsaIj1mu/jQBuwhiBM7Fx7V7ZaZA/XbTyy8NYNPZn2eaNPX2A9aSFkZnPT+RprdFiGfFAta50DFA0T6sXHsI1vw9/toEwGZ3onlT6wTZVtwUMDdyndG
+         uQZ4+LbhvmCN3uOiK0g3M0t+Eeb5U2NCG2VJ6ombD5Ca4gDw/v4qS238Ce7lPPieczo4qR9OwAFTtkDmk9zF8LrBfsH81SuFogywOuThy02Xc9IBgemr85tO
+         gsuMAlSihPj3IrjdI/rwpkxJYZMMUkrx4VTnfR8MDR2wKnmbZBHMt9gLKAHPGX8gLN805TGoxjY5gR2XDMEtxw/MwCbTK1F7o22Rx6JbqyUVCNscdIHHkU4B
+         hoYBFasKS16Vh5xq3CqX7rt5uq9wT9zrVYV9hS+mNdaxML+i9TPANKGhpnMj8okskIj6NiVddWVGI9i73upDujPLJz+88wFunnJGvwGZ1vm0d/MVybFzk2tg
+         5zi62HZCy5nA1GrTUrQAMwuTy/MW7qWQM90MCg+OFrNJQ61aELsO4RjJQhyOuKZY3hHCnTHaR086SLv/P8IO7EidXjYv5Cs/7+Jz3VbQ3mCwGF1r5lwfLIai
+         p8e298genuV/eFoIMm740FAdZLJvSIa6TExRRR0xJNoERnv3ulvwFVB6EBLGU/hJU/XvXcSxBNaqyQ0Yr/iMsthGQVlkXJ8VKEpPYmSbr8HO9dahYI05Yr1K
+         S+mB0NksN2z6fUjrK684dOKaCnVvT18ZnH2Z0lXOC9BhcXIu+6ltPAmrKcxPRDo1+SLYcSzPADCvDVoTuPxyxhcFKHcHgEANmuBMkvqkNAA6BmYneEnqgqW+
+         SKqUFCv870S4izm97b+wRgB8rIc5bNn8Qelk8YuwfblBYt/WrUM+6oCYAXedZTNiohyb3scN+ipIWR5YQvPrY+rTRpqmx7UkZB1OiG8jpunBY+g4ErwSvI7P
+         RzDMuigEvkvNr3WkWsFdLMQWm92CuFzq/p5fiwLvjg8AporRFFszd52zOh4QXgVRXEI/qa1edmLtIX8P5ryjMS+/gJw31/jRw5NOoTc/jaNmryZvlgwaQrq9
+         o2Fjl4TOyZ/gaR4kXPan/i3WufFX7UEfU4qnh2t59nnF/y+1X8fJm9Qn6AbKqvjzkHjk2ZYv/p6Te/DMwSwmxAEBRoNlp76YicTgVQ6Z8RKFQt6lBlVttkgo
+         9W2nPx9OgC9lWib3VBmVWWTBav1Furh+ZU6x3/RMs0strmWofWNusyrIqB9g//qCw3X2t5QtpnDTfaDBRnBO6n0QEOSeK97g6gqxF7O0SNB5ovpzMrRIa1h0
+         GxiEzjxD+rnQiTiqPtH+XFvnQyYzMSZM/vrB1KyOUo+cFgqhDg85RrI4DMArY5wPL60T3XQIEhrc2a1qVBvo82ZmO/+5imJhcn5n3EKaJP8OzgMk5mcgls3q
+         EZv3z1EWE8TU8SoAsksEA67sP6B64CoZZoW+xUIgCFVY44k7G29OwGQ1NW1OA4W0Br9uDl+AOIIzMKq5csPI7J46QP96FV8O5+ivXpmYlRYIqOjFHk40mZZY
+         BTd/wS+HEM2w8XxcdzFF5bPqwXs5lig0xl9Nmc/pCqIrwajrVWZ486Ta6AFo6ikxlVTH2TwyhrIv76E10KWPEd8gq39y+F7j2CL87AIQCee0xOkYA+tK5Pu5
+         2maVUJGTCZrGdxNGaCmNkpnOACEptrzSvqtueFe0le3j4Q1b+KBKqpKWA6pxzmdhUhC4RHYKd8a2DgwpCJ9iNBqCQyzfVBZeyAE2nzMIVmtsomKoRyIMiuUi
+         tgY8oNDx/J/wXQaNKIV2g0+zHaMREOmCdg8o5F6CDncoND+XNI1WBZIzagMqK9H0Z2RqKppO9ke+7AA10inUfNasswmSF3NQPruzrCUg1uPNWlg2/EKTs3vl
+         fvrExaQg+u1eyqdLzAZTbq9hLY3rGNzGU6JJ2ZsACrgdaf3M5XtIz4aa4ePbkGTnJL0wvLIzdjKt7gz2FL22N5JH4Jzc2vDLQdmmvWPwV4Nn2XdHt/XNE5lS
+         UbwTblyZzu+8kseZ9saB6O0N60DukJgtjwAZi6JCKsBbECHxkaGsR6LRZE7eNRRgF32E7VnOWH/3QXniISixD0iqes7O5odKOJzGcfU/I0s8yu9RuDcQNToc
+         +rIVfivJU98xN5BsyOzDEuP35ZJO3nm6hgt/Qnd+9/RA2/RO4v0HoQiyHoNwm9eQY03EL0i27P+AUoPN5XNubcfDWPfNnRy8GQluL8Ha7nE10uWDIHfOlFvP
+         6C+gnVEYH+LwS8HI01uyXtGrU3RkqNrAi6jI+kC9Pt4vbxF6T24jSuRBIvwLrvYTe07P3xsEXtdhLF/kivD0VOxElM+97c8ZAliWhjX6nnBIkNNeo8q1wfNA
+         EekO4pWeDwz9cp+69zB1HdBqOMzjUQ3M+/Ykvmi4WFYIEzIQ253Ht3Lz9FCQfe5vRyhzQq6gGg338UYi/nRXquxyQm/0TcqkjZwzRV7nPqL/mJwWM1wQXxi3
+         QmY98TLa0vXWSVV88hobfBuE7ECmEGKCyOaXy4+Nxdy2wyivbcUY+NuKVp+pNdsC4CrVVU4PaXEefohOE3JJLXf9a0L3uj1mcN4Pt7pP2ErZiQEAGhNntlrA
+         suWjJ4ZuEym6N2HnA8tAeahNOOzBDY8SircfjI6oYMLkY0cOUfn2tNyl87HnWsUz5Ie2mIr56FEQFRl1V4MTlwVi2RxlW6cK+Y9HTVPE5aZEOS80xAUaLVv7
+         d3ehS1cIR/1afuGn60gZPodUYJJBq14Td05lyj+Ex1Ui72ACycEY/1lyMDhcZtxi2XPnkE2I6nlehUhR35pLx+ImXqfT1CU+fg1vMz63iFrO7+7wClBSm5cc
+         bpPy327gKvcwOluXe9qeUapyD1+AAAAA2Fe0CjsCk4UAAboZ8lYAABOdqlGxxGf7AgAAAAAEWVo=
+         VNERA_PATCH_XZ
 
       - name: Honor both AutoMix outro loop choices
         shell: bash
@@ -5466,6 +5293,89 @@ jobs:
          a9vZNlBn4eYIknO6UIreRBBFymMq4gaIefrbHyvH2zlWW5HV3jvI/S71+5AlMnE+msKb/eOGsXwdQqs4YqubdgVVxaX6MoEse26OKWB8lTjsgxZLTOAFwWQc
          8AfPZZQNPdmnVBlAe2qVVpPgHFuOvSrmZjB1SbS7CUxSr09XXgQ22AeMp3lkR+XYvowlArKSUGpbDrrnAADyEtM9gv3wkwABoBaJRgAA0q+v0bHEZ/sCAAAA
          AARZWg==
+         VNERA_PATCH_XZ
+
+      - name: Reuse native Spotify mirror audio in the shared media cache
+        run: |1
+         base64 --decode <<'VNERA_PATCH_XZ' | xz --decompress | bash -e -o pipefail
+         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
          VNERA_PATCH_XZ
 
       - name: Build Debug APK
