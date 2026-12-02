@@ -2407,154 +2407,30 @@ jobs:
       - name: Add optional favorite and shuffle indicator styling
         shell: bash
         run: |1
-         python3 <<'VNERA_PYTHON'
-         from pathlib import Path
-
-
-         def replace(path, old, new):
-             source = path.read_text(encoding="utf-8")
-             assert source.count(old) == 1, (str(path), old[:100])
-             path.write_text(source.replace(old, new, 1), encoding="utf-8")
-
-
-         app = Path("app/src/main")
-         src = app / "java/com/music/spotui"
-         for lang, title, detail in (
-             ("values", "Show a new icon style (Apple Music inspired)", "Make the icons look nicer"),
-             ("values-el", "εμφάνισει καινούργιο στυλ (τύπου) Apple Music", "Κάνε πιο ωραία τα εικονίδια"),
-         ):
-             replace(app / "res" / lang / "strings_future.xml", "</resources>",
-                     f'    <string name="vn_player_icon_style">{title}</string>\n'
-                     f'    <string name="vn_player_icon_style_detail">{detail}</string>\n'
-                     "</resources>")
-
-         settings = src / "ui/screens/VnFrameRateManager.kt"
-         replace(settings, '    private const val KEY_MANUAL_QUEUE_BADGE =',
-             '''    private const val KEY_PLAYER_ICON_STYLE = "player_icon_style"
-             private const val KEY_MANUAL_QUEUE_BADGE =''')
-         replace(settings, '    var manualQueueBadge by mutableStateOf(false)',
-             '''    var playerIconStyle by mutableStateOf(false)
-                 private set
-             var manualQueueBadge by mutableStateOf(false)''')
-         replace(settings, '        manualQueueBadge = sp.getBoolean(KEY_MANUAL_QUEUE_BADGE, false)',
-             '''        playerIconStyle = sp.getBoolean(KEY_PLAYER_ICON_STYLE, false)
-                 manualQueueBadge = sp.getBoolean(KEY_MANUAL_QUEUE_BADGE, false)''')
-         replace(settings, '    fun updateQueueMoodsVisible(',
-             '''    fun updatePlayerIconStyle(c: Context, enabled: Boolean) {
-                 ensureInit(c)
-                 playerIconStyle = enabled
-                 prefs(c).edit().putBoolean(KEY_PLAYER_ICON_STYLE, enabled).apply()
-             }
-
-             fun updateQueueMoodsVisible(''')
-         replace(settings, '        KEY_MANUAL_QUEUE_BADGE,',
-             '''        KEY_MANUAL_QUEUE_BADGE,
-                 KEY_PLAYER_ICON_STYLE,''')
-         replace(settings, '''    VnSectionBlock(sectionTitle = "VNERA · ΕΜΦΑΝΙΣΗ", modifier = modifier) {''',
-             '''    VnSectionBlock(sectionTitle = "VNERA · ΕΜΦΑΝΙΣΗ", modifier = modifier) {
-                 VnNativeSwitchRow(
-                     title = stringResource(R.string.vn_player_icon_style),
-                     subtitle = stringResource(R.string.vn_player_icon_style_detail),
-                     checked = VnFpsPref.playerIconStyle,
-                     onCheckedChange = { VnFpsPref.updatePlayerIconStyle(c, it) },
-                 )
-                 VnCardDivider()''')
-
-         player = src / "ui/immersive/player/ImmersivePlayer.kt"
-         replace(player, '''        onClick = actions.toggleLike,
-                 active = state.liked,''',
-             '''        onClick = actions.toggleLike,
-                 active = state.liked,
-                 flatFavorite = com.music.spotui.ui.screens.VnFpsPref.playerIconStyle,''')
-
-         controls = src / "ui/immersive/player/PlayerControls.kt"
-         replace(controls,
-             '''    active: Boolean = false,
-         ) {
-             val discAlpha by animateFloatAsState(
-                 targetValue = if (active) 0.40f else 0.24f,''',
-             '''    active: Boolean = false,
-             flatFavorite: Boolean = false,
-         ) {
-             val discAlpha by animateFloatAsState(
-                 targetValue = if (flatFavorite) 0f else if (active) 0.40f else 0.24f,''')
-         replace(controls,
-             '''                contentDescription = contentDescription,
-                         tint = LocalPlayerTint.current,
-                         modifier = Modifier.size(19.dp),''',
-             '''                contentDescription = contentDescription,
-                         tint = if (flatFavorite && active) Color(0xFFFFD18C) else LocalPlayerTint.current,
-                         modifier = Modifier.size(if (flatFavorite) 23.dp else 19.dp),''')
-         replace(controls, '''import androidx.compose.ui.semantics.semantics''',
-             '''import androidx.compose.ui.semantics.semantics
-         import androidx.compose.ui.semantics.stateDescription''')
-         replace(controls,
-             '''    highlighted: Boolean = false,
-         ) {
-             Box(
-                 modifier = Modifier
-                     .size(BOTTOM_ACTION_SIZE)''',
-             '''    highlighted: Boolean = false,
-             status: String? = null,
-         ) {
-             Box(
-                 modifier = Modifier
-                     .size(BOTTOM_ACTION_SIZE)''')
-         replace(controls,
-             '''            .semantics { this.contentDescription = contentDescription },
-                 contentAlignment = Alignment.Center,
-             ) {
-                 Icon(
-                     imageVector = icon,
-                     contentDescription = null,
-                     tint = LocalPlayerTint.current.copy(alpha = if (highlighted) 1f else 0.84f),''',
-             '''            .semantics {
-                         this.contentDescription = contentDescription
-                         if (status != null) stateDescription = status
-                     },
-                 contentAlignment = Alignment.Center,
-             ) {
-                 Icon(
-                     imageVector = icon,
-                     contentDescription = null,
-                     tint = LocalPlayerTint.current.copy(alpha = if (highlighted) 1f else 0.84f),''')
-         replace(controls,
-             '''            Box(Modifier.align(Alignment.CenterEnd)) {
-                         BottomGlyph(
-                             icon = BitChordPlayerIcons.Queue,
-                             contentDescription = stringResource(if (queueOpen) R.string.immersive_player_queue_close else R.string.immersive_player_queue),
-                             onClick = onToggleQueue,
-                             highlighted = queueOpen,
-                         )
-                     }''',
-             '''            Box(Modifier.align(Alignment.CenterEnd)) {
-                         val showIndicator = com.music.spotui.ui.screens.VnFpsPref.playerIconStyle && shuffleEnabled
-                         val status = if (!showIndicator) null else stringResource(
-                             if (smartEnabled) R.string.smart_shuffle_title else R.string.immersive_player_shuffle_on,
-                         )
-                         BottomGlyph(
-                             icon = BitChordPlayerIcons.Queue,
-                             contentDescription = stringResource(if (queueOpen) R.string.immersive_player_queue_close else R.string.immersive_player_queue),
-                             onClick = onToggleQueue,
-                             highlighted = queueOpen,
-                             status = status,
-                         )
-                         if (showIndicator) {
-                             Box(
-                                 Modifier.align(Alignment.TopEnd).size(17.dp)
-                                     .background(Color(0xFFFFD18C), androidx.compose.foundation.shape.RoundedCornerShape(6.dp)),
-                                 contentAlignment = Alignment.Center,
-                             ) {
-                                 Icon(
-                                     imageVector = if (smartEnabled) Icons.Rounded.AutoAwesome else BitChordPlayerIcons.Shuffle,
-                                     contentDescription = null,
-                                     tint = Color(0xFF322417),
-                                     modifier = Modifier.size(11.dp),
-                                 )
-                             }
-                         }
-                     }''')
-         VNERA_PYTHON
+         base64 --decode <<'VNERA_PATCH_XZ' | xz --decompress | bash -e -o pipefail
+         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
+         akoAAdYOiTUAAERL8wqxxGf7AgAAAAAEWVo=
+         VNERA_PATCH_XZ
 
       - name: Route extension Spotify mirrors through the VNEra player
         shell: bash
@@ -2686,113 +2562,32 @@ jobs:
 
       - name: Smooth the two AutoMix loop handovers
         shell: bash
-        run: |
-          python3 <<'VNERA_PYTHON'
-          from pathlib import Path
-
-
-          def replace_once(path, old, new):
-              source = path.read_text()
-              if source.count(old) != 1:
-                  raise SystemExit(f"Expected one matching block in {path}")
-              path.write_text(source.replace(old, new, 1))
-
-
-          module = Path("automix/src")
-          main = module / "main/kotlin/app/myspoti/automix/segue"
-          compact = main / "SegueCompact.kt"
-          replace_once(compact, """    /** A plain equal-power fade: nothing but the two levels. */
-              fun fade(): List<SeguePlan.Lane> {
-                  val xs = grid(0.0, 1.0)
-                  return listOf(level(LaneSide.OUTGOING, xs) { cos(PI / 2 * it) }, level(LaneSide.INCOMING, xs) { sin(PI / 2 * it) })
-              }""", """    /** A plain equal-power fade, with the outgoing song alone until [from]. */
-              fun fade(from: Double = 0.0): List<SeguePlan.Lane> {
-                  val xs = listOf(0.0) + grid(from, 1.0)
-                  fun angle(x: Double) = PI / 2 * ((x - from) / (1.0 - from)).coerceIn(0.0, 1.0)
-                  return listOf(level(LaneSide.OUTGOING, xs) { cos(angle(it)) }, level(LaneSide.INCOMING, xs) { sin(angle(it)) })
-              }""")
-
-          styles = main / "OrpheonStyles.kt"
-          replace_once(styles, """        if (tuning.outroLoops == OutroLoops.BEAT_ENTRY && place.beats >= 4 && place.beatSec != null) {
-                      // Two original beats and a two-beat repeat, then a short handover to the downbeat.
-                      val sliceStart = place.startUs + (place.spanUs * ((place.beats - 4).toDouble() / place.beats)).roundToLong()
-                      val sliceLength = (place.beatSec * 2_000_000).roundToInt()
-                      val handover = 1.0 - beat(place) * 0.25
-                      val points = listOf(0.0) + base.grid(handover, 1.0, 6)
-                      fun progress(x: Double) = ((x - handover) / (1.0 - handover)).coerceIn(0.0, 1.0)
-                      return Shape(
-                          listOf(base.level(out, points) { 1.0 - progress(it) }, base.level(inc, points, ::progress)),
-                          listOf(SeguePlan.Gesture(GestureKind.LOOP, sliceStart, sliceLength)),
-                      )
-                  }
-                  val beat = beat(place)
-                  // Leave three beats for the original slice and two repeats.
-                  val steps = if (tuning.outroLoops == OutroLoops.SHORT && place.beats >= 3) {
-                      listOf(LoopStep((place.beats - 3).toDouble() / place.beats, 1.0))
-                  } else style.loops""", """        val beat = beat(place)
-                  val sliceBeats = when (tuning.outroLoops) {
-                      OutroLoops.SHORT -> 1
-                      OutroLoops.BEAT_ENTRY -> 2
-                      else -> 0
-                  }
-                  val overlapBeats = if (sliceBeats == 1) 2 else 1
-                  val leadBeats = sliceBeats * 2 + if (sliceBeats == 1) 1 else 0
-                  if (sliceBeats > 0 && place.beats >= leadBeats && place.beatSec != null) {
-                      val start = (place.beats - leadBeats).toDouble() / place.beats
-                      val sliceStart = place.startUs + (place.spanUs * start).roundToLong()
-                      val sliceLength = (place.beatSec * sliceBeats * 1_000_000).roundToInt()
-                      // Let the original slice play alone, then overlap the repeat into the next downbeat.
-                      return Shape(
-                          base.fade(from = 1.0 - overlapBeats * beat),
-                          listOf(SeguePlan.Gesture(GestureKind.LOOP, sliceStart, sliceLength)),
-                      )
-                  }
-                  val steps = style.loops""")
-
-          test = module / "test/kotlin/app/myspoti/automix/segue/OrpheonPlannerTest.kt"
-          replace_once(test, "import kotlin.math.max\n", "import kotlin.math.max\nimport kotlin.math.pow\n")
-          replace_once(test, """    @Test fun beatEntryRepeatsTwoBeatsAndKeepsTheIncomingMutedUntilTheHandover() {
-                  val style = OrpheonStyles.CATALOGUE.first { it.id == "hiphop-loop" }
-                  val shape = OrpheonLanes(t.copy(outroLoops = OutroLoops.BEAT_ENTRY))
-                      .shape(style, StylePlace(4.0, 10_000_000L, 4_000_000L, 0.5, 8), eq = true)
-                  val gesture = shape.gestures.single()
-                  assertEquals(GestureKind.LOOP, gesture.kind)
-                  assertEquals(12_000_000L, gesture.atUs)
-                  assertEquals(1_000_000, gesture.units)
-                  val incoming = shape.lanes.single { it.side == LaneSide.INCOMING && it.target == Target.LEVEL }
-                  assertTrue(incoming.knots.filter { it.t <= 960_000 }.all { it.valueMilli == null })
-                  assertEquals(0L, incoming.knots.last().valueMilli ?: Long.MIN_VALUE)
-              }""", """    @Test fun explicitLoopsOverlapTheIncomingSongWithoutDippingInPower() {
-                  val style = OrpheonStyles.CATALOGUE.first { it.id == "hiphop-loop" }
-                  val place = StylePlace(4.0, 10_000_000L, 4_000_000L, 0.5, 8)
-                  for ((mode, sliceUs, overlapStart) in listOf(
-                      Triple(OutroLoops.SHORT, 500_000, 750_000.0),
-                      Triple(OutroLoops.BEAT_ENTRY, 1_000_000, 875_000.0),
-                  )) {
-                      val shape = OrpheonLanes(t.copy(outroLoops = mode)).shape(style, place, eq = true)
-                      val gesture = shape.gestures.single()
-                      assertEquals(GestureKind.LOOP, gesture.kind)
-                      assertEquals(if (mode == OutroLoops.SHORT) 12_500_000L else 12_000_000L, gesture.atUs)
-                      assertEquals(sliceUs, gesture.units)
-
-                      fun level(side: LaneSide) = LaneCurve(shape.lanes.single { it.side == side && it.target == Target.LEVEL })
-                      fun gain(curve: LaneCurve, at: Double) = if (curve.isNull(at)) 0.0 else 10.0.pow(curve.value(at) / 20)
-                      val outgoing = level(LaneSide.OUTGOING)
-                      val incoming = level(LaneSide.INCOMING)
-                      val end = SegueFormat.T_MAX.toDouble()
-                      assertTrue(incoming.isNull(overlapStart - 1))
-                      assertTrue(outgoing.isNull(end))
-                      assertEquals(1.0, gain(incoming, end), 1e-6)
-                      val mid = (overlapStart + end) / 2
-                      assertEquals(0.707, gain(outgoing, mid), 1e-3)
-                      assertEquals(0.707, gain(incoming, mid), 1e-3)
-                      for (i in 0..100) {
-                          val at = overlapStart + (end - overlapStart) * i / 100
-                          assertTrue(gain(outgoing, at).pow(2) + gain(incoming, at).pow(2) >= 0.97)
-                      }
-                  }
-              }""")
-          VNERA_PYTHON
+        run: |1
+         base64 --decode <<'VNERA_PATCH_XZ' | xz --decompress | bash -e -o pipefail
+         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
+         scRn+wIAAAAABFla
+         VNERA_PATCH_XZ
 
       - name: Keep AutoMix loop decks audible and in sync
         shell: bash
@@ -3289,92 +3084,25 @@ jobs:
         if: github.ref == 'refs/heads/VNERaBase1.0.10'
         shell: bash
         run: |1
-         python3 <<'PY'
-         from pathlib import Path
-
-         path = Path("app/src/main/java/com/music/spotui/di/LocalPlayer.kt")
-         source = path.read_text()
-         def edit(old, new):
-             global source
-             assert source.count(old) == 1, old
-             source = source.replace(old, new, 1)
-
-         edit('            if (!playWhenReady) mixPaused()', '''            if (!playWhenReady) {
-                         clearSkipFallback()
-                         if (mix?.skip == true) cancelMix("paused")
-                         mixPaused()
-                     }''')
-         edit('    private const val SKIP_WAIT_MS = 2500L', '''    private const val SKIP_WAIT_MS = 2500L
-             private const val SKIP_HANDOVER_TIMEOUT_MS = 6000L
-             private var skipFallback: Runnable? = null
-
-             private fun clearSkipFallback() {
-                 skipFallback?.let { handler.removeCallbacks(it) }
-                 skipFallback = null
-             }
-
-             /** Complete a manual Next if its optional mix never hands off to the incoming deck. */
-             private fun armSkipFallback(p: ExoPlayer, from: LocalTrack) {
-                 clearSkipFallback()
-                 val fallback = Runnable {
-                     skipFallback = null
-                     if (exo !== p || current() !== from || !p.playWhenReady || CastPlayback.active) return@Runnable
-                     endFade()
-                     lastRestartAtMs = 0L
-                     when {
-                         p.hasNextMediaItem() -> p.seekToNextMediaItem()
-                         repeat == LocalRepeat.ALL && p.mediaItemCount > 0 -> p.seekTo(0, 0L)
-                         else -> atEnd(p)
-                     }
-                     if (exo === p && p.playbackState == Player.STATE_IDLE && p.mediaItemCount > 0) p.prepare()
-                     com.music.spotui.automix.AutoMix.journal("manual Next completed without the mix")
-                 }
-                 skipFallback = fallback
-                 handler.postDelayed(fallback, SKIP_HANDOVER_TIMEOUT_MS)
-             }''')
-         edit('        prepareDeck(p, next, p.getMediaItemAt(next).mediaId, plan, skip = true)', '''        val from = current() ?: return false
-                 cancelFadePreparation()
-                 armSkipFallback(p, from)
-                 prepareDeck(p, next, p.getMediaItemAt(next).mediaId, plan, skip = true)''')
-         edit('cancelMix("not ready in time for the skip"); p.seekToNextMediaItem()', 'cancelMix("not ready in time for the skip")')
-         edit('cancelMix("the skip could not start"); p.seekToNextMediaItem(); return true', 'cancelMix("the skip could not start"); return true')
-         edit('cancelMix("skip duration bounds leave no mix"); p.seekToNextMediaItem(); return true', 'cancelMix("skip duration bounds leave no mix"); return true')
-         edit('        val err = run.errors.lastOrNull() ?: 0.0\n        d.repeatMode', '''        if (run.skip) clearSkipFallback()
-                 val err = run.errors.lastOrNull() ?: 0.0
-                 d.repeatMode''')
-         edit('    private fun mixMoved() {', '    private fun mixMoved() {\n        clearSkipFallback()')
-         edit('        com.music.spotui.automix.AutoMix.journal("deck dropped: $why")', '''        com.music.spotui.automix.AutoMix.journal("deck dropped: $why")
-                 if (run.skip) skipFallback?.let {
-                     handler.removeCallbacks(it)
-                     handler.post(it)
-                 }''')
-         edit('    private var preparingFade = false', '    private var preparingFade: ExoPlayer? = null')
-         edit('            if (!preparingFade &&', '            if (preparingFade == null &&')
-         edit('        preparingFade = true\n        val out = build(false)', '        val out = build(false)\n        preparingFade = out')
-         edit('''                if (state != Player.STATE_READY || exo == null) return
-                         val main = exo ?: return''', '''                if (state != Player.STATE_READY || preparingFade !== out) return
-                         if (exo !== p) { cancelFadePreparation(); return }
-                         val main = p''')
-         edit('                preparingFade = false\n                if (!active.value', '                preparingFade = null\n                if (!active.value')
-         edit('                // Could not start the copy: this song ends as usual.\n                preparingFade = false; noFadeFor = index; out.release()', '''                // Could not start the copy: this song ends as usual.
-                         if (preparingFade !== out) return
-                         noFadeFor = index
-                         cancelFadePreparation()''')
-         edit('            if (preparingFade && outgoing == null) {', '            if (preparingFade === out) {')
-         edit('                preparingFade = false; noFadeFor = index; out.release()', '''                noFadeFor = index
-                         cancelFadePreparation()''')
-         edit('    private fun endFade() {', '''    private fun endFade() {
-                 clearSkipFallback()
-                 cancelFadePreparation()''')
-         edit('    private fun beginFade(p: ExoPlayer) {', '''    private fun cancelFadePreparation() {
-                 val waiting = preparingFade ?: return
-                 preparingFade = null
-                 waiting.release()
-             }
-
-             private fun beginFade(p: ExoPlayer) {''')
-         path.write_text(source)
-         PY
+         base64 --decode <<'VNERA_PATCH_XZ' | xz --decompress | bash -e -o pipefail
+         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
+         VNERA_PATCH_XZ
 
       - name: Apply VNEra steady audio levels to local and native playback
         if: github.ref == 'refs/heads/VNERaBase1.0.10'
@@ -4936,6 +4664,87 @@ jobs:
          Wt445ypwVW81VpRS6XSrAaQP1+NmEMyM7jf87DYulxl8qcZ9x76uWcFgOcilkeH+2omXtUxmuVO+oB1IHi7SS+Vnez46vE+eZ2lECd5ZhHEt5y4Wks9OGFvw
          G/OVV6URxGpwNLeLajYond5BRuAYt5VrT37ftJ7GLRzWRgNz20rEj0w0x4CrhEaf/Rj/+ZUQGJ1lqL6MNWU6faWQ4MA6tmUNGlFXqOz6/09XNlL+4rBpNoGP
          tXYWd0CuO7xLoQ8HHKvDZ+bMTpFzc5kp9NlDUxV5M9VNOMYRpoVpDMlt9eXtslfD1cnVAViqHzzAZckbAAAAAADTkHG62dg6AAHrJ9aOAQAGLbg9scRn+wIA
+         AAAABFla
+         VNERA_PATCH_XZ
+
+      - name: Add Spotify mirror cache controls and buffer modes
+        run: |1
+         base64 --decode <<'VNERA_PATCH_XZ' | xz --decompress | bash -e -o pipefail
+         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
          AAAABFla
          VNERA_PATCH_XZ
 
