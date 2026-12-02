@@ -4172,201 +4172,43 @@ jobs:
 
       - name: Add Spotify playback badge and device-button statistics shortcut
         run: |1
-         git apply <<'VNERA_PATCH'
-         diff --git a/api-spotify/src/main/kotlin/app/myspoti/spotify/SpotifyPlayer.kt b/api-spotify/src/main/kotlin/app/myspoti/spotify/SpotifyPlayer.kt
-         index 4462ee7..5a8a3cb 100644
-         --- a/api-spotify/src/main/kotlin/app/myspoti/spotify/SpotifyPlayer.kt
-         +++ b/api-spotify/src/main/kotlin/app/myspoti/spotify/SpotifyPlayer.kt
-         @@ -645,2 +645,3 @@ class SpotifyPlayer(private val bridge: Bridge, private val scope: CoroutineScop
-              @Volatile private var lastMedia: Media? = null
-         +    @Volatile private var lastMediaUri: String? = null
-              /** When the watcher read [lastMedia] (its tick's start). */
-         @@ -790,2 +791,3 @@ class SpotifyPlayer(private val bridge: Bridge, private val scope: CoroutineScop
-                      // at once, the song going on where it was.
-         +            val sampledUri = _state.value?.item?.uri
-                      val read = runCatching { readMedia() }
-         @@ -826,2 +828,3 @@ class SpotifyPlayer(private val bridge: Bridge, private val scope: CoroutineScop
-                      lastMedia = media
-         +            lastMediaUri = sampledUri.takeIf { it == _state.value?.item?.uri }
-                      lastMediaAt = now
-         @@ -2332,2 +2335,19 @@ class SpotifyPlayer(private val bridge: Bridge, private val scope: CoroutineScop
-          
-         +    /** Checks playback on this phone, including a Spotify session used as a quiet mirror. */
-         +    fun isTrackPlayingOnPhone(uri: String): Boolean {
-         +        if (remoteControl || remoteActive) return false
-         +        if (engineHolds()) {
-         +            return audio?.now?.value?.let { it.uri == uri && it.playing && !it.buffering } == true
-         +        }
-         +        val state = _state.value ?: return false
-         +        if (!bridge.ready.value || pageSuspect || _adPlaying.value || _stalled.value ||
-         +            state.item?.uri != uri || lastMediaUri != uri || state.isPaused || state.isBuffering
-         +        ) return false
-         +        val tick = if (mirroring) WATCH_MIRROR_TICK_MS else WATCH_TICK_MS
-         +        if (clock() - lastMediaAt > tick + MEDIA_TIMEOUT_MS) return false
-         +        val media = lastMedia ?: return false
-         +        return !media.paused && media.active != false && media.error == null &&
-         +            media.readyState !in 0 until HAVE_FUTURE_DATA
-         +    }
-         +
-              fun nativeAudioInfo(): Pair<Int, String>? =
-         diff --git a/app/src/main/java/com/music/spotui/di/SongPlayer.kt b/app/src/main/java/com/music/spotui/di/SongPlayer.kt
-         index 52b2365..c0ccec7 100644
-         --- a/app/src/main/java/com/music/spotui/di/SongPlayer.kt
-         +++ b/app/src/main/java/com/music/spotui/di/SongPlayer.kt
-         @@ -4182,2 +4182,8 @@ object SongPlayer {
-          
-         +    fun isSpotifyPlayingThisTrack(): Boolean {
-         +        if (!MyspotiRuntime.isStarted || _activeDevice.value != null) return false
-         +        val uri = if (LocalPlayer.active.value) localSpotifyUri(LocalPlayer.current()) else _nowPlaying.value.uri
-         +        return !uri.isNullOrBlank() && MyspotiRuntime.spotify.player.isTrackPlayingOnPhone(uri)
-         +    }
-         +
-              /** The uri a like of the song shown saves ("" or a local: uri for a file of the device). */
-         diff --git a/app/src/main/java/com/music/spotui/ui/immersive/player/ImmersivePlayer.kt b/app/src/main/java/com/music/spotui/ui/immersive/player/ImmersivePlayer.kt
-         index 2a27b66..b2eaaaa 100644
-         --- a/app/src/main/java/com/music/spotui/ui/immersive/player/ImmersivePlayer.kt
-         +++ b/app/src/main/java/com/music/spotui/ui/immersive/player/ImmersivePlayer.kt
-         @@ -1470,2 +1470,3 @@ private fun PlayerControlsBlock(
-                  onOpenDevices = onOpenDevices,
-         +        onHoldDevices = onSourceLong?.takeIf { com.music.spotui.ui.screens.VnFpsPref.playerDeviceStatsHold },
-              )
-         diff --git a/app/src/main/java/com/music/spotui/ui/immersive/player/PlayerControls.kt b/app/src/main/java/com/music/spotui/ui/immersive/player/PlayerControls.kt
-         index 8610a4c..0c0dca9 100644
-         --- a/app/src/main/java/com/music/spotui/ui/immersive/player/PlayerControls.kt
-         +++ b/app/src/main/java/com/music/spotui/ui/immersive/player/PlayerControls.kt
-         @@ -56,3 +56,5 @@ import androidx.compose.material.icons.rounded.Cast
-          import androidx.compose.material.icons.rounded.CastConnected
-         +import androidx.compose.material.icons.rounded.Check
-          import androidx.compose.material.icons.rounded.ChevronRight
-         +import androidx.compose.material.icons.rounded.Close
-          import androidx.compose.material.icons.rounded.Headphones
-         @@ -73,2 +75,3 @@ import com.music.spotui.ui.look.toSwept
-          import androidx.compose.runtime.remember
-         +import androidx.compose.runtime.produceState
-          import androidx.compose.runtime.rememberCoroutineScope
-         @@ -120,2 +123,3 @@ import com.music.spotui.ui.viewmodel.LyricsViewModel
-          import kotlin.math.roundToInt
-         +import kotlinx.coroutines.delay
-          import kotlinx.coroutines.launch
-         @@ -1042,2 +1046,3 @@ private fun PillDivider() {
-          
-         +@OptIn(ExperimentalFoundationApi::class)
-          @Composable
-         @@ -1050,2 +1055,4 @@ private fun PillSegment(
-              width: Dp = PILL_SEGMENT_WIDTH,
-         +    onLongClick: (() -> Unit)? = null,
-         +    spotifyPlaying: Boolean? = null,
-          ) {
-         @@ -1056,9 +1063,8 @@ private fun PillSegment(
-                      .background(if (highlighted) LocalPlayerTint.current.copy(alpha = 0.14f) else Color.Transparent)
-         -            .clickable(
-         +            .combinedClickable(
-                          interactionSource = remember { MutableInteractionSource() },
-                          indication = null,
-         -            ) {
-         -                Haptics.click()
-         -                onClick()
-         -            }
-         +                onClick = { Haptics.click(); onClick() },
-         +                onLongClick = onLongClick,
-         +            )
-                      .semantics { this.contentDescription = contentDescription },
-         @@ -1083,2 +1089,5 @@ private fun PillSegment(
-                  }
-         +        spotifyPlaying?.let {
-         +            SpotifyPlaybackBadge(it, Modifier.align(Alignment.TopEnd).padding(top = 2.dp, end = 2.dp))
-         +        }
-              }
-         @@ -1095,2 +1104,3 @@ private fun BottomGlyph(
-              onLongClick: (() -> Unit)? = null,
-         +    spotifyPlaying: Boolean? = null,
-          ) {
-         @@ -1119,2 +1129,5 @@ private fun BottomGlyph(
-                  )
-         +        spotifyPlaying?.let {
-         +            SpotifyPlaybackBadge(it, Modifier.align(Alignment.TopEnd).padding(top = 3.dp, end = 3.dp))
-         +        }
-              }
-         @@ -1122,2 +1135,14 @@ private fun BottomGlyph(
-          
-         +@Composable
-         +private fun SpotifyPlaybackBadge(playing: Boolean, modifier: Modifier) {
-         +    val tint = if (playing) Color(0xFFB7F1CF) else Color(0xFFF2C7CD)
-         +    val background = if (playing) Color(0xFF1E4734) else Color(0xFF502C34)
-         +    Icon(
-         +        imageVector = if (playing) Icons.Rounded.Check else Icons.Rounded.Close,
-         +        contentDescription = if (playing) "Το Spotify παίζει αυτό το κομμάτι" else "Το Spotify δεν παίζει αυτό το κομμάτι",
-         +        tint = tint,
-         +        modifier = modifier.size(16.dp).background(background, CircleShape).padding(2.dp),
-         +    )
-         +}
-         +
-          @Composable
-         @@ -1136,3 +1161,13 @@ internal fun PlayerActionRow(
-              onOpenDevices: () -> Unit,
-         +    onHoldDevices: (() -> Unit)?,
-          ) {
-         +    val spotifyPlaying = if (com.music.spotui.ui.screens.VnFpsPref.playerIconStyle) {
-         +        val playing by produceState(initialValue = false) {
-         +            while (true) {
-         +                value = SongPlayer.isSpotifyPlayingThisTrack()
-         +                delay(750L)
-         +            }
-         +        }
-         +        playing
-         +    } else null
-              val alwaysModes = com.music.spotui.data.preferences.PlayerModesPref.on
-         @@ -1218,2 +1253,4 @@ internal fun PlayerActionRow(
-                                          highlighted = deviceActive,
-         +                                onLongClick = onHoldDevices,
-         +                                spotifyPlaying = spotifyPlaying,
-                                      )
-         @@ -1226,2 +1263,4 @@ internal fun PlayerActionRow(
-                                      highlighted = deviceActive,
-         +                            onLongClick = onHoldDevices,
-         +                            spotifyPlaying = spotifyPlaying,
-                                  )
-         diff --git a/app/src/main/java/com/music/spotui/ui/screens/VnFrameRateManager.kt b/app/src/main/java/com/music/spotui/ui/screens/VnFrameRateManager.kt
-         index 50af70b..6ed0a2b 100644
-         --- a/app/src/main/java/com/music/spotui/ui/screens/VnFrameRateManager.kt
-         +++ b/app/src/main/java/com/music/spotui/ui/screens/VnFrameRateManager.kt
-         @@ -93,2 +93,3 @@ object VnFpsPref {
-              private const val KEY_PLAYER_ICON_STYLE = "player_icon_style"
-         +    private const val KEY_PLAYER_DEVICE_STATS_HOLD = "player_device_stats_hold"
-              private const val KEY_QUEUE_HOLD_REORDER = "queue_hold_reorder"
-         @@ -175,2 +176,4 @@ object VnFpsPref {
-                  private set
-         +    var playerDeviceStatsHold by mutableStateOf(false)
-         +        private set
-              var manualQueueBadge by mutableStateOf(false)
-         @@ -389,2 +392,3 @@ object VnFpsPref {
-                  playerIconStyle = sp.getBoolean(KEY_PLAYER_ICON_STYLE, false)
-         +        playerDeviceStatsHold = sp.getBoolean(KEY_PLAYER_DEVICE_STATS_HOLD, false)
-                  queueHoldReorder = sp.getBoolean(KEY_QUEUE_HOLD_REORDER, false)
-         @@ -530,2 +534,8 @@ object VnFpsPref {
-          
-         +    fun updatePlayerDeviceStatsHold(c: Context, enabled: Boolean) {
-         +        ensureInit(c)
-         +        playerDeviceStatsHold = enabled
-         +        prefs(c).edit().putBoolean(KEY_PLAYER_DEVICE_STATS_HOLD, enabled).apply()
-         +    }
-         +
-              fun updateQueueMoodsVisible(c: Context, visible: Boolean) {
-         @@ -756,2 +766,3 @@ object VnFpsPref {
-                  KEY_PLAYER_ICON_STYLE,
-         +        KEY_PLAYER_DEVICE_STATS_HOLD,
-                  KEY_QUEUE_PROVIDERS_VISIBLE,
-         @@ -2553,2 +2564,9 @@ fun VnAppearanceSettingsCard(modifier: Modifier = Modifier) {
-                  VnCardDivider()
-         +        VnNativeSwitchRow(
-         +            title = "Στατιστικά με παρατεταμένο πάτημα",
-         +            subtitle = "Κράτα πατημένο το κουμπί συσκευών για να ανοίξεις τα Στατιστικά για σπασίκλες.",
-         +            checked = VnFpsPref.playerDeviceStatsHold,
-         +            onCheckedChange = { VnFpsPref.updatePlayerDeviceStatsHold(c, it) },
-         +        )
-         +        VnCardDivider()
-                  if (VnFpsPref.PLAYER_FOCUS_AVAILABLE) {
-         VNERA_PATCH
+         base64 --decode <<'VNERA_PATCH_XZ' | xz --decompress | bash -e -o pipefail
+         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
+         VNERA_PATCH_XZ
 
       - name: Refresh Spotify player status without waiting for web diagnostics
         run: |1
@@ -5497,6 +5339,95 @@ jobs:
          wS1Rl+pHCbeeij0I2o+X/tSEb/wG2Mf/qfcTIx3ZyWHuf4UGsaaL0MUYPKZaChzq3h2OoxYTI0fx+XhTkqy+u1uW21mQbLn3Q8UCN9LQrBZ9luBQqpFjguLE
          jtgNoweE8+3SPs5IWq2R7OzEFs1hXfT2JygR3jDpr9FfZJAnXCdexAK0vmynfzupExyFE/vO8s5nVsIQ/NaZP6yMskotNs48mU/stVQa/jKomq33j1DRrgSu
          /hxQ7SDmTlxg0XGI8h/brWnZGx2as0cexdKgDexTPMe4pdKXk02v7DD7V03zviF6L26WG5BdygAAAFcssKTU4W0KAAGwDPYtAABhtvePscRn+wIAAAAABFla
+         VNERA_PATCH_XZ
+
+      - name: Verify real YouTube uploads before selecting a Videoclip
+        run: |1
+         base64 --decode <<'VNERA_PATCH_XZ' | xz --decompress | bash -e -o pipefail
+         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
+         oDq54wEAvDsd47HEZ/sCAAAAAARZWg==
          VNERA_PATCH_XZ
 
       - name: Build Debug APK
