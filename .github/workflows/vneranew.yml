@@ -4719,297 +4719,52 @@ jobs:
 
       - name: Show the current Home Canvas behind Liquid Glass
         run: |1
-         git apply <<'VNERA_PATCH'
-         diff --git a/app/src/main/java/com/music/spotui/ui/immersive/screens/ImmersiveHomeScreen.kt b/app/src/main/java/com/music/spotui/ui/immersive/screens/ImmersiveHomeScreen.kt
-         index b14d650..8e4dcb2 100644
-         --- a/app/src/main/java/com/music/spotui/ui/immersive/screens/ImmersiveHomeScreen.kt
-         +++ b/app/src/main/java/com/music/spotui/ui/immersive/screens/ImmersiveHomeScreen.kt
-         @@ -8,2 +8,7 @@ package com.music.spotui.ui.immersive.screens
-          import com.music.spotui.ui.immersive.shell.immersiveHazeSource
-         +import com.music.spotui.ui.immersive.shell.LocalImmersiveBackdrop
-         +import com.music.spotui.ui.screens.HomeCanvasGlassFrame
-         +import com.music.spotui.ui.screens.VnFpsPref
-         +import androidx.compose.ui.graphics.drawscope.DrawScope
-         +import androidx.compose.ui.unit.IntSize
-          import androidx.compose.foundation.background
-         @@ -36,2 +41,4 @@ import androidx.compose.runtime.remember
-          import androidx.compose.runtime.setValue
-         +import androidx.compose.runtime.snapshotFlow
-         +import kotlinx.coroutines.flow.collect
-          import androidx.compose.ui.Alignment
-         @@ -156,4 +163,15 @@ fun ImmersiveHomeScreen(navController: NavController) {
-          
-         +    val canvasGlassFrame = remember { mutableStateOf<HomeCanvasGlassFrame?>(null) }
-         +    val glassBackdrop = LocalImmersiveBackdrop.current
-         +    val showCanvasInGlass = VnFpsPref.homeCanvasGlass && glassBackdrop != null
-         +    if (showCanvasInGlass && glassBackdrop != null) {
-         +        LaunchedEffect(glassBackdrop) {
-         +            snapshotFlow { canvasGlassFrame.value }.collect { glassBackdrop.signalChange() }
-         +        }
-         +    }
-         +    val drawGlassBackground: DrawScope.(IntSize) -> Unit = remember {
-         +        { viewport -> canvasGlassFrame.value?.draw(this, viewport) }
-         +    }
-              Box(Modifier.fillMaxSize().background(Immersive.Page)) {
-         -        com.music.spotui.ui.screens.VnHomeBackdrop()
-         +        com.music.spotui.ui.screens.VnHomeBackdrop(if (showCanvasInGlass) canvasGlassFrame else null)
-                  LazyColumn(
-         @@ -163,3 +181,5 @@ fun ImmersiveHomeScreen(navController: NavController) {
-                      contentPadding = PaddingValues(top = immersiveHeaderContentPadding(), bottom = Immersive.BottomChrome),
-         -            modifier = Modifier.fillMaxSize().immersiveHazeSource().immersiveChromeScroll(),
-         +            modifier = Modifier.fillMaxSize()
-         +                .immersiveHazeSource(glassBackground = drawGlassBackground.takeIf { showCanvasInGlass })
-         +                .immersiveChromeScroll(),
-                  ) {
-         diff --git a/app/src/main/java/com/music/spotui/ui/immersive/shell/ImmersiveHaze.kt b/app/src/main/java/com/music/spotui/ui/immersive/shell/ImmersiveHaze.kt
-         index e516aa6..74e5641 100644
-         --- a/app/src/main/java/com/music/spotui/ui/immersive/shell/ImmersiveHaze.kt
-         +++ b/app/src/main/java/com/music/spotui/ui/immersive/shell/ImmersiveHaze.kt
-         @@ -71,2 +71,3 @@ fun Modifier.immersiveHazeSource(
-              frost: LayerBackdrop? = LocalImmersiveFrostPage.current,
-         +    glassBackground: (androidx.compose.ui.graphics.drawscope.DrawScope.(androidx.compose.ui.unit.IntSize) -> Unit)? = null,
-          ): Modifier {
-         @@ -74,3 +75,3 @@ fun Modifier.immersiveHazeSource(
-              val hazed = if (state == null) this else this.hazeSource(state)
-         -    return if (backdrop == null) hazed else hazed.layerBackdrop(backdrop)
-         +    return if (backdrop == null) hazed else hazed.layerBackdrop(backdrop, glassBackground)
-          }
-         diff --git a/app/src/main/java/com/music/spotui/ui/immersive/shell/backdrop/backdrops/LayerBackdrop.kt b/app/src/main/java/com/music/spotui/ui/immersive/shell/backdrop/backdrops/LayerBackdrop.kt
-         index 39fb67b..026edc4 100644
-         --- a/app/src/main/java/com/music/spotui/ui/immersive/shell/backdrop/backdrops/LayerBackdrop.kt
-         +++ b/app/src/main/java/com/music/spotui/ui/immersive/shell/backdrop/backdrops/LayerBackdrop.kt
-         @@ -74,2 +74,3 @@ class LayerBackdrop internal constructor(
-                  var alpha: () -> Float = { 1f }
-         +        var glassBackground: (DrawScope.(androidx.compose.ui.unit.IntSize) -> Unit)? = null
-                  val transitionPaint = com.music.spotui.ui.immersive.shell.backdrop.BackdropPaint()
-         @@ -156,3 +157,6 @@ class LayerBackdrop internal constructor(
-                      withTransform({ translate(-o.x, -o.y) }) {
-         -                if (a >= 1f) drawLayer(layer)
-         +                if (a >= 1f) {
-         +                    s.glassBackground?.invoke(this, layer.size)
-         +                    drawLayer(layer)
-         +                }
-                          else drawContext.canvas.let { canvas ->
-         @@ -161,2 +165,3 @@ class LayerBackdrop internal constructor(
-                                  s.transitionPaint.at(a))
-         +                    s.glassBackground?.invoke(this, layer.size)
-                              drawLayer(layer)
-         diff --git a/app/src/main/java/com/music/spotui/ui/immersive/shell/backdrop/backdrops/LayerBackdropModifier.kt b/app/src/main/java/com/music/spotui/ui/immersive/shell/backdrop/backdrops/LayerBackdropModifier.kt
-         index c343b24..5146fbf 100644
-         --- a/app/src/main/java/com/music/spotui/ui/immersive/shell/backdrop/backdrops/LayerBackdropModifier.kt
-         +++ b/app/src/main/java/com/music/spotui/ui/immersive/shell/backdrop/backdrops/LayerBackdropModifier.kt
-         @@ -17,2 +17,4 @@ import androidx.compose.ui.Modifier
-          import androidx.compose.ui.graphics.drawscope.ContentDrawScope
-         +import androidx.compose.ui.graphics.drawscope.DrawScope
-         +import androidx.compose.ui.unit.IntSize
-          import androidx.compose.ui.graphics.layer.drawLayer
-         @@ -29,7 +31,10 @@ import kotlinx.coroutines.launch
-          
-         -fun Modifier.layerBackdrop(backdrop: LayerBackdrop): Modifier =
-         -    this then LayerBackdropElement(backdrop)
-         +fun Modifier.layerBackdrop(
-         +    backdrop: LayerBackdrop,
-         +    glassBackground: (DrawScope.(IntSize) -> Unit)? = null,
-         +): Modifier = this then LayerBackdropElement(backdrop, glassBackground)
-          
-         -private class LayerBackdropElement(
-         -    val backdrop: LayerBackdrop
-         +private data class LayerBackdropElement(
-         +    val backdrop: LayerBackdrop,
-         +    val glassBackground: (DrawScope.(IntSize) -> Unit)?,
-          ) : ModifierNodeElement<LayerBackdropNode>() {
-         @@ -37,3 +42,3 @@ private class LayerBackdropElement(
-              override fun create(): LayerBackdropNode {
-         -        return LayerBackdropNode(backdrop)
-         +        return LayerBackdropNode(backdrop, glassBackground)
-              }
-         @@ -45,2 +50,4 @@ private class LayerBackdropElement(
-                  }
-         +        node.source.glassBackground = glassBackground
-         +        backdrop.signalChange()
-                  node.invalidateDraw()
-         @@ -53,14 +60,2 @@ private class LayerBackdropElement(
-          
-         -    override fun equals(other: Any?): Boolean {
-         -        if (this === other) return true
-         -        if (other !is LayerBackdropElement) return false
-         -
-         -        if (backdrop != other.backdrop) return false
-         -
-         -        return true
-         -    }
-         -
-         -    override fun hashCode(): Int {
-         -        return backdrop.hashCode()
-         -    }
-          }
-         @@ -68,3 +63,4 @@ private class LayerBackdropElement(
-          private class LayerBackdropNode(
-         -    var backdrop: LayerBackdrop
-         +    var backdrop: LayerBackdrop,
-         +    glassBackground: (DrawScope.(IntSize) -> Unit)?,
-          ) : DrawModifierNode, GlobalPositionAwareModifierNode, androidx.compose.ui.node.CompositionLocalConsumerModifierNode,
-         @@ -120,3 +116,3 @@ private class LayerBackdropNode(
-          
-         -    private val source = LayerBackdrop.Source()
-         +    val source = LayerBackdrop.Source().also { it.glassBackground = glassBackground }
-              private var registeredIn: LayerBackdrop? = null
-         diff --git a/app/src/main/java/com/music/spotui/ui/screens/PlayerScreen.kt b/app/src/main/java/com/music/spotui/ui/screens/PlayerScreen.kt
-         index 6e33817..be18ef7 100644
-         --- a/app/src/main/java/com/music/spotui/ui/screens/PlayerScreen.kt
-         +++ b/app/src/main/java/com/music/spotui/ui/screens/PlayerScreen.kt
-         @@ -1737,3 +1737,9 @@ fun AddButton(song: () -> SongsModel, liked: Boolean, size: androidx.compose.ui.
-          @Composable
-         -internal fun CanvasVideo(url: String, playing: Boolean, onFirstFrame: () -> Unit, modifier: Modifier = Modifier) {
-         +internal fun CanvasVideo(
-         +    url: String,
-         +    playing: Boolean,
-         +    onFirstFrame: () -> Unit,
-         +    modifier: Modifier = Modifier,
-         +    onTextureView: ((android.view.TextureView?) -> Unit)? = null,
-         +) {
-              val context = LocalContext.current
-         @@ -1763,3 +1769,6 @@ internal fun CanvasVideo(url: String, playing: Boolean, onFirstFrame: () -> Unit
-                  // factory runs once; a new track's clip gets a new player, so rebind it here.
-         -        update = { it.player = exo },
-         +        update = {
-         +            it.player = exo
-         +            onTextureView?.invoke(it.videoSurfaceView as? android.view.TextureView)
-         +        },
-                  factory = { ctx ->
-         diff --git a/app/src/main/java/com/music/spotui/ui/screens/VnFrameRateManager.kt b/app/src/main/java/com/music/spotui/ui/screens/VnFrameRateManager.kt
-         index 6ed0a2b..b1fb919 100644
-         --- a/app/src/main/java/com/music/spotui/ui/screens/VnFrameRateManager.kt
-         +++ b/app/src/main/java/com/music/spotui/ui/screens/VnFrameRateManager.kt
-         @@ -91,2 +91,3 @@ object VnFpsPref {
-              private const val KEY_HOME_BACKGROUND_ARTWORK = "home_background_motion"
-         +    private const val KEY_HOME_CANVAS_GLASS = "home_canvas_glass"
-              private const val KEY_LOCAL_FILE_SORT = "local_file_sort"
-         @@ -172,2 +173,4 @@ object VnFpsPref {
-                  private set
-         +    var homeCanvasGlass by mutableStateOf(false)
-         +        private set
-              var localFileSort by mutableStateOf(true)
-         @@ -390,2 +393,3 @@ object VnFpsPref {
-                  homeBackgroundArtwork = sp.getBoolean(KEY_HOME_BACKGROUND_ARTWORK, false)
-         +        homeCanvasGlass = sp.getBoolean(KEY_HOME_CANVAS_GLASS, false)
-                  localFileSort = sp.getBoolean(KEY_LOCAL_FILE_SORT, true)
-         @@ -511,2 +515,7 @@ object VnFpsPref {
-          
-         +    fun updateHomeCanvasGlass(c: Context, value: Boolean) {
-         +        homeCanvasGlass = value
-         +        prefs(c).edit().putBoolean(KEY_HOME_CANVAS_GLASS, value).apply()
-         +    }
-         +
-              fun updateHomeBackgroundArtwork(c: Context, value: Boolean) {
-         @@ -761,2 +770,3 @@ object VnFpsPref {
-                  KEY_HOME_BACKGROUND_ARTWORK,
-         +        KEY_HOME_CANVAS_GLASS,
-                  KEY_QUEUE_HOLD_REORDER,
-         @@ -2611,2 +2621,9 @@ fun VnAppearanceSettingsCard(modifier: Modifier = Modifier) {
-                      )
-         +            VnCardDivider()
-         +            VnNativeSwitchRow(
-         +                title = "Canvas πίσω από το Liquid Glass",
-         +                subtitle = "Δείχνει το Canvas της Αρχικής μέσα από το γυαλί, όταν και οι δύο λειτουργίες είναι ενεργές.",
-         +                checked = VnFpsPref.homeCanvasGlass,
-         +                onCheckedChange = { VnFpsPref.updateHomeCanvasGlass(c, it) },
-         +            )
-                      if (VnFpsPref.homeBackgroundArtwork) {
-         diff --git a/app/src/main/java/com/music/spotui/ui/screens/VnHomeBackdrop.kt b/app/src/main/java/com/music/spotui/ui/screens/VnHomeBackdrop.kt
-         index 1c45398..4e63e4e 100644
-         --- a/app/src/main/java/com/music/spotui/ui/screens/VnHomeBackdrop.kt
-         +++ b/app/src/main/java/com/music/spotui/ui/screens/VnHomeBackdrop.kt
-         @@ -11,2 +11,3 @@ import androidx.compose.runtime.Composable
-          import androidx.compose.runtime.DisposableEffect
-         +import androidx.compose.runtime.MutableState
-          import androidx.compose.runtime.mutableFloatStateOf
-         @@ -26,2 +27,9 @@ import androidx.compose.ui.geometry.Offset
-          import androidx.compose.ui.graphics.Brush
-         +import androidx.compose.ui.graphics.ImageBitmap
-         +import androidx.compose.ui.graphics.asImageBitmap
-         +import androidx.compose.ui.graphics.drawscope.DrawScope
-         +import androidx.compose.ui.unit.IntOffset
-         +import androidx.compose.ui.unit.IntSize
-         +import kotlin.math.roundToInt
-         +import kotlinx.coroutines.delay
-          import androidx.compose.ui.graphics.Color
-         @@ -31,2 +39,3 @@ import androidx.compose.ui.platform.LocalContext
-          import androidx.lifecycle.Lifecycle
-         +import androidx.lifecycle.repeatOnLifecycle
-          import androidx.lifecycle.compose.LocalLifecycleOwner
-         @@ -51,3 +60,3 @@ import com.music.spotui.ui.viewmodel.confirmedTrackIdFromUri
-          @Composable
-         -internal fun VnHomeBackdrop() {
-         +internal fun VnHomeBackdrop(glassFrame: MutableState<HomeCanvasGlassFrame?>? = null) {
-              val context = LocalContext.current
-         @@ -70,2 +79,6 @@ internal fun VnHomeBackdrop() {
-              val alpha by animateFloatAsState(target, tween(if (reduceMotion) 0 else 420), label = "homeBackdropOpacity")
-         +    val canvasForGlass = canvas.takeIf { glassFrame != null }
-         +    DisposableEffect(glassFrame, canvasForGlass) {
-         +        onDispose { glassFrame?.value = null }
-         +    }
-              if (target == 0f && alpha == 0f) return
-         @@ -104,2 +117,3 @@ internal fun VnHomeBackdrop() {
-                      )
-         +            var texture by remember(canvas) { mutableStateOf<android.view.TextureView?>(null) }
-                      CanvasVideo(
-         @@ -109,3 +123,27 @@ internal fun VnHomeBackdrop() {
-                          modifier = Modifier.fillMaxSize().graphicsLayer { this.alpha = fade },
-         +                onTextureView = if (glassFrame != null) { view -> texture = view } else null,
-                      )
-         +            if (glassFrame != null && ready) {
-         +                val lifecycle = LocalLifecycleOwner.current.lifecycle
-         +                val view = texture
-         +                LaunchedEffect(view, lifecycle, playing, opacity) {
-         +                    if (view == null) return@LaunchedEffect
-         +                    lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
-         +                        do {
-         +                            val width = view.width
-         +                            val height = view.height
-         +                            // Read from the existing TextureView at low resolution for the blurred glass.
-         +                            if (view.isAvailable && width > 0 && height > 0) {
-         +                                val scale = 192f / maxOf(width, height)
-         +                                val frame = runCatching {
-         +                                    view.getBitmap((width * scale).roundToInt().coerceAtLeast(1),
-         +                                        (height * scale).roundToInt().coerceAtLeast(1))
-         +                                }.getOrNull()
-         +                                if (frame != null) glassFrame.value = HomeCanvasGlassFrame(frame.asImageBitmap(), opacity)
-         +                            }
-         +                            if (playing) delay(125)
-         +                        } while (playing)
-         +                    }
-         +                }
-         +            }
-                  }
-         @@ -119,2 +157,26 @@ internal fun VnHomeBackdrop() {
-          
-         +internal data class HomeCanvasGlassFrame(val image: ImageBitmap, val opacity: Float) {
-         +    fun draw(scope: DrawScope, viewport: IntSize) = with(scope) {
-         +        if (viewport.width <= 0 || viewport.height <= 0) return@with
-         +        val scale = maxOf(viewport.width.toFloat() / image.width, viewport.height.toFloat() / image.height)
-         +        val cropWidth = (viewport.width / scale).roundToInt().coerceIn(1, image.width)
-         +        val cropHeight = (viewport.height / scale).roundToInt().coerceIn(1, image.height)
-         +        drawImage(
-         +            image,
-         +            srcOffset = IntOffset((image.width - cropWidth) / 2, (image.height - cropHeight) / 2),
-         +            srcSize = IntSize(cropWidth, cropHeight),
-         +            dstSize = viewport,
-         +            alpha = opacity,
-         +        )
-         +        drawRect(
-         +            brush = Brush.verticalGradient(
-         +                listOf(Color.Black.copy(alpha = 0.28f), Color.Black.copy(alpha = 0.66f)),
-         +                endY = viewport.height.toFloat(),
-         +            ),
-         +            size = androidx.compose.ui.geometry.Size(viewport.width.toFloat(), viewport.height.toFloat()),
-         +            alpha = opacity,
-         +        )
-         +    }
-         +}
-         +
-          @Composable
-         VNERA_PATCH
+         base64 --decode <<'VNERA_PATCH_XZ' | xz --decompress | bash -e -o pipefail
+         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
+         VNERA_PATCH_XZ
 
       - name: Recover an unconfirmed Spotify mirror while local playback continues
         run: |1
@@ -5719,6 +5474,29 @@ jobs:
          dOqUXlYvyXgEfSQgSxcHkdRRu+xRkEtfhpTNp5deb/voJbqAwmJmj2G9pxFma1y4zeFJjdXIqvGzwSwBYMxHugI915TcNVFj0z3B2BrNVNJKUagk6OVSMe3o
          NmBFkMZ7qDY1Tb3Jei1cjpAMD8ZcV97z2IkEmVC1wi7Ci8KL/9y6hivIYpJmO3c/RyMXTqpplrqSsUuV/1So3lKOR43a6Dw+oBj+ES7ABzrj9/kgOqiSD14N
          am2ij4hiUbhS1rlYVWv/lJ5tjnEAABLPjDZBU4zlAAGUR7+8AgDrPxIUscRn+wIAAAAABFla
+         VNERA_PATCH_XZ
+
+      - name: Show the lyrics shortcut next to the immersive queue button
+        run: |1
+         base64 --decode <<'VNERA_PATCH_XZ' | xz --decompress | bash -e -o pipefail
+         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
          VNERA_PATCH_XZ
 
       - name: Build Debug APK
