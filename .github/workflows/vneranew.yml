@@ -4748,6 +4748,30 @@ jobs:
          AAAABFla
          VNERA_PATCH_XZ
 
+      - name: Explain Spotify mirror cache in storage settings
+        run: |1
+         base64 --decode <<'VNERA_PATCH_XZ' | xz --decompress | bash -e -o pipefail
+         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
+         VNERA_PATCH_XZ
+
       - name: Build Debug APK
         run: |
           chmod +x gradlew
