@@ -3465,6 +3465,35 @@ jobs:
          uku8RdWP+5Ij/i7u/ganDThnLEpb4AAA9tmkGVtHsagAAZMtvrYBAM/Rk0SxxGf7AgAAAAAEWVo=
          VNERA_PATCH_XZ
 
+      - name: Recover stalled extension streams and keep the mirror aligned
+        run: |1
+         base64 --decode <<'VNERA_PATCH_XZ' | xz --decompress | bash -e -o pipefail
+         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
+         VNERA_PATCH_XZ
+
       - name: Build Debug APK
         run: |
           chmod +x gradlew
