@@ -3494,6 +3494,67 @@ jobs:
          PrO0i2hZObPJKCSNXAN/ikcTqGhrAPZofHYhAwBuAAGoELozAADrJRgCscRn+wIAAAAABFla
          VNERA_PATCH_XZ
 
+      - name: Streamline video fullscreen and add glass playback controls
+        run: |1
+         base64 --decode <<'VNERA_PATCH_XZ' | xz --decompress | bash -e -o pipefail
+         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
+         VNERA_PATCH_XZ
+
       - name: Build Debug APK
         run: |
           chmod +x gradlew
