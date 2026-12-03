@@ -3555,6 +3555,37 @@ jobs:
          8khBXqFKVrPr7gbnthxQ2jJtuM8NYCdPWyJYxGl34AAAAMhxeDRtemJzAAHzJru4AQC8MvcGscRn+wIAAAAABFla
          VNERA_PATCH_XZ
 
+      - name: Show the playing Spotify mirror segment source in stats
+        run: |1
+         base64 --decode <<'VNERA_PATCH_XZ' | xz --decompress | bash -e -o pipefail
+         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
+         VNERA_PATCH_XZ
+
       - name: Build Debug APK
         run: |
           chmod +x gradlew
