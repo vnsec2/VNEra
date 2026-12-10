@@ -661,6 +661,44 @@ jobs:
           2AtIOrqftMTmD83G1+eBIEo4oA6HHdwAAABG9eQc9QkHugAB8gfxFAAAscraDLHEZ/sCAAAAAARZWg==
           VN_PROVIDER_OUTCOME_XZ
 
+      - name: Remind when the temporary audio source order is still active
+        shell: bash
+        run: |
+          base64 -d <<'VN_SOURCE_ORDER_XZ' | xz -d | git apply
+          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
+          VN_SOURCE_ORDER_XZ
+
       - name: Build Debug APK
         run: |
           chmod +x gradlew
