@@ -699,6 +699,135 @@ jobs:
           WenEog7e2IGRFZNKjsOg1Ktiih4pSZyaQK9BBBZWi6E6FqLchp0ThT7pI+DtQdU1TbliAAAAuY0lOIJP8zkAAZYWh0oAADXFSeqxxGf7AgAAAAAEWVo=
           VN_SOURCE_ORDER_XZ
 
+      - name: Measure player credits at their displayed size
+        shell: bash
+        run: |
+          base64 -d <<'VN_LYRICS_CREDIT_WIDTH_XZ' | xz -d | git apply
+          /Td6WFoAAATm1rRGAgAhARYAAAB0L+Wj4A1pA/ZdADIaSQnC/BF9UN4KT0fVpPMxkas6cnE44NlHYYbJAYaE3j2Cgp32ogZwUcUsOpu6s7m6aIrnelmw+jfh
+          bSlmCXd6APuQMLeQqKKkn7nRDkiivSa5ssdVKMLWmU24+oQCs+UfH0Voh7ge43XD8hy3bdpoPeX7dZ635KW+KdLj/RRNgNaujb1JfsY5qCsC0swt4pJyt5qy
+          CkMbN6kIj3ePiNL8VyXuzqdK9I2k5eYXsuPPLTomHASCFH9SDHZRPTz5DijeHJusooOmpxFedHUXdYyKtOUxr86Hs2frH7YVNpXrpgUJJxFLA+8JWrPJ2bzt
+          njGWrJvVE8u1oCw+mh/VUh5Ofi2o3GZqmzknV23QyLtHV39MJTLLN+17pDtfD9WLJg8pytJwd6bfdMWMtGNX66qNZOUycPrnqFH8fuapZX8CEUu28qsVRLKs
+          xkfEwLNFsm+/f+QW78cazTb6BhdcyDGLXBZndf+XG8qgiVHMEvvqON2e7nj8wFR+SQu/ljiQ5xQfj7TWBjCkdftIsehAMgpWTQuihEvv9jHzwJxcD7XGWR0r
+          OI86X1noITKftJo4mRvMLf6C3UKNVFVsJRuGdgjN6WeYRmwt8TAl78UdPanKJs6dKalmi9T0m89mg95cMyUsOfI6n5/sp4vpID2zTq/MqhKyRJM1gwlBC1Pr
+          GnQMH739ZQrrXprG4W4Ja7T1db3iUUZNF2m4kBXEAkB0Ahh5ZKAgMPj1hRNTn4OgidnF00OQMrE1nbdW0fqqWt5AeTpufzAUJ9D4g7D1n41M5xizWN6JJgFV
+          gLzVjbwiNzEAIPQrwqyxhSw3NvEurOJHumn3RUJUrXYtT0OqqBZNYiXEUKU4n/21hfl3JCvzskol2IFJm6uHlJeW49K2W5+i4DUFtnCyFeYxl2RFQ6yavNET
+          /cWN49/DPou0e2UwUcsUQlebUwEk5EWDb3l0Hn/IFTqQeeKDjqWiKUo2yBgQv4x82bmAUyDM6Y3qo4xvVatTs/J/SVcali8Haqsj1N960pvSQFHv6jo8k5XZ
+          dqHYnYNmiuf9lA5fAF+AYAmF7bMt2qUZqDopxD3JkSd2a3+vDTHgtg8W4biMre1v3aUsKooD64boRLWK6Bhqet7Wu58cq1IQ0VophFAnzrlnGg4AgJsr+9uJ
+          QnbvEQR3SY9iRcb/Jg3UQmdxvHVkOJYwtfPhyNZBuYYlu+FMk4DrWxMQN7cPTABOBdZM6o3G8ZhxHv5737E7Zee6aMx1JczgGs4p7KZtZrCS3b/yJaZtTPVx
+          SuAlvu3XpE61zxkZvBwBtQP6wERZe0KnHwejsMhzUIfT0Lug1gysgHXZEhaooVbMbwk83+QiVgAAACTaO6L+Q43OAAGSCOoaAACur/gLscRn+wIAAAAABFla
+          VN_LYRICS_CREDIT_WIDTH_XZ
+
+      - name: Refresh the Android media notification when playback starts
+        shell: bash
+        run: |
+          git apply <<'VN_MEDIA_NOTIFICATION'
+          --- a/host-android/src/main/kotlin/app/myspoti/host/android/PlaybackService.kt
+          +++ b/host-android/src/main/kotlin/app/myspoti/host/android/PlaybackService.kt
+          @@ -565,13 +565,15 @@
+                   }
+               }
+
+          -    private fun show(info: NowPlayingInfo) {
+          +    private fun show(info: NowPlayingInfo, finishedBuffering: Boolean = false) {
+                   // A cover recycled behind our back since [apply] (the reported crash: "Can't copy a
+                   // recycled bitmap" building the notification) is dropped and fetched again.
+                   if (cover?.isRecycled == true) { cover = null; lastCoverUrl = null; loadCover(info.coverUrl?.let(Covers::large)) }
+                   // Posted again only when what it shows changed (or its cover came): every post rebuilt the
+                   // system's media player (shade, lock screen, Now Bar) and copied the artwork once more.
+          -        val renotify = notified?.sameNotification(info) != true || notifiedCover !== cover || !foreground
+          +        // Some system media surfaces refresh from the notification as well as the session.
+          +        val renotify = finishedBuffering || notified?.sameNotification(info) != true ||
+          +            notifiedCover !== cover || !foreground
+                   val notification = if (renotify) build(info) else null
+                   if (notification != null) { notified = info; notifiedCover = cover }
+                   if (info.makesSound) {
+          @@ -922,7 +924,8 @@
+                       }
+                       published = info; publishedAt = now
+                       svc.apply(info)
+          -            svc.show(info)
+          +            val finishedBuffering = shown?.buffering == true && info.playing && !info.buffering
+          +            svc.show(info, finishedBuffering = finishedBuffering)
+                       // Sound with no foreground service (bound by the car only, promotion refused): start it.
+                       if (info.makesSound && !svc.foreground) svc.ensureStarted()
+                   }
+          VN_MEDIA_NOTIFICATION
+
+      - name: Cache playlists in the Spotify mirror on demand
+        shell: bash
+        run: |
+          base64 -d <<'VN_PLAYLIST_MIRROR_XZ' | xz -d | git apply
+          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
+          AAHbL9K4AQAfbzamscRn+wIAAAAABFla
+          VN_PLAYLIST_MIRROR_XZ
+
       - name: Build Debug APK
         run: |
           chmod +x gradlew
