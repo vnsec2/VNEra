@@ -1505,6 +1505,148 @@ jobs:
                    endFade()
           VN_QUEUE_LOOKAHEAD
 
+      - name: Allow one additional playback attempt on slow connections
+        shell: bash
+        run: |
+          python3 - <<'VN_SLOW'
+          from pathlib import Path
+          import re
+          p = Path("app/src/main/java/com/music/spotui/extensions/Extensions.kt")
+          o = Path("extensions/src/main/kotlin/app/myspoti/extensions/Outcome.kt")
+          s = p.read_text()
+          a = o.read_text()
+          key = 'val queryJson = AudioQuery.toJson(withIsrc, ahead)'
+          assert s.count(key)==1
+          pos = s.index(key)
+          m = list(re.finditer(r'(?m)^    (?:(?:public|internal|private) )?(?:suspend )?fun audio\s*\(',s[:pos]))[-1]
+          end = s.index('{',m.end(),pos)
+          sig = s[m.start():end]
+          assert 'ahead' in sig and 'timeoutMs' in sig and '?' in sig and '=' not in sig[sig.rindex(')')+1:]
+          args = re.findall(r'(?:\(|,)\s*(\w+)\s*:',sig)
+          assert 'timeoutMs' in args and 'ahead' in args
+          call = ', '.join(x+' = '+x for x in args)
+          package = re.search(r'(?m)^package ([\w.]+)',a)[1]
+          bridge = 'VnSlowPlayback'
+          suspend = 'suspend ' if 'suspend fun' in sig else ''
+          check = 'kotlinx.coroutines.currentCoroutineContext().ensureActive()' if suspend else 'if (Thread.currentThread().isInterrupted) return null'
+          wrapper = sig + """{
+                  if (ahead) return vnAudioOnce("", 0, CALL)
+                  val token = java.util.UUID.randomUUID().toString()
+                  val started = android.os.SystemClock.elapsedRealtime()
+                  BRIDGE.pending[token] = false
+                  try {
+                      val first = vnAudioOnce(token, 0, CALL)
+                      if (first != null || BRIDGE.pending[token] != true) return first
+                      CHECK
+                      val elapsed = android.os.SystemClock.elapsedRealtime() - started
+                      val room = minOf(10_500L, 24_000L - elapsed, timeoutMs.toLong() - 1500L)
+                      if (elapsed < 4000L || room < 3500L) return null
+                      return vnAudioOnce("", room.toInt(), CALL)
+                  } finally {
+                      BRIDGE.pending.remove(token)
+                  }
+              }
+
+              private """ + suspend + 'fun vnAudioOnce(vnToken: String, vnExtraMs: Int, ' + s[m.end():end]
+          wrapper = wrapper.replace('CALL',call).replace('BRIDGE',bridge).replace('CHECK',check)
+          s = s[:m.start()] + wrapper + s[end:]
+          s = re.sub(r'(?m)^package [\w.]+',lambda m: m[0]+'\n\nimport '+package+'.VnSlowPlayback',s,count=1)
+          if suspend and 'import kotlinx.coroutines.ensureActive' not in s:
+              s = re.sub(r'(?m)^package [\w.]+',r'\g<0>\n\nimport kotlinx.coroutines.ensureActive',s,count=1)
+          s = s.replace(key, """val vnRaw = AudioQuery.toJson(withIsrc, ahead)
+                  val queryJson = if (ahead) vnRaw else {
+                      val fields = kotlinx.serialization.json.Json.parseToJsonElement(vnRaw) as JsonObject
+                      val flag = if (vnExtraMs > 0) "vnExtraMs" to kotlinx.serialization.json.JsonPrimitive(vnExtraMs)
+                                 else "vnToken" to kotlinx.serialization.json.JsonPrimitive(vnToken)
+                      JsonObject(fields + flag).toString()
+                  }""")
+          needle = '"network" -> Network(detail,'
+          assert a.count(needle)==1
+          a = a.replace(needle,'"network" -> Network(VnSlowPlayback.read(detail),')
+          a += """
+
+          // A signal is valid only for the ongoing request. Never retain track metadata.
+          object VnSlowPlayback {
+              val pending = java.util.concurrent.ConcurrentHashMap<String, Boolean>()
+              fun read(value: String?): String? {
+                  if (value == null || !value.startsWith("vnslow/")) return value
+                  val token = value.substringAfter("vnslow/").substringBefore('/')
+                  if (pending.replace(token, true) == null) return value
+                  return value.substringAfterLast('/')
+              }
+          }
+          """
+          p.write_text(s)
+          o.write_text(a)
+          VN_SLOW
+
+      - name: Add private Spotify session and Jam switch
+        shell: bash
+        run: |
+          set -eo pipefail
+          base64 -d <<'VN_PRIVATE_XZ' | xz -d | git apply
+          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
+          VN_PRIVATE_XZ
+
       - name: Build Debug APK
         run: |
           chmod +x gradlew
