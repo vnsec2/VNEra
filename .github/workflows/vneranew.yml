@@ -1000,7 +1000,25 @@ jobs:
           chmod +x gradlew
           EXTRA_FLAGS=""
           [ "$HAS_SDK_37" != "true" ] && EXTRA_FLAGS="-Pandroid.suppressUnsupportedCompileSdk=37"
-          ./gradlew :app:assembleDebug $EXTRA_FLAGS -PappVersionName="$APP_VERSION" -PappVersionCode="$BUILD_VERSION_CODE" -Pabis=arm64-v8a -PupdateRepo=vnsec2/VNEra --no-daemon
+          ram=$(awk '/^MemTotal:/ {print int($2/1024)}' /proc/meminfo)
+          if [[ -r /sys/fs/cgroup/memory.max ]]; then
+            limit=$(cat /sys/fs/cgroup/memory.max)
+            if [[ "$limit" =~ ^[0-9]+$ ]] && (( limit/1048576 < ram )); then
+              ram=$((limit/1048576))
+            fi
+          fi
+          flags=(--max-workers=1 --no-parallel)
+          if (( ram >= 11264 )); then
+            flags+=("-Pkotlin.daemon.jvmargs=-Xmx6144m -Dfile.encoding=UTF-8")
+            echo "Runner ${ram} MiB, Kotlin daemon heap 6144 MiB"
+          else
+            # Share a single JVM on smaller runners, leaving room for native memory and the OS.
+            heap=$((ram * 2 / 3))
+            flags+=(-Pkotlin.compiler.execution.strategy=in-process
+                    "-Dorg.gradle.jvmargs=-Xmx${heap}m -XX:MaxMetaspaceSize=768m -Dfile.encoding=UTF-8")
+            echo "Runner ${ram} MiB, shared Gradle/Kotlin heap ${heap} MiB"
+          fi
+          ./gradlew :app:assembleDebug $EXTRA_FLAGS "${flags[@]}" -PappVersionName="$APP_VERSION" -PappVersionCode="$BUILD_VERSION_CODE" -Pabis=arm64-v8a -PupdateRepo=vnsec2/VNEra --no-daemon
       - name: Verify Compiled APK Package Name & Label
         run: |
           set -euo pipefail
