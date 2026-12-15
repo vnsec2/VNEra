@@ -734,6 +734,385 @@ jobs:
            @Composable
           VN_APPLE_CREDITS
 
+      - name: Follow Spotify shuffle with a local fallback
+        shell: bash
+        run: |
+          git apply --whitespace=nowarn - <<'VN_SHUFFLE_PATCH'
+          --- a/app/src/main/java/com/music/spotui/data/preferences/SettingsPref.kt
+          +++ b/app/src/main/java/com/music/spotui/data/preferences/SettingsPref.kt
+          @@ -131,13 +131,27 @@
+            */
+           object AppShufflePref {
+               private const val KEY = "myspoti_shuffle"
+          -    var on by androidx.compose.runtime.mutableStateOf(prefs(com.music.spotui.di.Graph.app).getBoolean(KEY, true))
+          -        private set
+          -
+          -    fun set(c: Context, value: Boolean) {
+          -        on = value
+          +    private const val VN = "vn_spotify_shuffle"
+          +    var vnera by androidx.compose.runtime.mutableStateOf(prefs(com.music.spotui.di.Graph.app).getBoolean(VN, false))
+          +        private set
+          +    private var saved by androidx.compose.runtime.mutableStateOf(prefs(com.music.spotui.di.Graph.app).getBoolean(KEY, true))
+          +    val on: Boolean get() = vnera || saved
+          +
+          +    fun set(c: Context, value: Boolean) {
+          +        if (vnera) return
+          +        saved = value
+                   prefs(c).edit().putBoolean(KEY, value).apply()
+                   if (!value) com.music.spotui.di.AppShuffle.forget()
+          +    }
+          +
+          +    fun setVnera(c: Context, value: Boolean) {
+          +        if (vnera == value) return
+          +        vnera = value
+          +        prefs(c).edit().putBoolean(VN, value).apply()
+          +        if (com.music.spotui.di.LocalPlayer.active.value) {
+          +            com.music.spotui.di.AppShuffle.dropOrder()
+          +            com.music.spotui.di.LocalPlayer.refreshSpotifyOrder()
+          +        } else if (value || !saved) com.music.spotui.di.AppShuffle.forget()
+               }
+           }
+ 
+          --- a/app/src/main/java/com/music/spotui/ui/screens/SettingsScreen.kt
+          +++ b/app/src/main/java/com/music/spotui/ui/screens/SettingsScreen.kt
+          @@ -190,9 +190,16 @@
+                       )
+                       OptionRow(
+                           label = stringResource(R.string.myspoti_shuffle_title),
+          -                detail = stringResource(R.string.myspoti_shuffle_detail),
+          +                detail = stringResource(if (com.music.spotui.data.preferences.AppShufflePref.vnera) R.string.vn_shuffle_locked else R.string.myspoti_shuffle_detail),
+                           checked = com.music.spotui.data.preferences.AppShufflePref.on,
+          +                enabled = !com.music.spotui.data.preferences.AppShufflePref.vnera,
+                           onChecked = { com.music.spotui.data.preferences.AppShufflePref.set(ctx, it) },
+          +            )
+          +            OptionRow(
+          +                label = stringResource(R.string.vn_shuffle_title),
+          +                detail = stringResource(R.string.vn_shuffle_detail),
+          +                checked = com.music.spotui.data.preferences.AppShufflePref.vnera,
+          +                onChecked = { com.music.spotui.data.preferences.AppShufflePref.setVnera(ctx, it) },
+                       )
+                       TransitionsLink(onOpen = { sub = SUB_TRANSITIONS })
+                       // The local player's equalizer, speed and silence skipping (never Spotify's own songs).
+          --- a/app/src/main/java/com/music/spotui/ui/immersive/pages/ImmersiveSettingsScreen.kt
+          +++ b/app/src/main/java/com/music/spotui/ui/immersive/pages/ImmersiveSettingsScreen.kt
+          @@ -412,8 +412,17 @@
+                           ImmersiveSwitchRow(
+                               stringResource(R.string.myspoti_shuffle_title),
+                               checked = com.music.spotui.data.preferences.AppShufflePref.on,
+          +                    enabled = !com.music.spotui.data.preferences.AppShufflePref.vnera,
+                               onChecked = { com.music.spotui.data.preferences.AppShufflePref.set(ctx, it) },
+          -                    detail = stringResource(R.string.myspoti_shuffle_detail),
+          +                    detail = stringResource(if (com.music.spotui.data.preferences.AppShufflePref.vnera) R.string.vn_shuffle_locked else R.string.myspoti_shuffle_detail),
+          +                )
+          +            }
+          +            row {
+          +                ImmersiveSwitchRow(
+          +                    stringResource(R.string.vn_shuffle_title),
+          +                    checked = com.music.spotui.data.preferences.AppShufflePref.vnera,
+          +                    onChecked = { com.music.spotui.data.preferences.AppShufflePref.setVnera(ctx, it) },
+          +                    detail = stringResource(R.string.vn_shuffle_detail),
+                           )
+                       }
+                       row {
+          --- a/app/src/main/java/com/music/spotui/ui/screens/SettingsSearch.kt
+          +++ b/app/src/main/java/com/music/spotui/ui/screens/SettingsSearch.kt
+          @@ -236,6 +236,7 @@
+                   SettingsEntry(R.string.settings_autoplay_title, R.string.settings_autoplay_detail, "Playback"),
+                   SettingsEntry(R.string.settings_release_notify, R.string.settings_release_notify_detail, "Library"),
+                   SettingsEntry(R.string.myspoti_shuffle_title, R.string.myspoti_shuffle_detail, "Playback"),
+          +        SettingsEntry(R.string.vn_shuffle_title, R.string.vn_shuffle_detail, "Playback"),
+                   SettingsEntry(R.string.equalizer_title, R.string.equalizer_settings_detail, "Playback"),
+                   SettingsEntry(R.string.settings_keep_playing_title, R.string.settings_keep_playing_detail, "Playback"),
+                   SettingsEntry(R.string.settings_native_audio_title, R.string.settings_native_audio_detail, "Playback"),
+          @@ -328,6 +329,7 @@
+                   SettingsEntry(R.string.settings_autoplay_title, R.string.settings_autoplay_detail, "0"),
+                   SettingsEntry(R.string.settings_release_notify, R.string.settings_release_notify_detail, "7"),
+                   SettingsEntry(R.string.myspoti_shuffle_title, R.string.myspoti_shuffle_detail, "0"),
+          +        SettingsEntry(R.string.vn_shuffle_title, R.string.vn_shuffle_detail, "0"),
+                   SettingsEntry(R.string.settings_keep_playing_title, R.string.settings_keep_playing_detail, "0"),
+                   SettingsEntry(R.string.settings_native_audio_title, R.string.settings_native_audio_detail, "0"),
+                   SettingsEntry(R.string.music_during_calls_title, R.string.music_during_calls_detail, "0"),
+          --- /dev/null
+          +++ b/app/src/main/res/values/vn_spotify_shuffle.xml
+          @@ -0,0 +1,5 @@
+          +<resources>
+          +    <string name="vn_shuffle_title">VNEra shuffle</string>
+          +    <string name="vn_shuffle_detail">Uses Spotify shuffle. With a Spotify mirror, extensions and downloads follow matching upcoming tracks from the same playlist or album, including Liked Songs. Your queued tracks stay in place. If no order is available, local shuffle continues.</string>
+          +    <string name="vn_shuffle_locked">On as a fallback. Turn off VNEra shuffle to change this setting.</string>
+          +</resources>
+          --- /dev/null
+          +++ b/app/src/main/res/values-el/vn_spotify_shuffle.xml
+          @@ -0,0 +1,5 @@
+          +<resources>
+          +    <string name="vn_shuffle_title">Τυχαία σειρά VNEra</string>
+          +    <string name="vn_shuffle_detail">Χρησιμοποιεί την τυχαία σειρά του Spotify. Με καθρέπτη Spotify, οι επεκτάσεις και οι λήψεις ακολουθούν όσα επόμενα κομμάτια ταιριάζουν στην ίδια playlist, στο άλμπουμ ή στα αγαπημένα. Οι προσθήκες σου μένουν στη θέση τους. Αν δεν υπάρχει διαθέσιμη σειρά, συνεχίζει η τοπική τυχαία αναπαραγωγή.</string>
+          +    <string name="vn_shuffle_locked">Ενεργή ως εφεδρεία. Για να την αλλάξεις, απενεργοποίησε την τυχαία σειρά VNEra.</string>
+          +</resources>
+          --- /dev/null
+          +++ b/app/src/main/java/com/music/spotui/di/VnSpotifyOrder.kt
+          @@ -0,0 +1,35 @@
+          +package com.music.spotui.di
+          +
+          +internal object VnSpotifyOrder {
+          +    fun supported(uri: String) = uri.startsWith("spotify:playlist:") ||
+          +        uri.startsWith("spotify:album:") || uri == "spotify:collection:tracks" ||
+          +        (uri.startsWith("spotify:user:") && uri.endsWith(":collection"))
+          +
+          +    // Only reorder matching, movable rows. Keep missing downloads, manual additions and duplicates.
+          +    fun <T : Any> merge(rows: List<T>, at: Int, next: List<String>,
+          +                        fixed: (T) -> Boolean, id: (T) -> String): List<T> {
+          +        if (at !in rows.indices || next.isEmpty()) return rows
+          +        val slots = ArrayList<Int>()
+          +        val byId = HashMap<String, ArrayDeque<Int>>()
+          +        for (i in at + 1 until rows.size) {
+          +            val row = rows[i]
+          +            if (fixed(row)) continue
+          +            val key = id(row)
+          +            if (key.isBlank()) continue
+          +            slots.add(i)
+          +            byId.getOrPut(key) { ArrayDeque() }.addLast(i)
+          +        }
+          +        val taken = BooleanArray(rows.size)
+          +        val picks = ArrayList<Int>()
+          +        for (key in next) {
+          +            val i = byId[key]?.removeFirstOrNull() ?: continue
+          +            taken[i] = true
+          +            picks.add(i)
+          +        }
+          +        if (picks.isEmpty()) return rows
+          +        for (i in slots) if (!taken[i]) picks.add(i)
+          +        return rows.toMutableList().also { out ->
+          +            slots.forEachIndexed { k, i -> out[i] = rows[picks[k]] }
+          +        }
+          +    }
+          +}
+          --- a/app/src/main/java/com/music/spotui/di/LocalPlayer.kt
+          +++ b/app/src/main/java/com/music/spotui/di/LocalPlayer.kt
+          @@ -342,6 +342,9 @@
+                       if (reason == Player.MEDIA_ITEM_TRANSITION_REASON_AUTO && wentPastRepeat(p, p.previousMediaItemIndex)) return
+                       if (reason == Player.MEDIA_ITEM_TRANSITION_REASON_AUTO || reason == Player.MEDIA_ITEM_TRANSITION_REASON_REPEAT) startsAtZero(p)
+                       if (skipHidden(p, reason)) return
+          +            if (!arranging && shuffled && com.music.spotui.data.preferences.AppShufflePref.vnera) {
+          +                handler.post { if (exo === p && active.value && shuffled) refreshSpotifyOrder() }
+          +            }
+                       if (fadeInFile && exo === p) {
+                           mixedFileFadeIn = true
+                           p.volume = CrossfadeRamp.incomingGain(CrossfadeRamp.progress(p.currentPosition, MIXED_FILE_FADE_IN_MS))
+          @@ -704,6 +707,8 @@
+                   if (list.isEmpty()) return
+                   // Another song picked: repeat once was for the song left.
+                   val shown = SongPlayer.nowPlaying.value.uri.substringAfterLast(':')
+          +        cancelSpotifyOrder()
+          +        spotifyOrderEdited = false
+                   val picked = list.getOrNull(index.coerceIn(0, list.lastIndex))?.let(::spotifyId).orEmpty()
+                   if (SongPlayer.repeatMode.value == LocalRepeat.ONCE && (picked.isBlank() || picked != shown)) {
+                       log("repeat once: cancelled (another song picked), back to off")
+          @@ -766,11 +771,14 @@
+                   p.prepare()
+                   if (shuffle && !whole) setShuffle(true)
+                   if (!paused) p.play()
+          +        if (shuffled || spotifyOrderOwner != null) refreshSpotifyOrder()
+                   continueIfLast(p)
+               }
+ 
+               /** Back to Spotify: stop and forget the local queue. */
+               fun stop() {
+          +        cancelSpotifyOrder()
+          +        spotifyOrderOwner = null
+                   clipSuggestions.clear()
+                   queueChecks?.cancel()
+                   if (!active.value) return
+          @@ -2606,6 +2614,102 @@
+                * Shuffle reorders the songs after the current one (and off puts the list's order back),
+                * so the queue shown is the order that really plays and can be edited like any list.
+                */
+          +    private var spotifyOrderJob: kotlinx.coroutines.Job? = null
+          +    private var spotifyOrderEdited = false
+          +    private var spotifyOrderOwner: Pair<String, String>? = null
+          +
+          +    private fun cancelSpotifyOrder() {
+          +        spotifyOrderJob?.cancel()
+          +        spotifyOrderJob = null
+          +    }
+          +
+          +    private fun editedSpotifyOrder() {
+          +        spotifyOrderEdited = true
+          +        cancelSpotifyOrder()
+          +    }
+          +
+          +    internal fun refreshSpotifyOrder() {
+          +        cancelSpotifyOrder()
+          +        val pref = com.music.spotui.data.preferences.AppShufflePref
+          +        val ctx = listUri
+          +        val player = exo ?: return
+          +        val at = player.currentMediaItemIndex
+          +        val row = tracks.getOrNull(at) ?: return
+          +        val id = spotifyId(row)
+          +        if (!active.value || id.isBlank() || !VnSpotifyOrder.supported(ctx) ||
+          +            MixedPlaylistQueue.active || com.music.spotui.data.DataSaver.offlineMode) return
+          +        val want = pref.vnera && shuffled
+          +        if (!want && spotifyOrderOwner == null) return
+          +        if (want && (spotifyOrderEdited || at >= tracks.lastIndex || isQueued(row))) return
+          +        val uri = "spotify:track:$id"
+          +        val snapshot = tracks.toList()
+          +        spotifyOrderJob = prefetch.launch(kotlinx.coroutines.Dispatchers.Main) {
+          +            try {
+          +                val api = app.myspoti.host.android.MyspotiRuntime.spotify
+          +                var requested = false
+          +                var refreshed = false
+          +                var oldQueue: Any? = null
+          +                var candidate: List<String>? = null
+          +                // One short, cancellable window following a change. Never start, seek or transfer playback.
+          +                for (pass in 0 until 16) {
+          +                    kotlinx.coroutines.delay(if (pass < 4) 180L else 400L)
+          +                    if (!active.value || exo !== player || listUri != ctx ||
+          +                        player.currentMediaItemIndex != at || tracks.getOrNull(at) !== row ||
+          +                        want != (pref.vnera && shuffled) || AccountSync.clipTransition ||
+          +                        com.music.spotui.data.DataSaver.offlineMode ||
+          +                        com.music.spotui.ui.screens.SmartShuffle.on.value == ctx) return@launch
+          +                    if (!AccountSync.holdsSpotify) continue
+          +                    val device = api.devices.devices.value.singleOrNull { it.active } ?: continue
+          +                    if (!device.local && device.id != NativeAudio.deviceId) return@launch
+          +                    val state = api.player.state.value ?: continue
+          +                    if (state.item?.uri != uri || state.contextUri != ctx || state.isBuffering) continue
+          +                    val owner = ctx to device.id
+          +                    if (!want) {
+          +                        if (spotifyOrderOwner == owner && state.shuffle) api.player.setShuffle(false)
+          +                        spotifyOrderOwner = null
+          +                        return@launch
+          +                    }
+          +                    if (!state.shuffle) {
+          +                        candidate = null
+          +                        if (!requested) {
+          +                            requested = true
+          +                            oldQueue = api.player.queue.value
+          +                            api.player.setShuffle(true)
+          +                            spotifyOrderOwner = owner
+          +                        }
+          +                        continue
+          +                    }
+          +                    val q = api.player.queue.value
+          +                    if (!refreshed && pass >= 4 && (q == null || q.current?.uri != uri || q === oldQueue || q.nextUp.isEmpty())) {
+          +                        refreshed = true
+          +                        api.player.refresh()
+          +                        continue
+          +                    }
+          +                    if (q == null) continue
+          +                    if (q.current?.uri != uri || q === oldQueue || q.nextUp.isEmpty()) continue
+          +                    val ids = q.nextUp.mapNotNull { item ->
+          +                        item.uri.takeIf { it.startsWith("spotify:track:") }?.removePrefix("spotify:track:")
+          +                    }
+          +                    if (ids.isEmpty()) continue
+          +                    if (candidate != ids) { candidate = ids; continue }
+          +                    if (arranging || startingFade || mix != null || CastPlayback.active ||
+          +                        player.mediaItemCount != snapshot.size || tracks.size != snapshot.size ||
+          +                        snapshot.indices.any { tracks[it] !== snapshot[it] }) return@launch
+          +                    val target = VnSpotifyOrder.merge(snapshot, at, ids,
+          +                        { isQueued(it) || it in djRows || it in radioSongs ||
+          +                            ((planningPair != null || planned != null) && it === snapshot.getOrNull(at + 1)) }, ::spotifyId)
+          +                    if (target.indices.any { target[it] !== snapshot[it] }) arrange(target)
+          +                    log("Spotify shuffle matched context, received ${ids.size} upcoming tracks")
+          +                    return@launch
+          +                }
+          +            } catch (e: kotlinx.coroutines.CancellationException) {
+          +                throw e
+          +            } catch (e: Exception) {
+          +                log("Spotify shuffle unavailable: ${e.javaClass.simpleName}")
+          +            }
+          +        }
+          +    }
+          +
+               fun setShuffle(on: Boolean) {
+                   val p = exo ?: return
+                   if (on == (unshuffled != null) || tracks.isEmpty()) return
+          @@ -2619,6 +2723,8 @@
+                       unshuffled = null
+                       arrange(LocalQueueOrder.unshuffled(tracks.toList(), cur, before, isQueued))
+                   }
+          +        spotifyOrderEdited = false
+          +        refreshSpotifyOrder()
+               }
+ 
+               val shuffled get() = unshuffled != null
+          @@ -2694,6 +2800,7 @@
+                * queue (queued, or the list's songs), as a drag in the queue does.
+                */
+               fun moveBeside(from: Int, target: Int, after: Boolean) {
+          +        editedSpotifyOrder()
+                   val p = exo ?: return
+                   val (order, toQueue) = LocalQueueOrder.moveBeside(tracks.toList(), p.currentMediaItemIndex, from, target, after, isQueued) ?: return
+                   val t = tracks[from]
+          @@ -2710,6 +2817,7 @@
+ 
+               /** Moves the song at [from] into the queued songs: first ([target] null), else beside [target]. */
+               fun moveIntoQueue(from: Int, target: Int?, after: Boolean) {
+          +        editedSpotifyOrder()
+                   val p = exo ?: return
+                   if (target != null) return moveBeside(from, target, after)
+                   val order = LocalQueueOrder.moveToFront(tracks.toList(), p.currentMediaItemIndex, from) ?: return
+          --- a/app/src/main/java/com/music/spotui/di/AppShuffle.kt
+          +++ b/app/src/main/java/com/music/spotui/di/AppShuffle.kt
+          @@ -88,6 +88,7 @@
+                */
+               fun play(p: ContextPageModel, song: SongsModel, plain: List<String>?): Boolean {
+                   if (!AppShufflePref.on) return false
+          +        if (AppShufflePref.vnera) { clear(); return false }
+                   noted = Noted(p.uri, p.tracks, plain, p.complete)
+                   if (!Graph.currentSongState.shuffle.value || !usable(p.uri) || !dealable(p.uri) || song.spotifyTrackId.isBlank()) return false
+                   val first = TRACK + song.spotifyTrackId
+          @@ -105,7 +106,8 @@
+                * Shuffle turned on or off while a list plays on Spotify (SongPlayer.setShuffle). True: done
+                * here (the song playing goes on where it is, in the list's new order); false: Spotify's shuffle.
+                */
+          -    fun toggle(on: Boolean): Boolean {
+          +    fun toggle(on: Boolean, fallback: Boolean = false): Boolean {
+          +        if (AppShufflePref.vnera && on && !fallback) { clear(); return false }
+                   if (!AppShufflePref.on) return false
+                   val np = SongPlayer.nowPlaying.value
+                   val ctx = np.contextUri
+          @@ -257,6 +259,8 @@
+                   synchronized(this) { if (list == contextUri && sent != null && sent == order) plain else sent }
+ 
+               /** The option turned off: a list playing in Myspoti's order goes on in Spotify's shuffle. */
+          +    internal fun dropOrder() { clear(); noted = null }
+          +
+               fun forget() {
+                   val was = list
+                   clear()
+          --- a/app/src/main/java/com/music/spotui/di/SongPlayer.kt
+          +++ b/app/src/main/java/com/music/spotui/di/SongPlayer.kt
+          @@ -2880,15 +2880,26 @@
+                   Haptics.toggle(on)
+                   // Neither of these has a page state to bring the news to the media session.
+                   if (LocalPlayer.active.value) LocalPlayer.setShuffle(on)
+          -        else if (!AppShuffle.toggle(on)) { setPageShuffle(on); return }
+          +        else if (!AppShuffle.toggle(on)) { setPageShuffle(on, allowFallback = true); return }
+                   pushNotification(null, boundState?.likeState?.value ?: false)
+               }
+ 
+               /** Spotify's own shuffle, set on the page (Myspoti's, [AppShuffle], keeps it off). */
+          -    internal fun setPageShuffle(on: Boolean) {
+          +    internal fun setPageShuffle(on: Boolean, allowFallback: Boolean = false) {
+                   shuffleWanted = on
+                   shuffleWantedUntil = SystemClock.elapsedRealtime() + SHUFFLE_HOLD_MS
+          -        command { api.player.setShuffle(on) }
+          +        val ctx = nowPlaying.value.contextUri
+          +        val pref = com.music.spotui.data.preferences.AppShufflePref
+          +        val tryFallback = allowFallback && on && pref.vnera && !LocalPlayer.active.value && VnSpotifyOrder.supported(ctx)
+          +        command(onFailure = { failure ->
+          +            if (tryFallback && failure !is kotlinx.coroutines.CancellationException) main.post {
+          +                if (pref.vnera && shuffleWanted && !LocalPlayer.active.value && nowPlaying.value.contextUri == ctx &&
+          +                    activeDevice.value == null && api.player.state.value?.shuffle == false) {
+          +                    shuffleWantedUntil = 0L
+          +                    AppShuffle.toggle(true, fallback = true)
+          +                }
+          +            }
+          +        }) { api.player.setShuffle(on) }
+               }
+ 
+               // Reported: shuffle out of step between the list and the player. A state the page sent
+          VN_SHUFFLE_PATCH
+
       - name: Build Debug APK
         run: |
           chmod +x gradlew
