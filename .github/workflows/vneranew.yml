@@ -534,6 +534,206 @@ jobs:
         run: |
           git apply "$RUNNER_TEMP/clip.patch"
 
+      - name: Widen Apple player credits and animate track changes
+        shell: bash
+        run: |
+          git apply --whitespace=nowarn - <<'VN_APPLE_CREDITS'
+          --- a/app/src/main/java/com/music/spotui/ui/immersive/player/ImmersivePlayer.kt
+          +++ b/app/src/main/java/com/music/spotui/ui/immersive/player/ImmersivePlayer.kt
+          @@ -19,6 +19,8 @@
+           import com.music.spotui.ui.components.artworkLoop
+ 
+           import androidx.activity.compose.BackHandler
+          +import androidx.compose.animation.AnimatedContent
+          +import androidx.compose.animation.togetherWith
+           import androidx.compose.animation.Crossfade
+           import androidx.compose.animation.AnimatedVisibility
+           import androidx.compose.animation.expandVertically
+          @@ -1346,75 +1348,81 @@
+                   fontSize = (if (streams == null) 20.sp else 18.sp) * creditScale * streamScale,
+                   lineHeight = (if (state.adPlaying) 24.sp else if (streams == null) 23.sp else 21.sp) * creditScale * streamScale,
+               )
+          -    Column(
+          -        Modifier
+          -            .weight(1f)
+          -            .wrapContentHeight(unbounded = true)
+          -            .graphicsLayer {
+          -                translationX = coverSwipe.creditsOffsetX.value
+          -                alpha = (state.blend?.wordsAlpha() ?: 1f) * coverSwipe.creditsAlpha.value
+          -            },
+          -    ) {
+          -        Row(verticalAlignment = Alignment.CenterVertically) {
+          -            if (state.explicit && !state.adPlaying) {
+          -                Box(
+          -                    Modifier
+          -                        .size(16.dp * creditScale)
+          -                        .clip(RoundedCornerShape(3.dp * creditScale))
+          -                        .background(tint.copy(alpha = 0.52f)),
+          -                    contentAlignment = Alignment.Center,
+          -                ) {
+          -                    Text(
+          -                        text = stringResource(R.string.explicit_badge),
+          -                        style = Immersive.Caption.copy(
+          -                            fontSize = 10.sp * creditScale,
+          -                            lineHeight = 10.sp * creditScale,
+          -                            fontWeight = FontWeight.Bold,
+          -                        ),
+          -                        color = Color.Black,
+          -                    )
+          -                }
+          -                Spacer(Modifier.width(7.dp * creditScale))
+          -            }
+          -            Text(
+          -                text = if (state.adPlaying) stringResource(R.string.immersive_player_ad) else state.title,
+          -                style = creditStyle.copy(fontWeight = FontWeight.Bold),
+          -                color = Color.White,
+          -                maxLines = 1,
+          -                overflow = TextOverflow.Ellipsis,
+          -                modifier = Modifier
+          -                    .weight(1f, fill = false)
+          -                    .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null) { actions.openAlbum() }
+          -                    .titleMarquee(enabled = scrolls, iterations = Int.MAX_VALUE),
+          -            )
+          -        }
+          +    val apple = com.music.spotui.ui.screens.VnFpsPref.playerIconStyle
+          +    val wide = apple && onCollapseLyrics == null && !state.adPlaying
+          +    val motion = wide && !com.music.spotui.ui.look.rememberReduceMotion() && state.blend == null
+          +    val swipe = Modifier.graphicsLayer {
+          +        translationX = coverSwipe.creditsOffsetX.value
+          +        alpha = (state.blend?.wordsAlpha() ?: 1f) * coverSwipe.creditsAlpha.value
+          +    }
+          +    val heading: @Composable () -> Unit = {
+          +        val title = if (state.adPlaying) stringResource(R.string.immersive_player_ad) else state.title
+          +        CreditTransition(title, motion) { displayedTitle ->
+          +            Row(verticalAlignment = Alignment.CenterVertically) {
+          +                if (state.explicit && !state.adPlaying) {
+          +                    Box(
+          +                        Modifier
+          +                            .size(16.dp * creditScale)
+          +                            .clip(RoundedCornerShape(3.dp * creditScale))
+          +                            .background(tint.copy(alpha = 0.52f)),
+          +                        contentAlignment = Alignment.Center,
+          +                    ) {
+          +                        Text(
+          +                            text = stringResource(R.string.explicit_badge),
+          +                            style = Immersive.Caption.copy(
+          +                                fontSize = 10.sp * creditScale,
+          +                                lineHeight = 10.sp * creditScale,
+          +                                fontWeight = FontWeight.Bold,
+          +                            ),
+          +                            color = Color.Black,
+          +                        )
+          +                    }
+          +                    Spacer(Modifier.width(7.dp * creditScale))
+          +                }
+          +                Text(
+          +                    text = displayedTitle,
+          +                    style = creditStyle.copy(fontWeight = FontWeight.Bold),
+          +                    color = Color.White,
+          +                    maxLines = 1,
+          +                    overflow = TextOverflow.Ellipsis,
+          +                    modifier = Modifier
+          +                        .weight(1f, fill = false)
+          +                        .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null) { actions.openAlbum() }
+          +                        .titleMarquee(enabled = scrolls, iterations = Int.MAX_VALUE),
+          +                )
+          +            }
+          +        }
+          +    }
+          +    val byline: @Composable () -> Unit = {
+                   if (!state.adPlaying) {
+          -            val credit = com.music.spotui.ui.components.rememberArtistCredit(state.trackId, state.artist, tint.copy(alpha = 0.78f)) { a -> actions.openArtistRef(a) }
+          -            val lineScrolls = com.music.spotui.ui.components.rememberArtistLineScrolls(state.artist)
+          -            Text(
+          -                text = credit?.takeIf { !lineScrolls.value } ?: androidx.compose.ui.text.AnnotatedString(state.artist),
+          -                style = if (streams == null) creditStyle.copy(fontWeight = FontWeight.W500)
+          -                    else creditStyle.copy(fontWeight = FontWeight.W500,
+          -                        fontSize = 16.sp * creditScale * streamScale, lineHeight = 19.sp * creditScale * streamScale),
+          -                color = tint.copy(alpha = 0.78f),
+          -                maxLines = 1,
+          -                overflow = TextOverflow.Ellipsis,
+          -                onTextLayout = { if (it.hasVisualOverflow) lineScrolls.value = true },
+          -                modifier = Modifier
+          -                    .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null) { actions.openArtist() }
+          -                    .titleMarquee(enabled = scrolls && lineScrolls.value, iterations = Int.MAX_VALUE),
+          -            )
+          +            CreditTransition(state.trackId to state.artist, motion) { (displayedId, displayedArtist) ->
+          +                val credit = com.music.spotui.ui.components.rememberArtistCredit(displayedId, displayedArtist, tint.copy(alpha = 0.78f)) { a -> actions.openArtistRef(a) }
+          +                val lineScrolls = com.music.spotui.ui.components.rememberArtistLineScrolls(displayedArtist)
+          +                Text(
+          +                    text = credit?.takeIf { !lineScrolls.value } ?: androidx.compose.ui.text.AnnotatedString(displayedArtist),
+          +                    style = if (streams == null) creditStyle.copy(fontWeight = FontWeight.W500)
+          +                        else creditStyle.copy(fontWeight = FontWeight.W500,
+          +                            fontSize = 16.sp * creditScale * streamScale, lineHeight = 19.sp * creditScale * streamScale),
+          +                    color = tint.copy(alpha = 0.78f),
+          +                    maxLines = 1,
+          +                    overflow = TextOverflow.Ellipsis,
+          +                    onTextLayout = { if (it.hasVisualOverflow) lineScrolls.value = true },
+          +                    modifier = Modifier
+          +                        .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null) { actions.openArtist() }
+          +                        .titleMarquee(enabled = scrolls && lineScrolls.value, iterations = Int.MAX_VALUE),
+          +                )
+          +            }
+                       if (streams != null) com.music.spotui.ui.components.GlobalStreamsLine(
+                           streams, tint, creditScale.coerceAtLeast(0.9f) * streamScale
+                       )
+                   }
+               }
+          -    Spacer(Modifier.width(10.dp))
+               val actionsWidth by animateDpAsState(
+                   if (onMore != null || onCollapseLyrics != null) 76.dp else 34.dp,
+                   tween(if (com.music.spotui.ui.look.rememberReduceMotion()) 0 else PANEL_TRAVEL_MS),
+                   label = "lyricsHeaderActionsWidth",
+               )
+          +    val buttons: @Composable () -> Unit = {
+               // Keep the cover and credits in the same layout while the actions dissolve in place.
+               Crossfade(targetState = onCollapseLyrics != null, modifier = Modifier.width(actionsWidth), label = "lyricsHeaderActions") { expanded ->
+               Row(verticalAlignment = Alignment.CenterVertically) {
+          @@ -1440,6 +1448,42 @@
+               }
+               }
+               }
+          +    }
+          +    if (wide) {
+          +        Column(Modifier.weight(1f).wrapContentHeight(unbounded = true)) {
+          +            Box(Modifier.fillMaxWidth().clipToBounds().then(swipe)) { heading() }
+          +            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+          +                Column(Modifier.weight(1f).clipToBounds().then(swipe)) { byline() }
+          +                Spacer(Modifier.width(3.dp))
+          +                buttons()
+          +            }
+          +        }
+          +    } else {
+          +        Column(Modifier.weight(1f).wrapContentHeight(unbounded = true).then(swipe)) {
+          +            heading()
+          +            byline()
+          +        }
+          +        Spacer(Modifier.width(10.dp))
+          +        buttons()
+          +    }
+          +}
+          +
+          +@Composable
+          +private fun <T> CreditTransition(value: T, animate: Boolean, content: @Composable (T) -> Unit) {
+          +    if (!animate) {
+          +        content(value)
+          +        return
+          +    }
+          +    AnimatedContent(
+          +        targetState = value,
+          +        contentAlignment = Alignment.CenterStart,
+          +        transitionSpec = {
+          +            (fadeIn(tween(145, delayMillis = 45)) + slideInVertically(tween(175)) { it / 7 })
+          +                .togetherWith(fadeOut(tween(95)) + slideOutVertically(tween(115)) { -it / 8 })
+          +                .using(null)
+          +        },
+          +        label = "playerCreditChange",
+          +    ) { displayed -> content(displayed) }
+           }
+ 
+           @Composable
+          VN_APPLE_CREDITS
+
       - name: Build Debug APK
         run: |
           chmod +x gradlew
