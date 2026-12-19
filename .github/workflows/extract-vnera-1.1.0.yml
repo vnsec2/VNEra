@@ -1,0 +1,116 @@
+name: Extract Revera 1.1.0 to Vnera1.1.0
+
+on:
+  workflow_dispatch:
+    inputs:
+      zip_path:
+        description: 'Προαιρετικά, διαδρομή ZIP στο main. Κενό για αυτόματη επιλογή.'
+        required: false
+        type: string
+
+permissions:
+  contents: write
+
+jobs:
+  extract:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Read main
+        uses: actions/checkout@v4
+        with:
+          ref: refs/heads/main
+          fetch-depth: 1
+          lfs: true
+
+      - name: Extract source and create Vnera1.1.0
+        shell: bash
+        env:
+          ZIP_PATH: ${{ inputs.zip_path }}
+        run: |
+          set -euo pipefail
+          target=refs/heads/Vnera1.1.0
+          existing=$(git ls-remote --heads origin "$target")
+          if [[ -n "$existing" ]]; then
+            echo "::error::Το Vnera1.1.0 υπάρχει ήδη. Δεν έγινε αντικατάσταση."
+            exit 1
+          fi
+
+          export SOURCE_DIR="$(mktemp -d "$RUNNER_TEMP/revera.XXXXXXXX")"
+          python3 - <<'PY'
+          import os, re, shutil, stat, subprocess, zipfile
+          from pathlib import Path, PurePosixPath
+
+          tracked = subprocess.check_output(["git","ls-files","-z"]).decode().split("\0")
+          archives = [n for n in tracked if n.lower().endswith(".zip") and not Path(n).is_symlink()]
+          given = os.environ.get("ZIP_PATH","").strip()
+          if given:
+              if given not in archives:
+                  raise SystemExit("Δεν βρέθηκε το συγκεκριμένο ZIP στο main.")
+              name = given
+          else:
+              matches = [n for n in archives if re.search(r"(?<!\d)1[._-]1[._-]0(?!\d)", Path(n).name)]
+              choices = matches or archives
+              if len(choices) != 1:
+                  raise SystemExit("Όρισε το zip_path στο Run workflow. Διαθέσιμα ZIP " + repr(archives))
+              name = choices[0]
+          print("ZIP", repr(name))
+          dest = Path(os.environ["SOURCE_DIR"])
+          with zipfile.ZipFile(name) as z:
+              files = {}
+              for info in z.infolist():
+                  path = PurePosixPath(info.filename)
+                  if path.is_absolute() or ".." in path.parts or "\\" in info.filename:
+                      raise SystemExit("Μη ασφαλής διαδρομή στο ZIP.")
+                  if info.is_dir() or "__MACOSX" in path.parts:
+                      continue
+                  if path in files:
+                      raise SystemExit("Διπλή διαδρομή στο ZIP.")
+                  files[path] = info
+              roots = [p.parent for p in files if p.name == "gradlew" and
+                       any(p.parent / f in files for f in ("settings.gradle.kts","settings.gradle"))]
+              if not roots:
+                  raise SystemExit("Δεν βρέθηκε έργο Gradle με gradlew και settings.gradle(.kts).")
+              depth = min(len(p.parts) for p in roots)
+              roots = [p for p in roots if len(p.parts) == depth]
+              if len(roots) != 1:
+                  raise SystemExit("Το ZIP περιέχει περισσότερα από ένα έργα Gradle.")
+              root = roots[0]
+              print("Project root", repr(str(root)))
+              links = []
+              for path, info in files.items():
+                  if not path.is_relative_to(root):
+                      continue
+                  rel = path.relative_to(root)
+                  if ".git" in rel.parts or rel.parts[:2] == (".github", "workflows"):
+                      continue
+                  out = dest / rel
+                  out.parent.mkdir(parents=True, exist_ok=True)
+                  mode = info.external_attr >> 16
+                  if stat.S_ISLNK(mode):
+                      links.append((out, z.read(info).decode()))
+                      continue
+                  with z.open(info) as src, out.open("xb") as dst:
+                      shutil.copyfileobj(src, dst)
+                  if mode & 0o111 or rel == PurePosixPath("gradlew"):
+                      out.chmod(0o755)
+              for out, link in links:
+                  if os.path.isabs(link) or not (out.parent / link).resolve().is_relative_to(dest):
+                      raise SystemExit("Μη ασφαλής σύνδεσμος στο ZIP.")
+                  out.symlink_to(link)
+          PY
+
+          # Use a separate index and a root commit. No main files or history are copied.
+          export GIT_DIR="$(git rev-parse --absolute-git-dir)"
+          export GIT_WORK_TREE="$SOURCE_DIR"
+          export GIT_INDEX_FILE="$SOURCE_DIR.index"
+          cd "$SOURCE_DIR"
+          test -x gradlew
+          git read-tree --empty
+          git -c core.autocrlf=false -c core.fileMode=true add -f -A -- .
+          tree=$(git write-tree)
+          commit=$(git -c user.name='github-actions[bot]' \
+            -c user.email='41898282+github-actions[bot]@users.noreply.github.com' \
+            commit-tree "$tree" -m 'Import Revera 1.1.0 source')
+          git push origin "$commit:$target"
+          test "$(git ls-remote --heads origin "$target" | cut -f1)" = "$commit"
+          echo "Created Vnera1.1.0 at $commit"
