@@ -495,6 +495,30 @@ jobs:
               changes[p] = out
           if bad:
               sys.exit("Unexpected base files. VNEra patch stopped before writing:\n"+"\n".join(bad))
+          # The shared row already contains appearance, playback, queue, lyrics and backup.
+          screen = next(path for path in changes if path.name == "ImmersiveSettingsScreen.kt")
+          source = changes[screen].decode()
+          restart = "com.music.spotui.ui.components.restartSpotifyPlayer(ctx)"
+          if source.count(restart) != 1:
+              sys.exit("Cannot identify the App page restart action")
+          before = source[:source.index(restart)]
+          pages = list(re.finditer(r"(?m)^(?:private |internal )?fun [a-zA-Z0-9_]*App[a-zA-Z0-9_]*\s*\(", before))
+          if not pages:
+              sys.exit("Missing Immersive AppPage")
+          start = pages[-1].start()
+          anchor = re.search(r"(?m)^        immersiveGroup\s*\(", before[start:])
+          if not anchor:
+              sys.exit("Cannot locate the App page settings list")
+          pos = start + anchor.start()
+          menu = (
+              '        immersiveGroup("vnera-app-settings") {\n'
+              '            row { com.music.spotui.ui.screens.VnSettingsBackupRow() }\n'
+              '        }\n'
+          )
+          if "VnSettingsBackupRow()" in source:
+              sys.exit("Duplicate Immersive settings entry")
+          changes[screen] = (source[:pos] + menu + source[pos:]).encode()
+          print("VNEra settings added to Immersive AppPage")
           base = re.search(r'appVersionName"\).orElse\("([^"]+)"', Path("build.gradle.kts").read_text())
           if not base or not re.fullmatch(r'1\.1\.0(?:-[A-Za-z0-9.-]+)?',base[1]):
               sys.exit("Expected Revera 1.1.0")
