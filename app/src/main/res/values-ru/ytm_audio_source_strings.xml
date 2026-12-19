@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="ytm_audio_source_title">Звук из YouTube Music</string>
+    <string name="ytm_audio_source_detail">Воспроизведение той же записи через аккаунт YouTube Music без смены основного музыкального аккаунта. Войдите здесь и поднимите источник выше Spotify, чтобы использовать его.</string>
+</resources>

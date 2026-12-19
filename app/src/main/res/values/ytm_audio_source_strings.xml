@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="ytm_audio_source_title">YouTube Music audio source</string>
+    <string name="ytm_audio_source_detail">Play matching songs through your YouTube Music session without changing your main music account. Sign in here and move this source above Spotify to use it.</string>
+</resources>
