@@ -526,6 +526,57 @@ jobs:
           version = os.getenv("INPUT_VERSION_NAME","").strip() or base[1]
           if not re.fullmatch(r'[A-Za-z0-9][A-Za-z0-9.+_-]{0,63}',version):
               sys.exit("Invalid version name")
+          root = Path("app/src/main/java/com/music/spotui/ui")
+          def edit(file,old,new):
+              p=root/file if not file.startswith("app/") else Path(file)
+              s=(changes[p] if p in changes else p.read_bytes()).decode()
+              if s.count(old)!=1: sys.exit("Unexpected Apple artwork anchor in "+file+": "+old[:45])
+              changes[p]=s.replace(old,new).encode()
+          motion=root/"components/AppleArt.kt"
+          if motion.exists() or motion in changes: sys.exit("Duplicate AppleArt")
+          changes[motion]='package com.music.spotui.ui.components\n\nimport androidx.compose.runtime.*\nimport com.music.spotui.di.Graph\nimport com.music.spotui.ui.screens.VnFpsPref\nimport kotlinx.coroutines.*\nimport kotlinx.coroutines.sync.Mutex\nimport kotlinx.coroutines.sync.withLock\nimport java.net.HttpURLConnection\nimport java.net.URL\nimport java.net.URLEncoder\nimport org.json.JSONObject\n\ninternal object AppleArt {\n    private val lock = Mutex()\n    private val cache = LinkedHashMap<String, Pair<Long,String?>>()\n    private val broken = mutableStateMapOf<String, Long>()\n    fun failed(url: String?) {\n        if (url == null || !url.startsWith("https://mvod.itunes.apple.com/")) return\n        if (broken.size >= 64) broken.remove(broken.keys.first())\n        broken[url] = System.currentTimeMillis() + 300000L\n    }\n    fun usable(url: String?): String? = url?.takeIf { (broken[it] ?: 0L) < System.currentTimeMillis() }\n\n    private fun get(address: String): String {\n        val c = URL(address).openConnection() as HttpURLConnection\n        try {\n            c.connectTimeout = 3500\n            c.readTimeout = 5000\n            c.setRequestProperty("User-Agent","Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 Chrome/131.0 Mobile Safari/537.36")\n            require(c.responseCode == 200)\n            return c.inputStream.bufferedReader(Charsets.UTF_8).use { r ->\n                val out = StringBuilder()\n                val block = CharArray(16384)\n                while (out.length < 3000000) {\n                    val n = r.read(block)\n                    if (n < 0) break\n                    out.append(block,0,n)\n                }\n                out.toString()\n            }\n        } finally { c.disconnect() }\n    }\n\n    private fun norm(s: String) = s.lowercase().replace(Regex("""[^\\p{L}\\p{N}]"""), "")\n    private fun albumKey(s: String) = norm(s.removeSuffix(" - Single").removeSuffix(" - EP"))\n    fun match(data: String, artist: String, album: String, skip: String? = null): String? {\n        val rows = JSONObject(data).getJSONArray("results")\n        for (i in 0 until rows.length()) {\n            val item = rows.optJSONObject(i) ?: continue\n            if (albumKey(item.optString("collectionName")) != albumKey(album)) continue\n            if (norm(item.optString("artistName").substringBefore(", ")) != norm(artist)) continue\n            val url = item.optString("collectionViewUrl").substringBefore(\'?\')\n            if (url != skip && url.matches(Regex("""https://music\\.apple\\.com/us/album/[^/]+/[0-9]+"""))) return url\n        }\n        return null\n    }\n    fun video(html: String): String? {\n        for (key in listOf("motionDetailTall","motionDetailSquare")) {\n            val at = html.indexOf("\\"$key\\"")\n            if (at < 0) continue\n            val part = html.substring(at, minOf(html.length,at+4096)).substringBefore("}}")\n            Regex("""https://mvod\\.itunes\\.apple\\.com/itunes-assets/[\\w./-]+\\.m3u8""").find(part)?.let { return it.value }\n        }\n        return null\n    }\n    suspend fun find(artist: String, album: String): String? = withContext(Dispatchers.IO) {\n        lock.withLock {\n            val key = norm(artist)+"|"+albumKey(album)\n            cache[key]?.let { if (it.first > System.currentTimeMillis()) return@withLock it.second }\n            val term = URLEncoder.encode("$artist $album","UTF-8")\n            val page = match(get("https://itunes.apple.com/search?term=$term&entity=album&country=us&limit=10"),artist,album)\n            currentCoroutineContext().ensureActive()\n            var result = page?.let { video(get(it)) }\n            if (result == null) {\n                currentCoroutineContext().ensureActive()\n                val query = URLEncoder.encode("$album $artist","UTF-8")\n                val other = match(get("https://itunes.apple.com/search?term=$query&entity=song&country=us&limit=15"),artist,album,page)\n                currentCoroutineContext().ensureActive()\n                result = other?.let { video(get(it)) }\n            }\n            if (cache.size >= 128) cache.remove(cache.keys.first())\n            cache[key] = (System.currentTimeMillis() + if (result == null) 600000L else 21600000L) to result\n            result\n        }\n    }\n}\n\n@Composable\ninternal fun rememberAppleArt(id: String, allowed: Boolean, buffering: Boolean): String? {\n    if (!VnFpsPref.appleArt || !allowed || id.isBlank()) return null\n    val song = Graph.currentSongState\n    val artist = song.singer.value.substringBefore(", ").trim()\n    val album = song.album.value.trim()\n    if (artist.isBlank() || album.isBlank()) return null\n    var url by remember(id,artist,album) { mutableStateOf<String?>(null) }\n    val start = !buffering && song.playingState.value\n    LaunchedEffect(id,artist,album,start) {\n        if (start && url == null) {\n            delay(350)\n            try {\n                url = AppleArt.find(artist,album)\n            } catch (e: CancellationException) { throw e }\n            catch (_: Exception) { /* Keep the normal Canvas */ }\n        }\n    }\n    return AppleArt.usable(url)\n}\n'.encode()
+          prefs="screens/VnFrameRateManager.kt"
+          edit(prefs,"    var homeCanvasGlass by",'''    var appleArt by mutableStateOf(false)
+                  private set
+              fun updateAppleArt(c: Context, value: Boolean) {
+                  appleArt = value
+                  prefs(c).edit().putBoolean("vn_apple_art",value).apply()
+              }
+              var homeCanvasGlass by''')
+          edit(prefs,"        homeCanvasGlass = sp.",'        appleArt = sp.getBoolean("vn_apple_art",false)\n        homeCanvasGlass = sp.')
+          edit(prefs,"        KEY_HOME_CANVAS_GLASS,\n",'        "vn_apple_art",\n        KEY_HOME_CANVAS_GLASS,\n')
+          anchor="        if (VnFpsPref.HOME_APPEARANCE_AVAILABLE) {"
+          edit(prefs,anchor,'''        VnNativeSwitchRow(
+                      title = stringResource(R.string.vn_apple_art),
+                      subtitle = stringResource(R.string.vn_apple_art_detail),
+                      checked = VnFpsPref.appleArt,
+                      onCheckedChange = { VnFpsPref.updateAppleArt(c,it) }
+                  )
+                  VnCardDivider()
+          '''+anchor)
+          edit("screens/SettingsSearch.kt","            R.string.vn_setting_home_canvas to",'''            R.string.vn_apple_art to R.string.vn_apple_art_detail,
+                      R.string.vn_setting_home_canvas to''')
+          xml="app/src/main/res/values/strings_settings_search_vnera.xml"
+          edit(xml,'    <string name="vn_setting_home_canvas">','''    <string name="vn_apple_art">Κινούμενα εξώφυλλα Apple Music</string>
+              <string name="vn_apple_art_detail">Αναζητά στην Apple το άλμπουμ και τον καλλιτέχνη. Προτιμά το κινούμενο εξώφυλλο Apple Music και, αν δεν υπάρχει, δείχνει το Spotify Canvas ή το στατικό εξώφυλλο. Παγώνει στην παύση και ακολουθεί τη ρύθμιση «Canvas ή εξώφυλλο στην Αρχική». Λειτουργεί με κάθε στυλ player.</string>
+              <string name="vn_setting_home_canvas">''')
+          edit(xml,'Δείχνει το Canvas του τραγουδιού στο φόντο της Αρχικής και το παγώνει στην παύση. Αν δεν υπάρχει Canvas, δείχνει το εξώφυλλο.','Δείχνει το κινούμενο εξώφυλλο Apple Music, αν είναι ενεργό και διαθέσιμο, αλλιώς το Canvas ή το στατικό εξώφυλλο. Η κίνηση σταματά στην παύση.')
+          classic="screens/PlayerScreen.kt"
+          imm="immersive/player/ImmersivePlayer.kt"
+          fn="com.music.spotui.ui.components.rememberAppleArt"
+          edit(classic,"    val canvasUrl = (if (canvas.trackId",f"""    val appleMotion = {fn}(displayedTrackId, canvasAllowed && !adPlaying, audioBuffering)
+              val canvasUrl = appleMotion ?: (if (canvas.trackId""")
+          edit(imm,"    val url = (if (canvas.trackId",f"""    val appleMotion = {fn}(trackId, allowed && !state.adPlaying, state.buffering)
+              val url = appleMotion ?: (if (canvas.trackId""")
+          edit("screens/VnHomeBackdrop.kt","    val result = vm.canvasState.value",f"""    val appleMotion = {fn}(trackId, allowed, buffering)
+              if (appleMotion != null) return appleMotion to true
+              val result = vm.canvasState.value""")
+          edit("components/CanvasPlayer.kt","{ framed = null }","{ framed = null; AppleArt.failed(this@CanvasPlayer.url) }")
+          edit("components/AppComponents.kt","        CanvasPlayer.preload(context, url)","        if (!com.music.spotui.ui.screens.VnFpsPref.appleArt) CanvasPlayer.preload(context, url)")
+          edit(classic,"LaunchedEffect(exo, playing, lifecycle)","LaunchedEffect(exo, url, playing, lifecycle)")
+          edit(classic,"DisposableEffect(exo, lifecycle)","DisposableEffect(exo, url, lifecycle)")
+          edit("app/src/main/res/values-el/vn_clip_canvas.xml",'Παίζει το κλιπ ακόμη κι αν υπάρχει Canvas. Αν το κλιπ δεν είναι διαθέσιμο, εμφανίζεται το Canvas ή το εξώφυλλο.','Πρώτα δοκιμάζει YouTube και μετά Spotify, αν έχεις ενεργοποιήσει τα αυτόματα κλιπ Spotify με καθρέπτη. Αν δεν υπάρχει διαθέσιμο κλιπ, δείχνει το κινούμενο εξώφυλλο Apple Music, το Canvas ή το στατικό εξώφυλλο, με αυτή τη σειρά.')
+          edit("app/src/main/res/values/vn_clip_canvas.xml",'Play the video even when a Canvas exists. Fall back to Canvas, then artwork.','Try YouTube first, then Spotify if automatic Spotify clips with mirroring are enabled. Fall back to Apple Music animated artwork, Canvas, then static artwork.')
           for p, out in changes.items():
               p.parent.mkdir(parents=True,exist_ok=True)
               p.write_bytes(out)
