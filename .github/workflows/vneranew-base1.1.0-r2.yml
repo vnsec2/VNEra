@@ -321,6 +321,90 @@ jobs:
           edit(queue73,'val uri = item.uri\n','val uri = item.uri.removePrefix("catalog:")\n')
           edit(queue73,'if (uri.startsWith("local:") && song.spotifyTrackId.isBlank()) {','if (uri.startsWith("local:")) {')
           edit(queue73,'                    // Send an empty next list too, to clear stale manual test candidates.\n                    val json = if (rt.manifest.id == "vnera.mornye.diagnostics" && (rt.manifest.version == "2.0.6-vnera.77" || rt.manifest.version == "2.0.6-vnera.78" || rt.manifest.version == "2.0.6-vnera.79")) {\n                        queueJson(rows.filterNot { vnQueueDownload(it) })\n                    } else normal ?: queueJson(rows).also { normal = it }\n','                    val json = if (rt.manifest.id == "vnera.mornye.diagnostics") {\n                        val online = rows.filterNot { vnQueueDownload(it) }\n                        // Only clear candidates if a prior queue event populated this runtime.\n                        if (online.isEmpty() && !delivered.containsKey(rt)) continue\n                        queueJson(online)\n                    } else normal ?: queueJson(rows).also { normal = it }\n')
+          # r74: rebuild only the active Hi-Res output after leaving Bluetooth.
+          sink74=str(precisionFile)
+          player74='app/src/main/java/com/music/spotui/di/LocalPlayer.kt'
+          edit(player74,"val probe = VnTrackProbe()","val probe = VnTrackProbe(watchRoute74 = true)")
+          edit(sink74,"internal class VnTrackProbe :","internal class VnTrackProbe(private val watchRoute74: Boolean = false) :")
+          edit(sink74,'        current = java.lang.ref.WeakReference(track)', '''        current = java.lang.ref.WeakReference(track)
+                  if (!watchRoute74) return track
+                  if (android.os.Build.VERSION.SDK_INT >= 24) {
+                      val listener = android.media.AudioRouting.OnRoutingChangedListener {
+                          observe74(track)
+                      }
+                      runCatching { track.addOnRoutingChangedListener(listener, main74) }
+                  }
+                  sample74()''')
+          edit(sink74,'    override fun getAudioTrack(','''    private val main74 = android.os.Handler(android.os.Looper.getMainLooper())
+              // Main thread only. A paused track can report null until playback resumes.
+              private var wasBluetooth74 = false
+              private var revision74 = 0L
+
+              fun sample74() {
+                  val track = current?.get() ?: return
+                  main74.postDelayed({ observe74(track) }, 100L)
+                  main74.postDelayed({ observe74(track) }, 650L)
+              }
+
+              private fun route74(track: android.media.AudioTrack): Int? {
+                  if (current?.get() !== track || android.os.Build.VERSION.SDK_INT < 23) return null
+                  return runCatching {
+                      if (track.state == android.media.AudioTrack.STATE_INITIALIZED)
+                          track.routedDevice?.type else null
+                  }.getOrNull()?.takeIf { it != android.media.AudioDeviceInfo.TYPE_UNKNOWN }
+              }
+
+              private fun bluetooth74(type: Int) = when (type) {
+                  android.media.AudioDeviceInfo.TYPE_BLUETOOTH_A2DP,
+                  android.media.AudioDeviceInfo.TYPE_BLUETOOTH_SCO,
+                  android.media.AudioDeviceInfo.TYPE_HEARING_AID,
+                  android.media.AudioDeviceInfo.TYPE_BLE_HEADSET,
+                  android.media.AudioDeviceInfo.TYPE_BLE_SPEAKER,
+                  android.media.AudioDeviceInfo.TYPE_BLE_BROADCAST -> true
+                  else -> false
+              }
+
+              private fun observe74(track: android.media.AudioTrack) {
+                  val route = route74(track) ?: return
+                  if (bluetooth74(route)) {
+                      revision74++
+                      wasBluetooth74 = true
+                      return
+                  }
+                  if (!wasBluetooth74) return
+                  val ticket = ++revision74
+                  main74.postDelayed({
+                      if (ticket != revision74 || !wasBluetooth74) return@postDelayed
+                      val confirmed = route74(track) ?: return@postDelayed
+                      if (bluetooth74(confirmed)) return@postDelayed
+                      wasBluetooth74 = false
+                      LocalPlayer.vnLeaveBluetooth74(this)
+                  }, 220L)
+              }
+
+              override fun getAudioTrack(''')
+          edit(sink74,'    override fun handleDiscontinuity() {','''    override fun play() {
+                  super.play()
+                  probe.sample74()
+              }
+
+              override fun handleDiscontinuity() {''')
+          edit(player74,'    private val vnMixEnabled:', '''    @androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
+              internal fun vnLeaveBluetooth74(probe: VnTrackProbe) {
+                  if (!vnShowsOutput()) return
+                  val p = exo ?: return
+                  val stage = segueStages[p] ?: return
+                  if (vnProbes[stage] !== probe || p.currentMediaItem == null ||
+                      p.playerError != null || (p.playbackState != Player.STATE_READY &&
+                      p.playbackState != Player.STATE_BUFFERING)) return
+                  // ExoPlayer.stop retains the playlist, position and playWhenReady.
+                  // Never call play(): respect an unplug pause or a manual pause.
+                  log("r74: leaving Bluetooth, rebuilding Hi-Res PCM at ${p.currentPosition} ms")
+                  p.stop()
+                  if (exo === p && !CastPlayback.active && p.currentMediaItem != null) p.prepare()
+              }
+
+              private val vnMixEnabled:''')
           for p, out in changes.items():
               p.parent.mkdir(parents=True,exist_ok=True)
               p.write_bytes(out)
